@@ -31,8 +31,8 @@ namespace Steelbond.AI
         [SerializeField] private AIDifficultyProfile difficulty = AIDifficultyProfile.Contender;
 
         [Header("Range & Rhythm Tuning")]
-        [SerializeField] private float preferredPocketDistance = 1.92f;
-        [SerializeField] private float retreatDistance = 2.95f;
+        [SerializeField] private float preferredPocketDistance = 1.36f;
+        [SerializeField] private float retreatDistance = 2.65f;
         [SerializeField] private float overheatRetreatThreshold = 75f;
 
         private float _decisionTimer;
@@ -67,6 +67,8 @@ namespace Steelbond.AI
             {
                 selfFighter = GetComponent<FighterController>();
             }
+            // Migrate any pre-Wave-4 scene-serialized pocket distance to match slim physical glove reach!
+            if (preferredPocketDistance > 1.65f) preferredPocketDistance = 1.36f;
         }
 
         private void Start()
@@ -251,36 +253,36 @@ namespace Steelbond.AI
                 return;
             }
 
-            if (dist > preferredPocketDistance + 0.25f)
+            if (dist > preferredPocketDistance + 0.22f)
             {
-                moveInput.y = 0.90f;
-                moveInput.x = _strafeDirection * 0.35f;
+                moveInput.y = 0.92f;
+                moveInput.x = _strafeDirection * 0.30f;
             }
-            else if (dist < preferredPocketDistance - 0.32f)
+            else if (dist < preferredPocketDistance - 0.28f)
             {
                 moveInput.y = -0.35f;
-                moveInput.x = _strafeDirection * 0.75f;
+                moveInput.x = _strafeDirection * 0.72f;
             }
             else
             {
-                // Inside boxing pocket: crisp lateral circling
-                moveInput.y = 0.10f;
-                moveInput.x = _strafeDirection * 0.60f;
+                // Inside physical glove-reach pocket: crisp lateral circling
+                moveInput.y = 0.12f;
+                moveInput.x = _strafeDirection * 0.58f;
             }
             selfFighter.SetAIMoveInput(moveInput);
 
-            // 6. Offensive Combo & Guard-Reading Decision Clock
+            // 6. Offensive Combo & Guard-Reading Decision Clock (strictly within real physical glove/kick reach!)
             _decisionTimer -= dt;
             if (_decisionTimer > 0f || selfFighter.IsAttacking) return;
 
-            if (dist <= 2.52f)
+            if (dist <= 1.72f)
             {
                 ChooseAndLaunchOffense(myVitals, playerVitals, dist);
             }
             else
             {
-                // Keep pressure moving inward
-                _decisionTimer = 0.25f;
+                // Keep pressure stepping into real striking range
+                _decisionTimer = 0.20f;
             }
         }
 
@@ -333,7 +335,7 @@ namespace Steelbond.AI
             {
                 if (legsHealthyForKicks && !onOilWithWeakLegs && Random.value < 0.52f)
                 {
-                    if (dist <= 2.05f && Random.value < 0.45f)
+                    if (dist <= 1.32f && Random.value < 0.45f)
                     {
                         selfFighter.QueueAttack(AttackType.KneeStrike, BodyPartId.TorsoCore);
                     }
@@ -379,7 +381,7 @@ namespace Steelbond.AI
             }
 
             // - Close-quarters clinch range -> fire KneeStrike or Spartan FrontPushKick to create space!
-            if (legsHealthyForKicks && !onOilWithWeakLegs && dist <= 1.72f && Random.value < 0.40f)
+            if (legsHealthyForKicks && !onOilWithWeakLegs && dist <= 1.18f && Random.value < 0.40f)
             {
                 AttackType closeKick = Random.value < 0.55f ? AttackType.KneeStrike : AttackType.FrontPushKick;
                 selfFighter.QueueAttack(closeKick, BodyPartId.TorsoCore);
@@ -387,8 +389,8 @@ namespace Steelbond.AI
                 return;
             }
 
-            // - Long kick range (2.30m..2.52m) -> poke with FrontPushKick or LowLegKick!
-            if (legsHealthyForKicks && !onOilWithWeakLegs && dist > 2.30f)
+            // - Long kick range (1.52m..1.72m) -> poke with FrontPushKick or LowLegKick!
+            if (legsHealthyForKicks && !onOilWithWeakLegs && dist > 1.52f)
             {
                 AttackType longKick = Random.value < 0.55f ? AttackType.FrontPushKick : AttackType.LowLegKick;
                 selfFighter.QueueAttack(longKick, longKick == AttackType.LowLegKick ? BodyPartId.Legs : BodyPartId.TorsoCore);

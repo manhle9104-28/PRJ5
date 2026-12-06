@@ -111,6 +111,7 @@ namespace Steelbond.RobotArt
             if (rig == null) return;
             rig.FighterIndex = fighterIndex;
 
+            int hitboxLayer = LayerMask.NameToLayer("RobotHitbox");
             var hitboxes = rig.GetComponentsInChildren<BodyPartHitbox>(true);
             for (int i = 0; i < hitboxes.Length; i++)
             {
@@ -118,6 +119,29 @@ namespace Steelbond.RobotArt
                 {
                     hitboxes[i].FighterIndex = fighterIndex;
                     hitboxes[i].OwnerRig = rig;
+                    if (hitboxLayer >= 0) hitboxes[i].gameObject.layer = hitboxLayer;
+                }
+            }
+
+            int strikeLayer = LayerMask.NameToLayer("RobotStrike");
+            var strikes = rig.GetComponentsInChildren<StrikeVolume>(true);
+            for (int i = 0; i < strikes.Length; i++)
+            {
+                if (strikes[i] != null)
+                {
+                    strikes[i].FighterIndex = fighterIndex;
+                    strikes[i].OwnerRig = rig;
+                    if (strikeLayer >= 0) strikes[i].gameObject.layer = strikeLayer;
+                }
+            }
+
+            var capsules = rig.GetComponentsInChildren<SelfCollisionCapsule>(true);
+            for (int i = 0; i < capsules.Length; i++)
+            {
+                if (capsules[i] != null)
+                {
+                    capsules[i].FighterIndex = fighterIndex;
+                    capsules[i].OwnerRig = rig;
                 }
             }
         }

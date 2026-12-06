@@ -36,7 +36,7 @@ namespace Steelbond.RobotArt
         FuncCombatBoot = 21,
         FuncShoulderRamBar = 22,
 
-        // Ironclad Mk-IV Detachable Armor Plates (Layer 3 - Atom-inspired Athletic Scrapyard Boxer)
+        // Ironclad Mk-IV Detachable Armor Plates (Layer 3 - Slim Athletic Atom-Inspired Boxer)
         ArmorIcHeadBrow = 23,
         ArmorIcHeadJaw = 24,
         ArmorIcChestLeft = 25,
@@ -50,7 +50,7 @@ namespace Steelbond.RobotArt
         ArmorIcThighPlate = 33,
         ArmorIcShinGreave = 34,
 
-        // Obsidian Rex Detachable Armor Plates (Layer 3 - Zeus-inspired Monolithic Jet-Black Champion)
+        // Obsidian Rex Detachable Armor Plates (Layer 3 - Lean V-Taper Zeus-Inspired Champion)
         ArmorOrCrimsonCrest = 35,
         ArmorOrFaceMask = 36,
         ArmorOrSternumV = 37,
@@ -69,14 +69,17 @@ namespace Steelbond.RobotArt
         FuncFloatingKneeShieldIc = 48,
         FuncFloatingKneeShieldOr = 49,
         ArmorDecalBadge = 50,
-        FuncHeadAntennas = 51
+        FuncHeadAntennas = 51,
+        FuncGloveEmeraldSeam = 52
     }
 
     /// <summary>
-    /// High-poly procedural hard-surface mecha mesh library producing 52 sculpted Real-Steel CAD meshes
-    /// (~65k-80k tris per robot!) across all 3 mechanical layers:
-    /// - IroncladMkIV: Athletic Atom-inspired underdog boxer (perforated mesh head, horizontal layered steel chest, bronze boxing arms).
-    /// - ObsidianRex: Monolithic Zeus-inspired jet-black champion (sleek domed stealth helmet, sweeping curved shoulder domes, massive rotary pile-driver forearms).
+    /// High-poly procedural hard-surface mecha mesh library producing 53 sculpted Real-Steel CAD meshes
+    /// calibrated to Wave 4 lean athletic humanoid proportions (Image 7 Real-Steel lineup):
+    /// - Compact layered deltoid-hugging pauldrons (no giant beach-ball shoulders).
+    /// - Slim chest depth and crisp V-taper into a narrow athletic waist.
+    /// - Rounded padded boxing-glove fists oriented along local -Y (knuckle dome faces down the extended arm!).
+    /// - Slimmer long athletic arms & legs (~49% height legs, ~1.0m arm reach).
     /// </summary>
     public static class ProceduralMechaMeshKit
     {
@@ -121,7 +124,7 @@ namespace Steelbond.RobotArt
                 Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
                 if (existing != null)
                 {
-                    // Copy mesh buffers directly (EditorUtility.CopySerialized leaves stale vertex buffers on Unity 6 Mesh assets!)
+                    // Direct mesh buffer overwrite preserves .meta GUIDs and guarantees fresh Wave 4 geometry on Unity 6
                     existing.Clear(false);
                     existing.indexFormat = fresh.indexFormat;
                     existing.vertices = fresh.vertices;
@@ -164,215 +167,209 @@ namespace Steelbond.RobotArt
 
         public static Mesh BuildMesh(MechaMeshId id)
         {
-            var b = new MechaMeshBuilder { UvScale = 2.4f };
+            var b = new MechaMeshBuilder { UvScale = 2.6f };
             switch (id)
             {
-                // ==================== LAYER 1: ENDOSKELETON ====================
+                // ==================== LAYER 1: SLIM ATHLETIC ENDOSKELETON ====================
                 case MechaMeshId.EndoVertebra:
-                    b.AddCylinder(new Vector3(0, -0.042f, 0), new Vector3(0, 0.042f, 0), 0.070f, 0.064f, 20, true, 0.009f);
-                    b.AddHollowRing(Vector3.zero, Vector3.up, 0.062f, 0.080f, 0.024f, 18);
-                    b.AddBeveledBox(new Vector3(0, 0, -0.078f), new Vector3(0.044f, 0.070f, 0.090f), 0.011f, Quaternion.Euler(-16f, 0, 0), 0.70f, 0.72f);
-                    b.AddBeveledBox(new Vector3(-0.088f, 0.006f, -0.014f), new Vector3(0.095f, 0.032f, 0.044f), 0.008f, Quaternion.Euler(0, 14f, -8f));
-                    b.AddBeveledBox(new Vector3( 0.088f, 0.006f, -0.014f), new Vector3(0.095f, 0.032f, 0.044f), 0.008f, Quaternion.Euler(0, -14f, 8f));
-                    b.AddHexBolt(new Vector3(0, 0.01f, -0.124f), Vector3.back, 0.012f, 0.008f);
+                    b.AddCylinder(new Vector3(0, -0.038f, 0), new Vector3(0, 0.038f, 0), 0.056f, 0.052f, 20, true, 0.007f);
+                    b.AddHollowRing(Vector3.zero, Vector3.up, 0.050f, 0.066f, 0.020f, 18);
+                    b.AddBeveledBox(new Vector3(0, 0, -0.062f), new Vector3(0.036f, 0.060f, 0.072f), 0.009f, Quaternion.Euler(-14f, 0, 0), 0.70f, 0.72f);
+                    b.AddBeveledBox(new Vector3(-0.070f, 0.005f, -0.010f), new Vector3(0.075f, 0.026f, 0.036f), 0.006f, Quaternion.Euler(0, 14f, -8f));
+                    b.AddBeveledBox(new Vector3( 0.070f, 0.005f, -0.010f), new Vector3(0.075f, 0.026f, 0.036f), 0.006f, Quaternion.Euler(0, -14f, 8f));
                     break;
 
                 case MechaMeshId.EndoRibArch:
+                    // Slim athletic curved ribcage (tight chest depth ~0.22m so guard arms never clip!)
                     for (int side = -1; side <= 1; side += 2)
                     {
-                        Vector3 p0 = new Vector3(side * 0.052f, 0.016f, -0.135f);
-                        Vector3 p1 = new Vector3(side * 0.235f, 0.010f, -0.095f);
-                        Vector3 p2 = new Vector3(side * 0.270f, -0.006f, 0.080f);
-                        Vector3 p3 = new Vector3(side * 0.132f, -0.014f, 0.160f);
-                        b.AddBezierTube(p0, p1, p2, p3, 0.018f, 16, 12);
-                        b.AddBeveledBox(p3 + new Vector3(-side * 0.014f, 0, 0.004f), new Vector3(0.048f, 0.034f, 0.026f), 0.006f, Quaternion.Euler(0, side * -28f, 0));
+                        Vector3 p0 = new Vector3(side * 0.044f, 0.014f, -0.095f);
+                        Vector3 p1 = new Vector3(side * 0.195f, 0.008f, -0.068f);
+                        Vector3 p2 = new Vector3(side * 0.215f, -0.005f, 0.055f);
+                        Vector3 p3 = new Vector3(side * 0.105f, -0.012f, 0.112f);
+                        b.AddBezierTube(p0, p1, p2, p3, 0.015f, 16, 10);
+                        b.AddBeveledBox(p3 + new Vector3(-side * 0.010f, 0, 0.003f), new Vector3(0.040f, 0.028f, 0.020f), 0.005f, Quaternion.Euler(0, side * -26f, 0));
                     }
                     break;
 
                 case MechaMeshId.EndoPelvisTruss:
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, -0.01f), 0.165f, 0.052f, 0.16f, 165f, 14, 1.04f, 0.88f, 0.014f);
-                    b.AddBeveledBox(new Vector3(0, 0.02f, -0.01f), new Vector3(0.40f, 0.145f, 0.24f), 0.024f, default, 1.04f, 0.96f, 0.72f, 0.84f);
-                    b.AddBeveledBox(new Vector3(0, -0.092f, 0.030f), new Vector3(0.180f, 0.148f, 0.21f), 0.022f, Quaternion.Euler(-12f, 0, 0), 1.02f, 0.96f, 0.46f, 0.68f);
-                    b.AddCylinder(new Vector3(-0.24f, -0.02f, 0), new Vector3(0.24f, -0.02f, 0), 0.072f, 0.072f, 22, true, 0.010f);
-                    b.AddHollowRing(new Vector3(-0.21f, -0.02f, 0), Vector3.right, 0.050f, 0.094f, 0.052f, 20);
-                    b.AddHollowRing(new Vector3( 0.21f, -0.02f, 0), Vector3.right, 0.050f, 0.094f, 0.052f, 20);
+                    // Compact narrow athletic pelvis saddle matching Image 7!
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.015f, -0.005f), 0.125f, 0.038f, 0.135f, 165f, 14, 1.02f, 0.86f, 0.011f);
+                    b.AddBeveledBox(new Vector3(0, 0.015f, -0.005f), new Vector3(0.30f, 0.125f, 0.175f), 0.020f, default, 1.02f, 0.94f, 0.72f, 0.84f);
+                    b.AddBeveledBox(new Vector3(0, -0.082f, 0.020f), new Vector3(0.145f, 0.125f, 0.165f), 0.018f, Quaternion.Euler(-12f, 0, 0), 1.00f, 0.94f, 0.44f, 0.66f);
+                    b.AddCylinder(new Vector3(-0.185f, -0.02f, 0), new Vector3(0.185f, -0.02f, 0), 0.054f, 0.054f, 20, true, 0.008f);
+                    b.AddHollowRing(new Vector3(-0.160f, -0.02f, 0), Vector3.right, 0.038f, 0.072f, 0.040f, 18);
+                    b.AddHollowRing(new Vector3( 0.160f, -0.02f, 0), Vector3.right, 0.038f, 0.072f, 0.040f, 18);
                     break;
 
                 case MechaMeshId.EndoReactorTurbine6:
-                    BuildReactorTurbine(b, bladeCount: 6, outerRadius: 0.098f);
+                    BuildReactorTurbine(b, bladeCount: 6, outerRadius: 0.080f);
                     break;
 
                 case MechaMeshId.EndoReactorTurbine8:
-                    BuildReactorTurbine(b, bladeCount: 8, outerRadius: 0.112f);
+                    BuildReactorTurbine(b, bladeCount: 8, outerRadius: 0.092f);
                     break;
 
                 case MechaMeshId.EndoReactorOrb:
-                    // Compact recessed internal mechanical plasma/emerald energy core (nested strictly inside ribcage!)
-                    b.AddEllipsoid(Vector3.zero, new Vector3(0.082f, 0.082f, 0.038f), 24, 16);
+                    b.AddEllipsoid(Vector3.zero, new Vector3(0.068f, 0.068f, 0.030f), 22, 14);
                     break;
 
                 case MechaMeshId.EndoReactorCage:
-                    // Deep dark-titanium recessed turbine shroud housing + 6 angled mechanical iris blades
-                    b.AddHollowRing(new Vector3(0, 0, -0.015f), Vector3.forward, 0.092f, 0.138f, 0.082f, 24);
-                    b.AddHollowRing(new Vector3(0, 0,  0.030f), Vector3.forward, 0.082f, 0.124f, 0.022f, 22);
+                    b.AddHollowRing(new Vector3(0, 0, -0.012f), Vector3.forward, 0.076f, 0.114f, 0.065f, 22);
+                    b.AddHollowRing(new Vector3(0, 0,  0.024f), Vector3.forward, 0.068f, 0.104f, 0.018f, 20);
                     for (int i = 0; i < 6; i++)
                     {
                         float deg = i * 60f;
                         float rad = deg * Mathf.Deg2Rad;
-                        Vector3 finPos = new Vector3(Mathf.Cos(rad) * 0.104f, Mathf.Sin(rad) * 0.104f, 0.036f);
+                        Vector3 finPos = new Vector3(Mathf.Cos(rad) * 0.088f, Mathf.Sin(rad) * 0.088f, 0.028f);
                         Quaternion finRot = Quaternion.Euler(0, 0, deg + 24f) * Quaternion.Euler(0, 18f, 0);
-                        b.AddBeveledBox(finPos, new Vector3(0.044f, 0.020f, 0.024f), 0.004f, finRot, 0.78f, 0.82f);
-                    }
-                    for (int i = 0; i < 8; i++)
-                    {
-                        float rad = i * 45f * Mathf.Deg2Rad;
-                        b.AddHexBolt(new Vector3(Mathf.Cos(rad) * 0.118f, Mathf.Sin(rad) * 0.118f, 0.042f), Vector3.forward, 0.0075f, 0.006f);
+                        b.AddBeveledBox(finPos, new Vector3(0.036f, 0.016f, 0.018f), 0.003f, finRot, 0.78f, 0.82f);
                     }
                     break;
 
                 case MechaMeshId.EndoServoDrum:
-                    b.AddCylinder(new Vector3(-0.072f, 0, 0), new Vector3(0.072f, 0, 0), 0.072f, 0.072f, 24, true, 0.010f);
-                    b.AddHollowRing(new Vector3(-0.054f, 0, 0), Vector3.right, 0.058f, 0.094f, 0.024f, 22);
-                    b.AddHollowRing(new Vector3( 0.054f, 0, 0), Vector3.right, 0.058f, 0.094f, 0.024f, 22);
-                    b.AddCylinder(new Vector3(-0.088f, 0, 0), new Vector3(0.088f, 0, 0), 0.030f, 0.030f, 12, true, 0.005f);
+                    b.AddCylinder(new Vector3(-0.056f, 0, 0), new Vector3(0.056f, 0, 0), 0.056f, 0.056f, 20, true, 0.008f);
+                    b.AddHollowRing(new Vector3(-0.042f, 0, 0), Vector3.right, 0.044f, 0.072f, 0.018f, 20);
+                    b.AddHollowRing(new Vector3( 0.042f, 0, 0), Vector3.right, 0.044f, 0.072f, 0.018f, 20);
+                    b.AddCylinder(new Vector3(-0.068f, 0, 0), new Vector3(0.068f, 0, 0), 0.024f, 0.024f, 12, true, 0.004f);
                     break;
 
                 case MechaMeshId.EndoCopperCoil:
-                    b.AddCylinder(new Vector3(-0.042f, 0, 0), new Vector3(0.042f, 0, 0), 0.084f, 0.084f, 22, true, 0.005f);
+                    b.AddCylinder(new Vector3(-0.034f, 0, 0), new Vector3(0.034f, 0, 0), 0.065f, 0.065f, 20, true, 0.004f);
                     break;
 
                 case MechaMeshId.EndoLimbTruss:
-                    b.AddBeveledBox(new Vector3(-0.036f, 0, 0), new Vector3(0.032f, 0.96f, 0.062f), 0.006f);
-                    b.AddBeveledBox(new Vector3( 0.036f, 0, 0), new Vector3(0.032f, 0.96f, 0.062f), 0.006f);
-                    b.AddHollowRing(new Vector3(0, -0.44f, 0), Vector3.up, 0.042f, 0.066f, 0.085f, 18);
-                    b.AddHollowRing(new Vector3(0,  0.00f, 0), Vector3.up, 0.038f, 0.062f, 0.064f, 18);
-                    b.AddHollowRing(new Vector3(0,  0.44f, 0), Vector3.up, 0.042f, 0.066f, 0.085f, 18);
-                    b.AddCylinder(new Vector3(-0.036f, -0.40f, 0), new Vector3(0.036f, -0.04f, 0), 0.012f, 0.012f, 10, false);
-                    b.AddCylinder(new Vector3( 0.036f, -0.40f, 0), new Vector3(-0.036f, -0.04f, 0), 0.012f, 0.012f, 10, false);
-                    b.AddCylinder(new Vector3(-0.036f,  0.04f, 0), new Vector3(0.036f,  0.40f, 0), 0.012f, 0.012f, 10, false);
-                    b.AddCylinder(new Vector3( 0.036f,  0.04f, 0), new Vector3(-0.036f,  0.40f, 0), 0.012f, 0.012f, 10, false);
+                    // Sleeker open skeletal bone frame along Y (-0.5..+0.5 normalized height)
+                    b.AddBeveledBox(new Vector3(-0.026f, 0, 0), new Vector3(0.024f, 0.96f, 0.048f), 0.005f);
+                    b.AddBeveledBox(new Vector3( 0.026f, 0, 0), new Vector3(0.024f, 0.96f, 0.048f), 0.005f);
+                    b.AddHollowRing(new Vector3(0, -0.44f, 0), Vector3.up, 0.032f, 0.050f, 0.070f, 16);
+                    b.AddHollowRing(new Vector3(0,  0.00f, 0), Vector3.up, 0.028f, 0.048f, 0.052f, 16);
+                    b.AddHollowRing(new Vector3(0,  0.44f, 0), Vector3.up, 0.032f, 0.050f, 0.070f, 16);
+                    b.AddCylinder(new Vector3(-0.026f, -0.40f, 0), new Vector3(0.026f, -0.04f, 0), 0.009f, 0.009f, 8, false);
+                    b.AddCylinder(new Vector3( 0.026f, -0.40f, 0), new Vector3(-0.026f, -0.04f, 0), 0.009f, 0.009f, 8, false);
+                    b.AddCylinder(new Vector3(-0.026f,  0.04f, 0), new Vector3(0.026f,  0.40f, 0), 0.009f, 0.009f, 8, false);
+                    b.AddCylinder(new Vector3( 0.026f,  0.04f, 0), new Vector3(-0.026f,  0.40f, 0), 0.009f, 0.009f, 8, false);
                     break;
 
                 case MechaMeshId.EndoHydraulicCylinder:
-                    b.AddCylinder(new Vector3(0, 0, 0.04f), new Vector3(0, 0, 0.62f), 0.032f, 0.032f, 16, true, 0.005f);
-                    b.AddHollowRing(new Vector3(0, 0, 0.08f), Vector3.forward, 0.028f, 0.043f, 0.030f, 16);
-                    b.AddHollowRing(new Vector3(0, 0, 0.58f), Vector3.forward, 0.026f, 0.043f, 0.036f, 16);
-                    b.AddBeveledBox(new Vector3(0, 0, 0.01f), new Vector3(0.056f, 0.056f, 0.046f), 0.008f);
+                    b.AddCylinder(new Vector3(0, 0, 0.04f), new Vector3(0, 0, 0.62f), 0.026f, 0.026f, 14, true, 0.004f);
+                    b.AddHollowRing(new Vector3(0, 0, 0.08f), Vector3.forward, 0.022f, 0.035f, 0.026f, 14);
+                    b.AddHollowRing(new Vector3(0, 0, 0.58f), Vector3.forward, 0.020f, 0.035f, 0.030f, 14);
+                    b.AddBeveledBox(new Vector3(0, 0, 0.01f), new Vector3(0.044f, 0.044f, 0.038f), 0.006f);
                     break;
 
                 case MechaMeshId.EndoHydraulicRod:
-                    b.AddCylinder(new Vector3(0, 0, 0.03f), new Vector3(0, 0, 0.72f), 0.017f, 0.017f, 14, true, 0.003f);
-                    b.AddCylinder(new Vector3(-0.025f, 0, 0.01f), new Vector3(0.025f, 0, 0.01f), 0.022f, 0.022f, 12, true, 0.003f);
+                    b.AddCylinder(new Vector3(0, 0, 0.03f), new Vector3(0, 0, 0.72f), 0.014f, 0.014f, 12, true, 0.003f);
+                    b.AddCylinder(new Vector3(-0.020f, 0, 0.01f), new Vector3(0.020f, 0, 0.01f), 0.018f, 0.018f, 10, true, 0.003f);
                     break;
 
                 case MechaMeshId.EndoBraidedHoseLoop:
                     b.AddBezierTube(
-                        new Vector3(0, -0.14f, -0.02f),
-                        new Vector3(0.025f, -0.08f, -0.095f),
-                        new Vector3(0.025f,  0.08f, -0.095f),
-                        new Vector3(0,  0.14f, -0.02f),
-                        0.016f, 16, 12);
+                        new Vector3(0, -0.14f, -0.015f),
+                        new Vector3(0.020f, -0.07f, -0.075f),
+                        new Vector3(0.020f,  0.07f, -0.075f),
+                        new Vector3(0,  0.14f, -0.015f),
+                        0.013f, 14, 10);
                     break;
 
                 case MechaMeshId.EndoClavicleYoke:
-                    // Clean anatomical collarbone beam + ribbed mechanical neck collar rings + angled trap hydraulic braces
-                    b.AddBeveledBox(new Vector3(0, 0, 0), new Vector3(0.68f, 0.088f, 0.21f), 0.018f, default, 0.94f, 0.85f);
-                    b.AddHollowRing(new Vector3(0, 0.055f, 0.01f), Vector3.up, 0.072f, 0.112f, 0.036f, 22);
-                    b.AddHollowRing(new Vector3(0, 0.095f, 0.01f), Vector3.up, 0.068f, 0.102f, 0.026f, 22);
-                    b.AddRoundedCapsule(new Vector3(-0.20f, 0.02f, 0.07f), new Vector3(-0.085f, 0.115f, 0.04f), 0.020f, 12);
-                    b.AddRoundedCapsule(new Vector3( 0.20f, 0.02f, 0.07f), new Vector3( 0.085f, 0.115f, 0.04f), 0.020f, 12);
+                    b.AddBeveledBox(new Vector3(0, 0, 0), new Vector3(0.56f, 0.072f, 0.165f), 0.015f, default, 0.94f, 0.85f);
+                    b.AddHollowRing(new Vector3(0, 0.048f, 0.005f), Vector3.up, 0.058f, 0.092f, 0.030f, 20);
+                    b.AddHollowRing(new Vector3(0, 0.082f, 0.005f), Vector3.up, 0.054f, 0.084f, 0.024f, 20);
+                    b.AddRoundedCapsule(new Vector3(-0.17f, 0.015f, 0.055f), new Vector3(-0.072f, 0.098f, 0.032f), 0.016f, 10);
+                    b.AddRoundedCapsule(new Vector3( 0.17f, 0.015f, 0.055f), new Vector3( 0.072f, 0.098f, 0.032f), 0.016f, 10);
                     break;
 
-                // ==================== LAYER 2: FUNCTIONAL SUB-ASSEMBLIES ====================
+                // ==================== LAYER 2: FUNCTIONAL SUB-ASSEMBLIES & BOXING GLOVES ====================
                 case MechaMeshId.FuncHeadSkull:
-                    // Smooth athletic humanoid-boxer cranium + circular ear joint hubs (clears CockpitCam at Z=+0.14!)
-                    b.AddEllipsoid(new Vector3(0, 0.032f, -0.016f), new Vector3(0.106f, 0.124f, 0.116f), 26, 18);
+                    // Sleek 1/7.5-height humanoid boxer cranium + circular ear hubs (clears CockpitCam at Z=+0.14!)
+                    b.AddEllipsoid(new Vector3(0, 0.030f, -0.015f), new Vector3(0.096f, 0.118f, 0.106f), 24, 16);
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        b.AddCylinder(new Vector3(s * 0.096f, 0.022f, -0.012f), new Vector3(s * 0.130f, 0.022f, -0.012f), 0.046f, 0.038f, 20, true, 0.006f);
-                        b.AddHollowRing(new Vector3(s * 0.126f, 0.022f, -0.012f), Vector3.right * s, 0.020f, 0.036f, 0.012f, 18);
+                        b.AddCylinder(new Vector3(s * 0.088f, 0.020f, -0.010f), new Vector3(s * 0.118f, 0.020f, -0.010f), 0.042f, 0.034f, 18, true, 0.005f);
+                        b.AddHollowRing(new Vector3(s * 0.114f, 0.020f, -0.010f), Vector3.right * s, 0.018f, 0.032f, 0.010f, 16);
                     }
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.025f, -0.018f), 0.122f, 0.032f, 0.135f, 100f, 12, 0.88f, 0.94f, 0.008f, Quaternion.Euler(0, 180f, 0));
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.022f, -0.015f), 0.110f, 0.026f, 0.125f, 100f, 12, 0.88f, 0.94f, 0.007f, Quaternion.Euler(0, 180f, 0));
                     break;
 
                 case MechaMeshId.FuncHeadAntennas:
-                    // Subtle low-profile circular ear LED accent rings + short rugged telemetry stub (classic Atom boxer silhouette!)
-                    b.AddHollowRing(new Vector3(-0.132f, 0.022f, -0.012f), Vector3.left,  0.016f, 0.026f, 0.008f, 16);
-                    b.AddHollowRing(new Vector3( 0.132f, 0.022f, -0.012f), Vector3.right, 0.016f, 0.026f, 0.008f, 16);
+                    b.AddHollowRing(new Vector3(-0.120f, 0.020f, -0.010f), Vector3.left,  0.014f, 0.024f, 0.007f, 16);
+                    b.AddHollowRing(new Vector3( 0.120f, 0.020f, -0.010f), Vector3.right, 0.014f, 0.024f, 0.007f, 16);
                     break;
 
                 case MechaMeshId.FuncVisorIronclad:
-                    // Atom-inspired subtle twin glowing cyan LED eyes glowing cleanly from behind the perforated steel face mesh!
-                    b.AddEllipsoid(new Vector3(-0.040f, 0.036f, 0.104f), new Vector3(0.022f, 0.012f, 0.010f), 14, 10);
-                    b.AddEllipsoid(new Vector3( 0.040f, 0.036f, 0.104f), new Vector3(0.022f, 0.012f, 0.010f), 14, 10);
+                    // Atom-inspired subtle glowing cyan LED eyes right behind the perforated steel face mesh!
+                    b.AddEllipsoid(new Vector3(-0.036f, 0.034f, 0.095f), new Vector3(0.020f, 0.011f, 0.009f), 14, 10);
+                    b.AddEllipsoid(new Vector3( 0.036f, 0.034f, 0.095f), new Vector3(0.020f, 0.011f, 0.009f), 14, 10);
                     break;
 
                 case MechaMeshId.FuncVisorObsidian:
-                    // Zeus-inspired menacing razor-narrow recessed crimson stealth slit visor tucked deep under sleek brow!
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.034f, -0.004f), 0.116f, 0.012f, 0.018f, 78f, 14, 0.96f, 0.96f, 0.002f);
+                    // Menacing narrow crimson stealth slit visor
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.032f, -0.004f), 0.106f, 0.011f, 0.016f, 76f, 14, 0.96f, 0.96f, 0.002f);
                     break;
 
                 case MechaMeshId.FuncJawGrille:
-                    // Atom-inspired curved dark perforated steel mesh faceplate covering front face smoothly (behind Z=+0.114 so CockpitCam is clear!)
-                    b.AddEllipsoid(new Vector3(0, 0.010f, 0.016f), new Vector3(0.098f, 0.106f, 0.094f), 24, 16);
+                    // Smooth rounded dark perforated steel face mask (behind Z=+0.105 so CockpitCam is unobstructed!)
+                    b.AddEllipsoid(new Vector3(0, 0.010f, 0.014f), new Vector3(0.088f, 0.100f, 0.086f), 22, 16);
                     break;
 
                 case MechaMeshId.FuncAbdomenSlats:
-                    // Athletic sculpted horizontal layered steel abdominal armor plates + ribbed oblique frame!
+                    // Narrow V-taper athletic segmented abdominal plates bridging slim chest into narrow waist!
                     for (int i = 0; i < 3; i++)
                     {
                         float t = i / 2f;
-                        float y = Mathf.Lerp(0.135f, -0.045f, t);
-                        float r = Mathf.Lerp(0.188f, 0.158f, t);
-                        b.AddCurvedArmorPlate(new Vector3(0, y, -0.002f), r, 0.038f, 0.078f, 148f, 16, 1.04f, 0.94f, 0.009f);
-                        b.AddBeveledBox(new Vector3(0, y, r + 0.016f), new Vector3(0.155f - t * 0.03f, 0.064f, 0.030f), 0.008f, Quaternion.Euler(-8f, 0, 0));
+                        float y = Mathf.Lerp(0.130f, -0.045f, t);
+                        float r = Mathf.Lerp(0.142f, 0.114f, t);
+                        b.AddCurvedArmorPlate(new Vector3(0, y, -0.002f), r, 0.030f, 0.072f, 155f, 16, 1.04f, 0.92f, 0.008f);
+                        b.AddBeveledBox(new Vector3(0, y, r + 0.012f), new Vector3(0.118f - t * 0.024f, 0.058f, 0.022f), 0.006f, Quaternion.Euler(-8f, 0, 0));
                     }
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        b.AddRoundedCapsule(new Vector3(s * 0.21f, 0.16f, 0.02f), new Vector3(s * 0.15f, -0.08f, 0.04f), 0.022f, 12);
+                        b.AddRoundedCapsule(new Vector3(s * 0.155f, 0.15f, 0.012f), new Vector3(s * 0.115f, -0.07f, 0.025f), 0.018f, 10);
                     }
                     break;
 
                 case MechaMeshId.FuncExhaustStack:
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        Vector3 p0 = new Vector3(s * 0.135f, -0.08f, -0.14f);
-                        Vector3 p1 = new Vector3(s * 0.160f,  0.14f, -0.21f);
-                        b.AddCylinder(p0, p1, 0.038f, 0.032f, 16, true, 0.005f);
-                        for (int k = 0; k < 3; k++)
-                        {
-                            float f = 0.28f + k * 0.26f;
-                            b.AddHollowRing(Vector3.Lerp(p0, p1, f), (p1 - p0).normalized, 0.030f, 0.050f, 0.014f, 16);
-                        }
+                        Vector3 p0 = new Vector3(s * 0.110f, -0.07f, -0.10f);
+                        Vector3 p1 = new Vector3(s * 0.130f,  0.12f, -0.15f);
+                        b.AddCylinder(p0, p1, 0.030f, 0.026f, 14, true, 0.004f);
+                        b.AddHollowRing(Vector3.Lerp(p0, p1, 0.55f), (p1 - p0).normalized, 0.024f, 0.040f, 0.012f, 14);
                     }
                     break;
 
                 case MechaMeshId.FuncBoxingFistIronclad:
-                    BuildSculptedBoxingGauntlet(b, isObsidian: false);
+                    BuildPaddedBoxingGlove(b, scale: 1.00f);
                     break;
 
                 case MechaMeshId.FuncBoxingFistObsidian:
-                    BuildSculptedBoxingGauntlet(b, isObsidian: true);
+                    BuildPaddedBoxingGlove(b, scale: 1.11f);
+                    break;
+
+                case MechaMeshId.FuncGloveEmeraldSeam:
+                    // Sleek subtle recessed emerald seam accent hugging Obsidian Rex's glossy black boxing glove!
+                    b.AddHollowRing(new Vector3(0, -0.012f, 0), Vector3.up, 0.088f, 0.106f, 0.016f, 22);
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.108f, 0.008f), 0.110f, 0.012f, 0.022f, 140f, 14, 1f, 1f, 0.003f);
                     break;
 
                 case MechaMeshId.FuncCombatBoot:
-                    // Sturdy athletic industrial boxing boot (grounded cleanly on Y = 0.00!)
-                    b.AddCylinder(new Vector3(0, 0.055f, -0.02f), new Vector3(0, 0.105f, -0.02f), 0.088f, 0.080f, 18, true, 0.008f);
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.025f, 0.02f), 0.122f, 0.040f, 0.108f, 170f, 14, 0.85f, 1.06f, 0.010f);
-                    b.AddBeveledBox(new Vector3(0, -0.028f, 0.035f), new Vector3(0.230f, 0.095f, 0.280f), 0.020f, default, 0.84f, 0.86f, 1.0f, 1.0f);
-                    b.AddBeveledBox(new Vector3(-0.060f, -0.044f, 0.198f), new Vector3(0.105f, 0.068f, 0.140f), 0.018f, default, 0.78f, 0.74f);
-                    b.AddBeveledBox(new Vector3( 0.060f, -0.044f, 0.198f), new Vector3(0.105f, 0.068f, 0.140f), 0.018f, default, 0.78f, 0.74f);
-                    b.AddBeveledBox(new Vector3(0, -0.034f, -0.148f), new Vector3(0.195f, 0.088f, 0.132f), 0.018f, default, 0.84f, 0.84f);
-                    b.AddRoundedCapsule(new Vector3(-0.045f, 0.05f, -0.10f), new Vector3(-0.055f, -0.050f, -0.195f), 0.020f, 12);
-                    b.AddRoundedCapsule(new Vector3( 0.045f, 0.05f, -0.10f), new Vector3( 0.055f, -0.050f, -0.195f), 0.020f, 12);
-                    b.AddHollowRing(new Vector3(-0.098f, 0.042f, -0.02f), Vector3.left, 0.022f, 0.050f, 0.018f, 16);
-                    b.AddHollowRing(new Vector3( 0.098f, 0.042f, -0.02f), Vector3.right, 0.022f, 0.050f, 0.018f, 16);
+                    // Sleek grounded athletic industrial boxing boot (sole cleanly at Y = -0.079 local -> Y = 0.000 world!)
+                    b.AddCylinder(new Vector3(0, 0.050f, -0.015f), new Vector3(0, 0.098f, -0.015f), 0.072f, 0.066f, 16, true, 0.007f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.020f, 0.015f), 0.098f, 0.032f, 0.095f, 170f, 14, 0.85f, 1.06f, 0.009f);
+                    b.AddBeveledBox(new Vector3(0, -0.028f, 0.035f), new Vector3(0.185f, 0.092f, 0.255f), 0.018f, default, 0.84f, 0.86f, 1.0f, 1.0f);
+                    b.AddBeveledBox(new Vector3(-0.048f, -0.045f, 0.180f), new Vector3(0.084f, 0.066f, 0.125f), 0.016f, default, 0.78f, 0.74f);
+                    b.AddBeveledBox(new Vector3( 0.048f, -0.045f, 0.180f), new Vector3(0.084f, 0.066f, 0.125f), 0.016f, default, 0.78f, 0.74f);
+                    b.AddBeveledBox(new Vector3(0, -0.034f, -0.130f), new Vector3(0.160f, 0.086f, 0.115f), 0.016f, default, 0.84f, 0.84f);
+                    b.AddRoundedCapsule(new Vector3(-0.038f, 0.045f, -0.085f), new Vector3(-0.045f, -0.048f, -0.172f), 0.016f, 10);
+                    b.AddRoundedCapsule(new Vector3( 0.038f, 0.045f, -0.085f), new Vector3( 0.045f, -0.048f, -0.172f), 0.016f, 10);
+                    b.AddHollowRing(new Vector3(-0.078f, 0.038f, -0.015f), Vector3.left, 0.018f, 0.040f, 0.015f, 16);
+                    b.AddHollowRing(new Vector3( 0.078f, 0.038f, -0.015f), Vector3.right, 0.018f, 0.040f, 0.015f, 16);
                     break;
 
                 case MechaMeshId.FuncShoulderRamBar:
-                    // Sleek black-chrome internal shoulder hydraulic piston assembly (tucked neatly UNDER Zeus's domed shoulder, NO yellow Lego block!)
-                    b.AddRoundedCapsule(new Vector3(-0.025f, -0.08f, -0.04f), new Vector3(0.015f, 0.07f, -0.04f), 0.024f, 14);
-                    b.AddRoundedCapsule(new Vector3(-0.025f, -0.08f,  0.04f), new Vector3(0.015f, 0.07f,  0.04f), 0.024f, 14);
+                    b.AddRoundedCapsule(new Vector3(-0.018f, -0.065f, -0.032f), new Vector3(0.012f, 0.055f, -0.032f), 0.018f, 12);
+                    b.AddRoundedCapsule(new Vector3(-0.018f, -0.065f,  0.032f), new Vector3(0.012f, 0.055f,  0.032f), 0.018f, 12);
                     break;
 
                 case MechaMeshId.FuncFloatingKneeShieldIc:
@@ -384,186 +381,171 @@ namespace Steelbond.RobotArt
                     break;
 
                 case MechaMeshId.ArmorDecalBadge:
-                    b.AddDecalBadgePlate(Vector3.zero, 0.19f, 0.19f, 0.014f, 0.007f);
+                    b.AddDecalBadgePlate(Vector3.zero, 0.15f, 0.15f, 0.012f, 0.006f);
                     break;
 
-                // ==================== LAYER 3A: IRONCLAD MK-IV (ATOM-INSPIRED ATHLETIC BOXER) ====================
+                // ==================== LAYER 3A: IRONCLAD MK-IV (SLIM ATHLETIC ATOM PROPORTIONS) ====================
                 case MechaMeshId.ArmorIcHeadBrow:
-                    // Atom's iconic smooth rounded weathered boxer helmet dome + thick curved brow band (clears CockpitCam Y=+0.03!)
-                    b.AddEllipsoid(new Vector3(0, 0.082f, -0.014f), new Vector3(0.132f, 0.106f, 0.144f), 28, 16, default, 0.0f, 0.56f);
-                    // Thick rounded protective boxer brow ridge sweeping across the forehead
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.088f, -0.008f), 0.130f, 0.028f, 0.050f, 175f, 18, 0.94f, 1.04f, 0.009f, Quaternion.Euler(8f, 0, 0));
-                    b.AddHexBolt(new Vector3(-0.098f, 0.102f, 0.092f), new Vector3(-0.5f, 0.1f, 0.85f), 0.008f, 0.006f);
-                    b.AddHexBolt(new Vector3( 0.098f, 0.102f, 0.092f), new Vector3( 0.5f, 0.1f, 0.85f), 0.008f, 0.006f);
+                    // Atom's sleek rounded boxer helmet dome + ribbed top crest + beveled brow band (clears CockpitCam Y=+0.03!)
+                    b.AddEllipsoid(new Vector3(0, 0.076f, -0.012f), new Vector3(0.118f, 0.098f, 0.130f), 26, 16, default, 0.0f, 0.56f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.082f, -0.006f), 0.116f, 0.024f, 0.044f, 175f, 18, 0.94f, 1.04f, 0.008f, Quaternion.Euler(8f, 0, 0));
+                    // Subtle machined crown ribs echoing Atom's iconic striped steel helmet crown (Image 2!)
+                    for (int r = -2; r <= 2; r++)
+                    {
+                        b.AddBeveledBox(new Vector3(r * 0.028f, 0.162f, -0.012f), new Vector3(0.012f, 0.018f, 0.165f), 0.003f);
+                    }
                     break;
 
                 case MechaMeshId.ArmorIcHeadJaw:
-                    // Sleek rounded bronze/silver boxer chin & cheek rim framing the dark perforated mesh face! (below Y=+0.005)
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.072f, -0.004f), 0.122f, 0.026f, 0.056f, 175f, 16, 1.04f, 0.86f, 0.009f, Quaternion.Euler(-10f, 0, 0));
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.066f, -0.004f), 0.110f, 0.022f, 0.050f, 175f, 16, 1.04f, 0.86f, 0.008f, Quaternion.Euler(-10f, 0, 0));
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        b.AddCurvedArmorPlate(new Vector3(s * 0.01f, -0.025f, -0.01f), 0.122f, 0.022f, 0.095f, 45f, 8, 1.0f, 0.92f, 0.006f, Quaternion.Euler(0, s * 78f, 0));
+                        b.AddCurvedArmorPlate(new Vector3(s * 0.008f, -0.022f, -0.008f), 0.110f, 0.018f, 0.086f, 45f, 8, 1.0f, 0.92f, 0.005f, Quaternion.Euler(0, s * 78f, 0));
                     }
                     break;
 
                 case MechaMeshId.ArmorIcChestLeft:
-                    BuildAtomHorizontalChestHalf(b, side: -1f);
+                    BuildAtomSlimChestHalf(b, side: -1f);
                     break;
 
                 case MechaMeshId.ArmorIcChestRight:
-                    BuildAtomHorizontalChestHalf(b, side: 1f);
+                    BuildAtomSlimChestHalf(b, side: 1f);
                     break;
 
                 case MechaMeshId.ArmorIcBackCowl:
-                    // Sleek curved athletic steel back armor + twin heatsink louver banks + twin hydraulic dorsal dampers
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.04f, -0.05f), 0.220f, 0.068f, 0.42f, 128f, 16, 0.98f, 0.82f, 0.016f, Quaternion.Euler(6f, 180f, 0));
-                    b.AddLouverBank(new Vector3(-0.14f, 0.06f, -0.275f), 0.110f, 0.20f, 0.032f, 6, -24f, Quaternion.Euler(-8f, -14f, 0));
-                    b.AddLouverBank(new Vector3( 0.14f, 0.06f, -0.275f), 0.110f, 0.20f, 0.032f, 6, -24f, Quaternion.Euler(-8f,  14f, 0));
-                    for (int s = -1; s <= 1; s += 2)
-                    {
-                        b.AddRoundedCapsule(new Vector3(s * 0.18f, 0.18f, -0.22f), new Vector3(s * 0.13f, -0.14f, -0.25f), 0.024f, 12);
-                    }
+                    // Slim sculpted athletic back plate hugging the ribcage tightly
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.035f, -0.035f), 0.172f, 0.048f, 0.38f, 130f, 16, 0.98f, 0.80f, 0.013f, Quaternion.Euler(5f, 180f, 0));
+                    b.AddLouverBank(new Vector3(-0.11f, 0.05f, -0.205f), 0.088f, 0.17f, 0.024f, 5, -24f, Quaternion.Euler(-6f, -14f, 0));
+                    b.AddLouverBank(new Vector3( 0.11f, 0.05f, -0.205f), 0.088f, 0.17f, 0.024f, 5, -24f, Quaternion.Euler(-6f,  14f, 0));
                     break;
 
                 case MechaMeshId.ArmorIcShieldPauldron:
-                    // Atom-inspired sleek athletic rounded shoulder dome with riveted scrapyard reinforcement flange (compact boxer proportion!)
-                    b.AddEllipsoid(new Vector3(-0.02f, 0.045f, 0), new Vector3(0.155f, 0.145f, 0.155f), 24, 14, Quaternion.Euler(0, 0, 12f), 0.0f, 0.62f);
-                    b.AddCurvedArmorPlate(new Vector3(0.01f, -0.01f, 0), 0.145f, 0.038f, 0.23f, 170f, 16, 0.86f, 1.06f, 0.012f, Quaternion.Euler(0, -90f, 8f));
-                    for (int r = -1; r <= 1; r++)
-                    {
-                        b.AddHexBolt(new Vector3(-0.165f, 0.045f, r * 0.068f), Vector3.left, 0.011f, 0.008f);
-                    }
+                    // COMPACT layered deltoid-hugging pauldron (NO giant beach-ball shoulder!)
+                    b.AddCurvedArmorPlate(new Vector3(0.015f, -0.025f, 0), 0.098f, 0.026f, 0.185f, 165f, 16, 0.84f, 1.04f, 0.009f, Quaternion.Euler(0, -90f, 6f));
+                    b.AddCurvedArmorPlate(new Vector3(0.005f,  0.025f, 0), 0.112f, 0.020f, 0.095f, 125f, 12, 0.78f, 1.02f, 0.007f, Quaternion.Euler(0, -90f, 18f));
+                    b.AddHexBolt(new Vector3(-0.115f, 0.015f,  0.048f), Vector3.left, 0.009f, 0.007f);
+                    b.AddHexBolt(new Vector3(-0.115f, 0.015f, -0.048f), Vector3.left, 0.009f, 0.007f);
                     break;
 
                 case MechaMeshId.ArmorIcRightPauldron:
-                    // Matching streamlined rounded athletic boxer shoulder dome
-                    b.AddEllipsoid(new Vector3(0.02f, 0.040f, 0), new Vector3(0.142f, 0.132f, 0.142f), 22, 14, Quaternion.Euler(0, 0, -12f), 0.0f, 0.62f);
-                    b.AddCurvedArmorPlate(new Vector3(-0.01f, -0.01f, 0), 0.135f, 0.034f, 0.20f, 160f, 14, 0.86f, 1.04f, 0.011f, Quaternion.Euler(0, 90f, -8f));
+                    // Compact sleek athletic right deltoid pauldron
+                    b.AddCurvedArmorPlate(new Vector3(-0.015f, -0.025f, 0), 0.094f, 0.024f, 0.170f, 160f, 14, 0.84f, 1.04f, 0.009f, Quaternion.Euler(0, 90f, -6f));
+                    b.AddCurvedArmorPlate(new Vector3(-0.005f,  0.025f, 0), 0.106f, 0.018f, 0.085f, 120f, 12, 0.78f, 1.02f, 0.007f, Quaternion.Euler(0, 90f, -18f));
                     break;
 
                 case MechaMeshId.ArmorIcBicepGuard:
-                    // Full athletic curved bronze/steel bicep shell wrapping smoothly around upper arm
-                    b.AddCurvedArmorPlate(Vector3.zero, 0.106f, 0.036f, 0.23f, 250f, 18, 1.06f, 0.90f, 0.011f);
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.01f, 0), 0.124f, 0.020f, 0.14f, 110f, 10, 1.02f, 0.94f, 0.006f);
+                    // Lean contoured athletic bicep armor (runs cleanly down -Y!)
+                    b.AddCurvedArmorPlate(Vector3.zero, 0.074f, 0.024f, 0.28f, 275f, 18, 1.06f, 0.90f, 0.008f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.01f, 0), 0.088f, 0.014f, 0.16f, 110f, 10, 1.02f, 0.94f, 0.005f);
                     break;
 
                 case MechaMeshId.ArmorIcForearmCuff:
-                    // Muscular tapered curved Atom bronze boxing forearm shell + twin side hydraulic collars + wrist ring!
-                    b.AddCurvedArmorPlate(Vector3.zero, 0.108f, 0.040f, 0.27f, 290f, 20, 0.94f, 1.08f, 0.013f);
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.128f, 0.026f, 0.20f, 130f, 12, 0.92f, 1.04f, 0.009f);
-                    b.AddHollowRing(new Vector3(0, -0.125f, 0), Vector3.up, 0.086f, 0.122f, 0.030f, 20);
-                    b.AddHollowRing(new Vector3(0,  0.115f, 0), Vector3.up, 0.082f, 0.116f, 0.026f, 20);
+                    // Slim tapered bronze boxing forearm sleeve leading seamlessly into the padded glove cuff!
+                    b.AddCurvedArmorPlate(Vector3.zero, 0.072f, 0.026f, 0.30f, 300f, 20, 1.06f, 0.88f, 0.009f);
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.088f, 0.018f, 0.21f, 120f, 12, 1.02f, 0.90f, 0.006f);
+                    b.AddHollowRing(new Vector3(0, -0.140f, 0), Vector3.up, 0.058f, 0.084f, 0.024f, 18);
+                    b.AddHollowRing(new Vector3(0,  0.130f, 0), Vector3.up, 0.062f, 0.088f, 0.022f, 18);
                     break;
 
                 case MechaMeshId.ArmorIcElbowCap:
-                    b.AddEllipsoid(new Vector3(0, 0, -0.055f), new Vector3(0.088f, 0.082f, 0.072f), 16, 10);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0, 0.005f), 0.076f, 0.022f, 0.105f, 125f, 12, 0.88f, 0.88f, 0.007f, Quaternion.Euler(8f, 180f, 0));
                     break;
 
                 case MechaMeshId.ArmorIcThighPlate:
-                    // Fuller athletic rounded silver-titanium thigh armor (Atom's sturdy boxer thighs — never spindly!)
-                    b.AddCurvedArmorPlate(Vector3.zero, 0.132f, 0.044f, 0.36f, 285f, 20, 1.12f, 0.88f, 0.014f);
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, 0), 0.154f, 0.026f, 0.26f, 135f, 12, 1.06f, 0.92f, 0.009f);
+                    // Lean athletic silver-titanium thigh armor (Image 7 Atom legs!)
+                    b.AddCurvedArmorPlate(Vector3.zero, 0.090f, 0.030f, 0.41f, 295f, 20, 1.12f, 0.86f, 0.011f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, 0), 0.108f, 0.018f, 0.28f, 130f, 12, 1.06f, 0.90f, 0.007f);
                     break;
 
                 case MechaMeshId.ArmorIcShinGreave:
-                    // Sturdy athletic contoured shin greave wrapping cleanly around calf + ankle collar
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.118f, 0.044f, 0.37f, 265f, 20, 1.08f, 0.86f, 0.014f);
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.01f, 0), 0.138f, 0.024f, 0.30f, 90f, 10, 0.95f, 0.86f, 0.009f);
-                    b.AddHollowRing(new Vector3(0, -0.175f, 0), Vector3.up, 0.084f, 0.118f, 0.034f, 20);
+                    // Lean tapered athletic shin greave + ankle guard ring
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.080f, 0.028f, 0.40f, 275f, 20, 1.08f, 0.82f, 0.011f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.01f, 0), 0.096f, 0.018f, 0.31f, 95f, 10, 0.96f, 0.84f, 0.007f);
+                    b.AddHollowRing(new Vector3(0, -0.185f, 0), Vector3.up, 0.060f, 0.088f, 0.028f, 18);
                     break;
 
                 case MechaMeshId.ArmorOrHazardTrimBar:
-                    b.AddBeveledBox(Vector3.zero, new Vector3(0.24f, 0.068f, 0.042f), 0.008f);
+                    b.AddBeveledBox(Vector3.zero, new Vector3(0.20f, 0.056f, 0.036f), 0.007f);
                     break;
 
-                // ==================== LAYER 3B: OBSIDIAN REX (ZEUS-INSPIRED MONOLITHIC JET-BLACK CHAMPION) ====================
+                // ==================== LAYER 3B: OBSIDIAN REX (LEAN V-TAPER ZEUS PROPORTIONS) ====================
                 case MechaMeshId.ArmorOrCrimsonCrest:
-                    // Zeus's sleek streamlined aerodynamic jet-black domed stealth helmet (ZERO 3-spike cartoon crown! Clears CockpitCam Y=+0.03!)
-                    b.AddEllipsoid(new Vector3(0, 0.072f, -0.018f), new Vector3(0.138f, 0.118f, 0.172f), 28, 18, Quaternion.Euler(-8f, 0, 0), 0.0f, 0.58f);
-                    // Sleek low-profile swept central aerodynamic crown keel (subtle stealth ridge, NOT a tall cartoon horn!)
-                    b.AddBeveledBox(new Vector3(0, 0.175f, -0.035f), new Vector3(0.036f, 0.036f, 0.255f), 0.009f, Quaternion.Euler(-10f, 0, 0), 0.55f, 0.78f);
-                    // Menacing low-slung swept stealth brow visor cowl overhanging the narrow crimson slit!
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.082f, -0.008f), 0.138f, 0.026f, 0.044f, 155f, 18, 0.90f, 1.06f, 0.008f, Quaternion.Euler(14f, 0, 0));
+                    // Sleek low-profile aerodynamic jet-black domed stealth helmet (1/7.5 height, zero spikes!)
+                    b.AddEllipsoid(new Vector3(0, 0.068f, -0.015f), new Vector3(0.122f, 0.106f, 0.148f), 26, 16, Quaternion.Euler(-8f, 0, 0), 0.0f, 0.58f);
+                    b.AddBeveledBox(new Vector3(0, 0.158f, -0.028f), new Vector3(0.030f, 0.028f, 0.220f), 0.007f, Quaternion.Euler(-10f, 0, 0), 0.55f, 0.78f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.076f, -0.006f), 0.122f, 0.022f, 0.040f, 155f, 18, 0.90f, 1.05f, 0.007f, Quaternion.Euler(14f, 0, 0));
                     break;
 
                 case MechaMeshId.ArmorOrFaceMask:
-                    // Smooth sleek monolithic jet-black stealth jaw & cheek cowl tucked deep into Zeus's collar (below Y=+0.005!)
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.068f, -0.004f), 0.132f, 0.030f, 0.072f, 185f, 18, 1.04f, 0.80f, 0.010f, Quaternion.Euler(-12f, 0, 0));
-                    b.AddBeveledBox(new Vector3(0, -0.086f, 0.118f), new Vector3(0.118f, 0.056f, 0.058f), 0.014f, Quaternion.Euler(-18f, 0, 0), 0.86f, 0.84f, 0.50f, 0.65f);
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.062f, -0.004f), 0.116f, 0.024f, 0.064f, 185f, 18, 1.04f, 0.80f, 0.009f, Quaternion.Euler(-12f, 0, 0));
+                    b.AddBeveledBox(new Vector3(0, -0.078f, 0.104f), new Vector3(0.104f, 0.048f, 0.048f), 0.011f, Quaternion.Euler(-18f, 0, 0), 0.86f, 0.84f, 0.50f, 0.65f);
                     break;
 
                 case MechaMeshId.ArmorOrSternumV:
-                    // Zeus's monolithic overlapping black-chrome sternum shell + heavy arched armored high-collar trap guard!
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.145f, 0.015f), 0.245f, 0.058f, 0.22f, 120f, 16, 1.08f, 0.76f, 0.016f, Quaternion.Euler(-10f, 0, 0));
-                    // Massive high-collar armored neck shroud framing Zeus's helmet!
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.255f, -0.015f), 0.205f, 0.055f, 0.155f, 225f, 18, 0.88f, 1.12f, 0.014f, Quaternion.Euler(12f, 180f, 0));
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.205f,  0.020f), 0.245f, 0.052f, 0.105f, 110f, 14, 0.92f, 1.05f, 0.014f, Quaternion.Euler(18f, 0, 0));
+                    // Lean V-taper jet-black sternum keel + sleek low-profile armored trap collar (slim depth!)
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.125f, 0.008f), 0.185f, 0.044f, 0.19f, 118f, 16, 1.08f, 0.74f, 0.013f, Quaternion.Euler(-10f, 0, 0));
+                    b.AddCurvedArmorPlate(new Vector3(0,  0.220f, -0.012f), 0.165f, 0.042f, 0.120f, 220f, 18, 0.88f, 1.10f, 0.012f, Quaternion.Euler(10f, 180f, 0));
+                    b.AddCurvedArmorPlate(new Vector3(0,  0.175f,  0.012f), 0.185f, 0.040f, 0.088f, 110f, 14, 0.92f, 1.04f, 0.011f, Quaternion.Euler(16f, 0, 0));
                     break;
 
                 case MechaMeshId.ArmorOrPecLeft:
-                    BuildZeusMonolithicPec(b, side: -1f);
+                    BuildZeusLeanPec(b, side: -1f);
                     break;
 
                 case MechaMeshId.ArmorOrPecRight:
-                    BuildZeusMonolithicPec(b, side: 1f);
+                    BuildZeusLeanPec(b, side: 1f);
                     break;
 
                 case MechaMeshId.ArmorOrBackVentCowl:
-                    // Sweeping curved monolithic black-chrome dorsal carapace + twin heavy radiator louvers + stabilizer cylinders
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.05f, -0.05f), 0.268f, 0.082f, 0.50f, 140f, 18, 1.04f, 0.76f, 0.018f, Quaternion.Euler(7f, 180f, 0));
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.04f, -0.035f), 0.205f, 0.056f, 0.44f, 138f, 18, 1.04f, 0.74f, 0.014f, Quaternion.Euler(6f, 180f, 0));
                     for (int s = -1; s <= 1; s += 2)
                     {
-                        b.AddLouverBank(new Vector3(s * 0.175f, 0.06f, -0.320f), 0.130f, 0.24f, 0.036f, 6, -28f, Quaternion.Euler(-10f, s * 16f, 0));
-                        b.AddRoundedCapsule(new Vector3(s * 0.23f, 0.18f, -0.25f), new Vector3(s * 0.16f, -0.16f, -0.28f), 0.028f, 12);
+                        b.AddLouverBank(new Vector3(s * 0.135f, 0.05f, -0.240f), 0.105f, 0.20f, 0.028f, 6, -26f, Quaternion.Euler(-8f, s * 16f, 0));
+                        b.AddRoundedCapsule(new Vector3(s * 0.18f, 0.16f, -0.19f), new Vector3(s * 0.125f, -0.15f, -0.21f), 0.022f, 12);
                     }
                     break;
 
                 case MechaMeshId.ArmorOrRamPauldron:
-                    // Zeus's iconic MASSIVE sweeping curved domed jet-black obsidian shoulder pauldron (ZERO boxy Lego wings or bright yellow blocks!)
-                    b.AddEllipsoid(new Vector3(0.03f, 0.065f, 0), new Vector3(0.215f, 0.195f, 0.215f), 28, 16, Quaternion.Euler(0, 0, -14f), 0.0f, 0.62f);
-                    // Layered overlapping curved outer shoulder carapace hugging the upper arm seamlessly
-                    b.AddCurvedArmorPlate(new Vector3(0.01f, -0.015f, 0), 0.195f, 0.054f, 0.28f, 185f, 18, 0.88f, 1.06f, 0.016f, Quaternion.Euler(0, 90f, -10f));
-                    b.AddCurvedArmorPlate(new Vector3(0.03f, -0.045f, 0), 0.218f, 0.032f, 0.18f, 130f, 14, 0.94f, 1.04f, 0.010f, Quaternion.Euler(0, 90f, -10f));
-                    b.AddLouverBank(new Vector3(0.215f, 0.05f, 0), 0.16f, 0.075f, 0.022f, 3, 24f, Quaternion.Euler(0, 90f, -18f));
+                    // COMPACT layered deltoid-hugging Zeus pauldron (REMOVED giant beach-ball sphere from Image 1!)
+                    b.AddCurvedArmorPlate(new Vector3(-0.010f, -0.025f, 0), 0.118f, 0.032f, 0.215f, 175f, 18, 0.84f, 1.04f, 0.011f, Quaternion.Euler(0, 90f, -8f));
+                    b.AddCurvedArmorPlate(new Vector3( 0.005f,  0.035f, 0), 0.132f, 0.024f, 0.115f, 145f, 14, 0.74f, 1.04f, 0.009f, Quaternion.Euler(0, 90f, -24f));
+                    b.AddCurvedArmorPlate(new Vector3( 0.015f, -0.065f, 0), 0.132f, 0.020f, 0.115f, 120f, 12, 0.94f, 1.02f, 0.007f, Quaternion.Euler(0, 90f, -6f));
                     break;
 
                 case MechaMeshId.ArmorOrBicepShell:
-                    // Hulking curved cylindrical obsidian bicep armor
-                    b.AddCurvedArmorPlate(Vector3.zero, 0.132f, 0.046f, 0.26f, 290f, 20, 1.06f, 0.88f, 0.014f);
+                    // Lean muscular jet-black obsidian bicep shell
+                    b.AddCurvedArmorPlate(Vector3.zero, 0.088f, 0.030f, 0.30f, 295f, 20, 1.08f, 0.88f, 0.010f);
                     break;
 
                 case MechaMeshId.ArmorOrCrusherGauntlet:
-                    // ZEUS SIGNATURE: MASSIVE ROTARY HYDRAULIC PILE-DRIVER FOREARM GAUNTLET!
-                    // Hulking cylindrical black-chrome/obsidian drum ringed by 6 exposed circumferential pile-driver hydraulic pistons + heavy rotary collars!
-                    b.AddCylinder(new Vector3(0, -0.155f, 0), new Vector3(0, 0.155f, 0), 0.148f, 0.126f, 24, true, 0.012f);
-                    // Heavy flanged rotary shock-absorber collars at elbow, mid-forearm, and wrist
-                    b.AddHollowRing(new Vector3(0,  0.125f, 0), Vector3.up, 0.118f, 0.162f, 0.042f, 24);
-                    b.AddHollowRing(new Vector3(0, -0.010f, 0), Vector3.up, 0.128f, 0.168f, 0.036f, 24);
-                    b.AddHollowRing(new Vector3(0, -0.135f, 0), Vector3.up, 0.122f, 0.172f, 0.046f, 24);
-                    // 6 heavy external circumferential hydraulic pile-driver piston barrels wrapping the forearm!
+                    // TIGHTER, SLEEKER ZEUS ROTARY HYDRAULIC PILE-DRIVER FOREARM (slimmed radius 0.084m so it NEVER clips torso!)
+                    b.AddCylinder(new Vector3(0, -0.165f, 0), new Vector3(0, 0.165f, 0), 0.088f, 0.078f, 22, true, 0.009f);
+                    b.AddHollowRing(new Vector3(0,  0.135f, 0), Vector3.up, 0.072f, 0.102f, 0.030f, 22);
+                    b.AddHollowRing(new Vector3(0,  0.000f, 0), Vector3.up, 0.078f, 0.106f, 0.026f, 22);
+                    b.AddHollowRing(new Vector3(0, -0.145f, 0), Vector3.up, 0.076f, 0.108f, 0.032f, 22);
+                    // 6 crisp slim circumferential chrome pile-driver rods hugging the forearm barrel!
                     for (int i = 0; i < 6; i++)
                     {
                         float ang = (i * 60f + 30f) * Mathf.Deg2Rad;
-                        float cx = Mathf.Cos(ang) * 0.154f;
-                        float cz = Mathf.Sin(ang) * 0.154f;
-                        b.AddCylinder(new Vector3(cx, -0.145f, cz), new Vector3(cx, 0.140f, cz), 0.022f, 0.020f, 12, true, 0.004f);
-                        b.AddHollowRing(new Vector3(cx, 0.06f, cz), Vector3.up, 0.018f, 0.030f, 0.024f, 10);
+                        float cx = Mathf.Cos(ang) * 0.094f;
+                        float cz = Mathf.Sin(ang) * 0.094f;
+                        b.AddCylinder(new Vector3(cx, -0.150f, cz), new Vector3(cx, 0.145f, cz), 0.013f, 0.012f, 10, true, 0.003f);
+                        b.AddHollowRing(new Vector3(cx, 0.055f, cz), Vector3.up, 0.011f, 0.019f, 0.018f, 10);
                     }
-                    // Heavy curved dorsal armor impact shield down outer face
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.172f, 0.034f, 0.26f, 105f, 12, 0.90f, 1.06f, 0.011f);
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.104f, 0.022f, 0.27f, 105f, 12, 0.92f, 1.04f, 0.008f);
                     break;
 
                 case MechaMeshId.ArmorOrThighPlate:
-                    // Thick muscular curved jet-black obsidian thigh carapace
-                    b.AddCurvedArmorPlate(Vector3.zero, 0.156f, 0.054f, 0.41f, 295f, 20, 1.12f, 0.88f, 0.016f);
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, 0), 0.180f, 0.032f, 0.30f, 130f, 14, 1.05f, 0.90f, 0.011f);
+                    // Lean muscular curved jet-black thigh armor (Image 7 Zeus legs!)
+                    b.AddCurvedArmorPlate(Vector3.zero, 0.106f, 0.036f, 0.45f, 295f, 20, 1.12f, 0.86f, 0.012f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, 0), 0.126f, 0.022f, 0.32f, 130f, 14, 1.05f, 0.88f, 0.008f);
                     break;
 
                 case MechaMeshId.ArmorOrHeavyGreave:
-                    // Monolithic curved jet-black heavyweight shin greave + heavy armored ankle collar
-                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.145f, 0.054f, 0.43f, 285f, 20, 0.96f, 1.12f, 0.016f);
-                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, 0), 0.172f, 0.034f, 0.35f, 110f, 12, 0.90f, 1.06f, 0.012f);
-                    b.AddHollowRing(new Vector3(0, -0.205f, 0), Vector3.up, 0.105f, 0.148f, 0.044f, 20);
+                    // Lean tapered armored heavyweight shin greave + ankle ring
+                    b.AddCurvedArmorPlate(new Vector3(0, -0.01f, 0), 0.096f, 0.034f, 0.44f, 285f, 20, 1.02f, 0.94f, 0.012f);
+                    b.AddCurvedArmorPlate(new Vector3(0, 0.02f, 0), 0.114f, 0.022f, 0.34f, 105f, 12, 0.94f, 0.96f, 0.008f);
+                    b.AddHollowRing(new Vector3(0, -0.205f, 0), Vector3.up, 0.072f, 0.104f, 0.034f, 20);
                     break;
             }
 
@@ -572,146 +554,132 @@ namespace Steelbond.RobotArt
 
         private static void BuildReactorTurbine(MechaMeshBuilder b, int bladeCount, float outerRadius)
         {
-            b.AddCylinder(new Vector3(0, 0, -0.018f), new Vector3(0, 0, 0.020f), 0.032f, 0.022f, 18, true, 0.004f);
-            b.AddHollowRing(Vector3.zero, Vector3.forward, outerRadius * 0.84f, outerRadius, 0.024f, 22);
+            b.AddCylinder(new Vector3(0, 0, -0.015f), new Vector3(0, 0, 0.016f), 0.026f, 0.018f, 16, true, 0.004f);
+            b.AddHollowRing(Vector3.zero, Vector3.forward, outerRadius * 0.84f, outerRadius, 0.020f, 20);
             for (int i = 0; i < bladeCount; i++)
             {
                 float deg = (360f / bladeCount) * i;
                 Quaternion rot = Quaternion.Euler(0, 0, deg) * Quaternion.Euler(0, 34f, 0);
-                Vector3 pos = Quaternion.Euler(0, 0, deg) * new Vector3(outerRadius * 0.54f, 0, 0.004f);
-                b.AddBeveledBox(pos, new Vector3(outerRadius * 0.62f, 0.024f, 0.010f), 0.003f, rot, 0.75f, 0.85f);
+                Vector3 pos = Quaternion.Euler(0, 0, deg) * new Vector3(outerRadius * 0.54f, 0, 0.003f);
+                b.AddBeveledBox(pos, new Vector3(outerRadius * 0.62f, 0.020f, 0.009f), 0.0025f, rot, 0.75f, 0.85f);
             }
         }
 
-        private static void BuildSculptedBoxingGauntlet(MechaMeshBuilder b, bool isObsidian)
+        /// <summary>
+        /// Builds a true rounded padded steel BOXING GLOVE (Images 2 & 3 — Atom & Noisy Boy inspired!):
+        /// - Wrist pivot at local (0, 0, 0).
+        /// - Padded knuckle striking dome points straight down local -Y (collinear with extended punch axis!).
+        /// - Smooth bulbous knuckle cushion, moulded tucked boxing thumb on inner -X side (mirrored on LeftFist),
+        ///   armored seam band, and flared protective wrist cuff (ZERO separate finger sticks!).
+        /// </summary>
+        private static void BuildPaddedBoxingGlove(MechaMeshBuilder b, float scale)
         {
-            float sc = isObsidian ? 1.24f : 1.04f;
+            float s = scale;
 
-            // Heavy hydraulic wrist shock-absorber collar
-            b.AddCylinder(new Vector3(0, 0.07f * sc, -0.02f), new Vector3(0, 0.135f * sc, -0.02f), 0.080f * sc, 0.090f * sc, 20, true, 0.008f);
-            b.AddHollowRing(new Vector3(0, 0.10f * sc, -0.02f), Vector3.up, 0.078f * sc, 0.102f * sc, 0.026f * sc, 20);
+            // 1. Flared protective wrist cuff wrapping seamlessly over the wrist pivot (Y = +0.065 .. -0.025)
+            b.AddCylinder(new Vector3(0, -0.028f * s, 0), new Vector3(0, 0.068f * s, 0), 0.094f * s, 0.076f * s, 24, true, 0.008f * s);
+            b.AddHollowRing(new Vector3(0, 0.048f * s, 0), Vector3.up, 0.070f * s, 0.092f * s, 0.022f * s, 22);
+            b.AddHollowRing(new Vector3(0, -0.012f * s, 0), Vector3.up, 0.086f * s, 0.104f * s, 0.020f * s, 22);
 
-            // Smooth rounded curved boxing-glove metacarpal shell
-            b.AddEllipsoid(new Vector3(0, 0.005f * sc, 0.015f * sc), new Vector3(0.118f * sc, 0.102f * sc, 0.122f * sc), 22, 14);
-            b.AddCurvedArmorPlate(new Vector3(0, 0.018f * sc, 0.005f * sc), 0.120f * sc, 0.030f * sc, 0.130f * sc, 165f, 16, 0.92f, 1.04f, 0.011f);
+            // 2. Smooth bulbous padded main boxing glove body (~1.6x old hand size! Centered near Y = -0.115)
+            b.AddEllipsoid(new Vector3(0, -0.102f * s, 0.008f * s), new Vector3(0.106f * s, 0.118f * s, 0.102f * s), 28, 18);
 
-            // 4 articulated rounded hydraulic fingers curled tightly into a heavyweight fighting fist!
-            for (int i = 0; i < 4; i++)
-            {
-                float fx = (-0.068f + i * 0.045f) * sc;
-                b.AddSphere(new Vector3(fx, 0.008f * sc, 0.118f * sc), 0.023f * sc, 12, 8);
-                b.AddRoundedCapsule(new Vector3(fx, 0.005f * sc, 0.120f * sc), new Vector3(fx, -0.062f * sc, 0.112f * sc), 0.021f * sc, 10);
-                b.AddRoundedCapsule(new Vector3(fx, -0.062f * sc, 0.112f * sc), new Vector3(fx, -0.082f * sc, 0.042f * sc), 0.019f * sc, 10);
-            }
+            // 3. Smooth curved padded knuckle striking face protruding along -Y (main punch impact dome!)
+            b.AddEllipsoid(new Vector3(0, -0.145f * s, 0.016f * s), new Vector3(0.098f * s, 0.088f * s, 0.090f * s), 26, 16);
 
-            // Curved armored thumb guard wrapping across inner palm
-            b.AddRoundedCapsule(new Vector3(-0.098f * sc, -0.015f * sc, 0.015f * sc), new Vector3(-0.086f * sc, -0.055f * sc, 0.098f * sc), 0.027f * sc, 12);
-            b.AddRoundedCapsule(new Vector3(-0.086f * sc, -0.055f * sc, 0.098f * sc), new Vector3(-0.032f * sc, -0.052f * sc, 0.128f * sc), 0.024f * sc, 12);
+            // 4. Curved dorsal armored glove plate & subtle knuckle seam crease (echoing Atom's bronze steel glove in Image 2!)
+            b.AddCurvedArmorPlate(new Vector3(0, -0.105f * s, 0.006f * s), 0.106f * s, 0.018f * s, 0.118f * s, 145f, 16, 0.94f, 0.90f, 0.007f * s);
+            b.AddCurvedArmorPlate(new Vector3(0, -0.172f * s, 0.014f * s), 0.092f * s, 0.016f * s, 0.052f * s, 130f, 14, 1.00f, 0.82f, 0.006f * s);
 
-            if (!isObsidian)
-            {
-                // Atom-inspired curved smooth bronze boxing knuckle plate + twin subtle hydraulic impact rams!
-                b.AddCurvedArmorPlate(new Vector3(0, 0.028f * sc, 0.018f * sc), 0.130f * sc, 0.026f * sc, 0.072f * sc, 120f, 12, 0.96f, 0.96f, 0.008f);
-                b.AddCylinder(new Vector3(-0.048f, 0.028f, 0.105f), new Vector3(-0.048f, 0.028f, 0.160f), 0.023f, 0.020f, 14, true, 0.005f);
-                b.AddCylinder(new Vector3( 0.048f, 0.028f, 0.105f), new Vector3( 0.048f, 0.028f, 0.160f), 0.023f, 0.020f, 14, true, 0.005f);
-            }
-            else
-            {
-                // Zeus-inspired colossal smooth beveled black-chrome heavyweight impact knuckle ram block (sleek machined brutality!)
-                b.AddCurvedArmorPlate(new Vector3(0, 0.028f * sc, 0.020f * sc), 0.136f * sc, 0.034f * sc, 0.088f * sc, 130f, 14, 0.94f, 0.98f, 0.010f);
-                for (int i = 0; i < 4; i++)
-                {
-                    float ang = Mathf.Lerp(-22f, 22f, i / 3f) * Mathf.Deg2Rad;
-                    Vector3 sPos = new Vector3(Mathf.Sin(ang) * 0.146f * sc, 0.030f * sc, 0.022f * sc + Mathf.Cos(ang) * 0.142f * sc);
-                    b.AddBeveledBox(sPos, new Vector3(0.036f * sc, 0.056f * sc, 0.032f * sc), 0.008f * sc, Quaternion.Euler(0, Mathf.Lerp(-16f, 16f, i / 3f), 0));
-                }
-            }
+            // 5. Moulded tucked padded boxing thumb hugging inner palm side (-X / -Z), no loose finger sticks!
+            b.AddRoundedCapsule(
+                new Vector3(-0.082f * s, -0.052f * s, -0.042f * s),
+                new Vector3(-0.072f * s, -0.128f * s, -0.058f * s),
+                0.036f * s, 16);
+            b.AddRoundedCapsule(
+                new Vector3(-0.072f * s, -0.128f * s, -0.058f * s),
+                new Vector3(-0.018f * s, -0.158f * s, -0.068f * s),
+                0.032f * s, 16);
+
+            // 6. Subtle palm grip roll pad & side cuff rivets
+            b.AddEllipsoid(new Vector3(0.012f * s, -0.118f * s, -0.065f * s), new Vector3(0.072f * s, 0.068f * s, 0.046f * s), 18, 12);
+            b.AddHexBolt(new Vector3( 0.088f * s, 0.012f * s, 0.025f * s), Vector3.right, 0.008f * s, 0.006f * s);
+            b.AddHexBolt(new Vector3(-0.088f * s, 0.012f * s, 0.025f * s), Vector3.left,  0.008f * s, 0.006f * s);
         }
 
         private static void BuildFloatingKneeShield(MechaMeshBuilder b, bool isObsidian)
         {
-            float sc = isObsidian ? 1.15f : 1.02f;
-            b.AddHollowRing(new Vector3(-0.108f * sc, 0, 0), Vector3.left, 0.026f * sc, 0.064f * sc, 0.024f * sc, 20);
-            b.AddHollowRing(new Vector3( 0.108f * sc, 0, 0), Vector3.right, 0.026f * sc, 0.064f * sc, 0.024f * sc, 20);
-            b.AddCylinder(new Vector3(-0.122f * sc, 0, 0), new Vector3(0.122f * sc, 0, 0), 0.024f * sc, 0.024f * sc, 14, true, 0.004f);
+            float sc = isObsidian ? 1.08f : 0.96f;
+            b.AddHollowRing(new Vector3(-0.082f * sc, 0, 0), Vector3.left,  0.020f * sc, 0.048f * sc, 0.018f * sc, 18);
+            b.AddHollowRing(new Vector3( 0.082f * sc, 0, 0), Vector3.right, 0.020f * sc, 0.048f * sc, 0.018f * sc, 18);
+            b.AddCylinder(new Vector3(-0.092f * sc, 0, 0), new Vector3(0.092f * sc, 0, 0), 0.018f * sc, 0.018f * sc, 12, true, 0.003f);
 
             if (!isObsidian)
             {
-                // Atom-inspired smooth rounded silver-titanium boxing kneecap
-                b.AddCurvedArmorPlate(new Vector3(0, 0.015f, 0.022f), 0.120f, 0.038f, 0.160f, 145f, 14, 0.90f, 0.88f, 0.012f, Quaternion.Euler(-10f, 0, 0));
+                b.AddCurvedArmorPlate(new Vector3(0, 0.012f, 0.018f), 0.086f, 0.028f, 0.132f, 145f, 14, 0.90f, 0.88f, 0.009f, Quaternion.Euler(-10f, 0, 0));
             }
             else
             {
-                // Zeus-inspired heavy monolithic curved obsidian knee ram guard
-                b.AddCurvedArmorPlate(new Vector3(0, 0.022f * sc, 0.026f * sc), 0.136f * sc, 0.044f * sc, 0.185f * sc, 155f, 16, 0.86f, 0.94f, 0.014f, Quaternion.Euler(-12f, 0, 0));
+                b.AddCurvedArmorPlate(new Vector3(0, 0.016f * sc, 0.020f * sc), 0.098f * sc, 0.032f * sc, 0.148f * sc, 155f, 16, 0.86f, 0.94f, 0.011f, Quaternion.Euler(-12f, 0, 0));
             }
         }
 
-        private static void BuildAtomHorizontalChestHalf(MechaMeshBuilder b, float side)
+        private static void BuildAtomSlimChestHalf(MechaMeshBuilder b, float side)
         {
-            // ATOM SIGNATURE: Heavy layered HORIZONTAL weathered silver-steel pectoral slabs meeting closely at sternum (only ~2cm vertical seam!)
-            // Completely conceals the internal round turbine in FullArmor, revealing it dramatically on Armor Detach or EndoskeletonOnly!
+            // Slim, athletic Atom horizontal weathered steel pectoral block (tight depth ~0.10m, narrow V-taper!)
             b.AddBeveledBox(
-                new Vector3(side * 0.148f, 0.068f, 0.172f),
-                new Vector3(0.282f, 0.220f, 0.148f),
-                0.022f,
-                Quaternion.Euler(8f, side * -12f, side * -3f),
-                0.96f, 0.90f, 0.92f, 0.92f);
+                new Vector3(side * 0.125f, 0.062f, 0.118f),
+                new Vector3(0.232f, 0.195f, 0.100f),
+                0.018f,
+                Quaternion.Euler(7f, side * -12f, side * -3f),
+                0.96f, 0.90f, 0.90f, 0.92f);
 
-            // Second layered lower horizontal steel chest/rib slab stepping smoothly into the athletic waist
             b.AddBeveledBox(
-                new Vector3(side * 0.138f, -0.105f, 0.152f),
-                new Vector3(0.258f, 0.142f, 0.128f),
-                0.020f,
-                Quaternion.Euler(-10f, side * -15f, side * 5f),
-                0.96f, 0.90f, 0.82f, 0.86f);
+                new Vector3(side * 0.112f, -0.095f, 0.105f),
+                new Vector3(0.205f, 0.128f, 0.090f),
+                0.016f,
+                Quaternion.Euler(-9f, side * -15f, side * 5f),
+                0.96f, 0.90f, 0.78f, 0.86f);
 
-            // Smooth curved outer rib wrap connecting chest slab seamlessly around the flank
             b.AddCurvedArmorPlate(
-                new Vector3(side * 0.06f, 0.01f, 0.01f),
-                0.228f, 0.046f, 0.34f, 65f, 12, 0.96f, 0.84f, 0.013f,
+                new Vector3(side * 0.048f, 0.01f, 0.005f),
+                0.175f, 0.036f, 0.31f, 65f, 12, 0.96f, 0.82f, 0.011f,
                 Quaternion.Euler(4f, side * 52f, 0));
 
-            // Sculpted curved clavicle shoulder collar frame
             b.AddBeveledBox(
-                new Vector3(side * 0.160f, 0.205f, 0.085f),
-                new Vector3(0.225f, 0.072f, 0.175f),
-                0.016f,
-                Quaternion.Euler(20f, side * -10f, side * -12f),
+                new Vector3(side * 0.132f, 0.185f, 0.058f),
+                new Vector3(0.185f, 0.062f, 0.138f),
+                0.014f,
+                Quaternion.Euler(18f, side * -10f, side * -12f),
                 0.86f, 0.86f);
 
-            // Subtle machined rivets along horizontal armor block edge
-            b.AddHexBolt(new Vector3(side * 0.255f, 0.115f, 0.228f), new Vector3(side * 0.25f, 0.1f, 0.96f), 0.011f, 0.008f);
-            b.AddHexBolt(new Vector3(side * 0.240f, 0.010f, 0.232f), new Vector3(side * 0.25f, 0.0f, 0.96f), 0.011f, 0.008f);
+            b.AddHexBolt(new Vector3(side * 0.205f, 0.105f, 0.165f), new Vector3(side * 0.25f, 0.1f, 0.96f), 0.009f, 0.007f);
+            b.AddHexBolt(new Vector3(side * 0.192f, 0.005f, 0.168f), new Vector3(side * 0.25f, 0.0f, 0.96f), 0.009f, 0.007f);
         }
 
-        private static void BuildZeusMonolithicPec(MechaMeshBuilder b, float side)
+        private static void BuildZeusLeanPec(MechaMeshBuilder b, float side)
         {
-            // ZEUS SIGNATURE: Massive sweeping curved overlapping jet-black obsidian pectoral carapace
-            // leaving only a tight recessed armored emerald vent channel down the center sternum!
+            // Slimmer, athletic V-taper Zeus jet-black pectoral carapace (Image 7 proportions!)
             b.AddCurvedArmorPlate(
-                new Vector3(side * 0.048f, 0.055f, 0.025f),
-                0.282f, 0.072f, 0.39f, 78f, 16, 1.06f, 0.80f, 0.018f,
-                Quaternion.Euler(8f, side * 26f, side * -8f));
+                new Vector3(side * 0.042f, 0.052f, 0.018f),
+                0.222f, 0.054f, 0.36f, 76f, 16, 1.06f, 0.76f, 0.015f,
+                Quaternion.Euler(7f, side * 26f, side * -8f));
 
-            // Layered smooth curved upper pectoral overhang armor meeting closely near sternum
             b.AddBeveledBox(
-                new Vector3(side * 0.180f, 0.095f, 0.228f),
-                new Vector3(0.320f, 0.248f, 0.118f),
-                0.028f,
-                Quaternion.Euler(12f, side * -18f, side * -9f),
-                1.02f, 0.88f, 0.80f, 0.84f);
+                new Vector3(side * 0.155f, 0.088f, 0.175f),
+                new Vector3(0.270f, 0.225f, 0.095f),
+                0.022f,
+                Quaternion.Euler(10f, side * -18f, side * -9f),
+                1.02f, 0.88f, 0.76f, 0.84f);
 
-            // Swept heavy layered trap/collar armor rising smoothly around Zeus's tucked stealth helmet!
             b.AddCurvedArmorPlate(
-                new Vector3(side * 0.125f, 0.245f, 0.02f),
-                0.205f, 0.062f, 0.145f, 75f, 12, 0.86f, 1.06f, 0.016f,
-                Quaternion.Euler(22f, side * 24f, side * -18f));
+                new Vector3(side * 0.105f, 0.215f, 0.012f),
+                0.165f, 0.046f, 0.120f, 72f, 12, 0.86f, 1.06f, 0.013f,
+                Quaternion.Euler(20f, side * 24f, side * -16f));
 
-            // Lower swept oblique rib prow
             b.AddCurvedArmorPlate(
-                new Vector3(side * 0.065f, -0.155f, 0.015f),
-                0.255f, 0.054f, 0.165f, 68f, 12, 0.96f, 0.74f, 0.014f,
+                new Vector3(side * 0.052f, -0.140f, 0.010f),
+                0.195f, 0.042f, 0.148f, 66f, 12, 0.96f, 0.70f, 0.012f,
                 Quaternion.Euler(-12f, side * 38f, side * 12f));
         }
     }
