@@ -278,14 +278,15 @@ namespace Steelbond.Arena
         {
             RenderSettings.skybox = null;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.140f, 0.188f, 0.268f, 1f);
-            RenderSettings.ambientEquatorColor = new Color(0.082f, 0.108f, 0.150f, 1f);
-            RenderSettings.ambientGroundColor = new Color(0.045f, 0.055f, 0.072f, 1f);
+            // Cool steel-blue stadium sky fill matching cinematic Real Steel championship lighting
+            RenderSettings.ambientSkyColor = new Color(0.110f, 0.172f, 0.285f, 1f);
+            RenderSettings.ambientEquatorColor = new Color(0.068f, 0.102f, 0.160f, 1f);
+            RenderSettings.ambientGroundColor = new Color(0.042f, 0.052f, 0.068f, 1f);
             RenderSettings.ambientIntensity = 1.0f;
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.036f, 0.050f, 0.072f, 1f);
+            RenderSettings.fogColor = new Color(0.028f, 0.046f, 0.078f, 1f);
             RenderSettings.fogDensity = 0.014f;
         }
 
@@ -734,7 +735,19 @@ namespace Steelbond.Arena
                     // Diagonal angled roof-truss gusset beam connecting I-beam to ceiling rafters
                     var brace = CreateBox("RoofGusset", iBeam, new Vector3(0f, 11.8f, -1.55f), new Vector3(0.22f, 0.22f, 4.4f), _materials.DarkSteelMaterial, false, castShadows: false);
                     brace.transform.localRotation = Quaternion.Euler(36f, 0f, 0f);
+
+                    // Real-Steel vertical electric-blue stadium column rib lights along upper deck bays
+                    CreateBox("StadiumBlueLightRib", iBeam,
+                        new Vector3(0f, 9.6f, -0.35f),
+                        new Vector3(0.14f, 6.8f, 0.06f),
+                        _materials.EmissiveStadiumBlueMaterial, false, castShadows: false);
                 }
+
+                // Cool-blue upper-deck stadium architectural wash fascia
+                CreateBox("UpperDeckBlueWashBar", sideRoot,
+                    new Vector3(0f, 10.6f, 16.2f),
+                    new Vector3(32f, 0.22f, 0.12f),
+                    _materials.EmissiveStadiumBlueMaterial, false, castShadows: false);
 
                 // 6. Corrugated dark industrial warehouse outer back wall & vertical buttresses
                 CreateBox("OuterCorrugatedWall", sideRoot,
@@ -836,88 +849,93 @@ namespace Steelbond.Arena
                 _mainFillLight.type = LightType.Directional;
             }
 
-            _mainFillLight.color = new Color(1.0f, 0.90f, 0.78f, 1f);
-            _mainFillLight.intensity = 1.02f;
+            // Balanced cool-neutral main directional light so metallic titanium & obsidian read crisply with zero glare blowout
+            _mainFillLight.color = new Color(0.95f, 0.96f, 1.0f, 1f);
+            _mainFillLight.intensity = 0.78f;
             _mainFillLight.shadows = LightShadows.Soft;
-            _mainFillLight.shadowStrength = 0.78f;
+            _mainFillLight.shadowStrength = 0.76f;
             _mainFillLight.shadowBias = 0.04f;
             _mainFillLight.shadowNormalBias = 0.35f;
-            _mainFillLight.transform.rotation = Quaternion.Euler(56f, -32f, 0f);
+            _mainFillLight.transform.rotation = Quaternion.Euler(54f, -30f, 0f);
 
-            // 1. Overhead Warm Sodium Key Spotlights (#FFD29D) + Multi-Layer Volumetric God-Ray Cones
+            // 1. Overhead Warm-Neutral Key Spotlights (controlled intensity — zero washed-out shoulder/chest specular glare!)
             Vector3[] warmSpotPositions =
             {
-                new Vector3(0f, 7.15f, -1.7f),
-                new Vector3(0f, 7.15f,  1.9f)
+                new Vector3(0f, 7.25f, -1.8f),
+                new Vector3(0f, 7.25f,  2.0f)
             };
             for (int i = 0; i < warmSpotPositions.Length; i++)
             {
                 var spot = CreateSpotLight(
                     $"OverheadSodiumKey_{i}", group,
                     warmSpotPositions[i], new Vector3(0f, 0.9f, 0f),
-                    new Color(1.0f, 0.824f, 0.616f, 1f),
-                    intensity: i == 0 ? 140f : 115f,
+                    new Color(1.0f, 0.89f, 0.76f, 1f),
+                    intensity: i == 0 ? 95f : 78f,
                     range: 17f,
                     spotAngle: 64f,
-                    innerAngle: 30f,
+                    innerAngle: 32f,
                     shadows: i == 0 ? LightShadows.Soft : LightShadows.None);
                 _warmKeySpots.Add(spot);
 
                 CreateDualLayerVolumetricShaft($"WarmGodRay_{i}", group, warmSpotPositions[i], new Vector3(0f, -0.2f, 0f),
-                    _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.85f);
+                    _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.82f);
             }
 
-            // Angled corner warm god-ray beams cutting diagonally from truss floodlights onto the ring
+            // Angled corner god-ray beams cutting diagonally from truss floodlights onto the ring
             CreateDualLayerVolumetricShaft("WarmCornerGodRay_A", group, new Vector3(-4.2f, 7.1f, -4.2f), new Vector3(-0.6f, -0.2f, -0.6f),
-                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.66f);
+                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.62f);
             CreateDualLayerVolumetricShaft("WarmCornerGodRay_B", group, new Vector3( 4.2f, 7.1f,  4.2f), new Vector3( 0.6f, -0.2f,  0.6f),
-                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.66f);
+                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.62f);
 
-            // 2. Cool Cyan Edge-Carving Rim Spotlights (#38D9FF) + Dual-Layer Cyan Volumetric Shafts
+            // 2. Cool Electric-Blue Rim Spotlights (#2AB4FF) carving obsidian carbon & silver titanium silhouettes
             Vector3[] cyanRimPositions =
             {
-                new Vector3(-5.6f, 5.6f, -5.6f),
-                new Vector3( 5.6f, 5.6f,  5.6f)
+                new Vector3(-6.2f, 6.2f, -5.8f),
+                new Vector3( 6.2f, 6.2f,  5.8f)
             };
             for (int i = 0; i < cyanRimPositions.Length; i++)
             {
                 var rim = CreateSpotLight(
                     $"CyanRimSpotlight_{i}", group,
                     cyanRimPositions[i], new Vector3(0f, 1.25f, 0f),
-                    new Color(0.220f, 0.851f, 1.0f, 1f),
-                    intensity: 175f,
-                    range: 19f,
-                    spotAngle: 58f,
-                    innerAngle: 26f,
+                    new Color(0.18f, 0.72f, 1.0f, 1f),
+                    intensity: 145f,
+                    range: 20f,
+                    spotAngle: 62f,
+                    innerAngle: 28f,
                     shadows: LightShadows.None);
                 _cyanRimSpots.Add(rim);
 
                 CreateDualLayerVolumetricShaft($"CyanGodRay_{i}", group, cyanRimPositions[i], new Vector3(0f, 0.35f, 0f),
-                    _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.72f);
+                    _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.78f);
             }
 
-            // 3. Four Warm Amber Corner Uplights (#FF8C24)
+            // 3. Two Warm Amber Low Corner Uplights + Two Cool Blue Upper-Deck Stadium Wash Lights (stays cleanly within URP 8-light budget!)
             float ul = 4.65f;
             Vector3[] amberPositions =
             {
                 new Vector3(-ul, 1.35f, -ul),
-                new Vector3( ul, 1.35f, -ul),
-                new Vector3( ul, 1.35f,  ul),
-                new Vector3(-ul, 1.35f,  ul)
+                new Vector3( ul, 1.35f,  ul)
             };
             for (int i = 0; i < amberPositions.Length; i++)
             {
                 var uplight = CreateSpotLight(
                     $"AmberCornerUplight_{i}", group,
                     amberPositions[i], new Vector3(0f, 1.05f, 0f),
-                    new Color(1.0f, 0.549f, 0.141f, 1f),
-                    intensity: 58f,
+                    new Color(1.0f, 0.56f, 0.16f, 1f),
+                    intensity: 42f,
                     range: 13f,
                     spotAngle: 82f,
                     innerAngle: 36f,
                     shadows: LightShadows.None);
                 _amberCornerLights.Add(uplight);
             }
+
+            // Cool-blue upper-deck stadium wash spots bathing the upper arena stands & catwalks in Real Steel blue
+            CreateSpotLight("UpperDeckBlueWash_N", group, new Vector3(0f, 11.2f, -9.5f), new Vector3(0f, 3.0f, 12.0f),
+                new Color(0.14f, 0.58f, 1.0f, 1f), intensity: 210f, range: 32f, spotAngle: 95f, innerAngle: 48f, shadows: LightShadows.None);
+            CreateSpotLight("UpperDeckBlueWash_S", group, new Vector3(0f, 11.2f, 9.5f), new Vector3(0f, 3.0f, -12.0f),
+                new Color(0.14f, 0.58f, 1.0f, 1f), intensity: 210f, range: 32f, spotAngle: 95f, innerAngle: 48f, shadows: LightShadows.None);
 
             // 4. Centered Box-Projected ReflectionProbe over the ring
             var probeGo = new GameObject("RingReflectionProbe");

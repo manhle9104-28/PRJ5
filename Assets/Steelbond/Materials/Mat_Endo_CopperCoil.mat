@@ -37,18 +37,18 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AnisoStrength: 0.34
-    - _BumpScale: 1.4
+    - _AnisoStrength: 0.22
+    - _BumpScale: 1.35
     - _Damage: 0
     - _DamageLevel: 0
     - _Heat: 0
     - _HeatLevel: 0
-    - _Metallic: 0.92
+    - _Metallic: 0.9
     - _OcclusionStrength: 0.85
-    - _RimHighlight: 0.18
-    - _Smoothness: 0.64
+    - _RimHighlight: 0.12
+    - _Smoothness: 0.58
     m_Colors:
-    - _BaseColor: {r: 0.7764706, g: 0.41960785, b: 0.20392157, a: 1}
+    - _BaseColor: {r: 0.68235296, g: 0.37254903, b: 0.19607843, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _HeatColor: {r: 2.4, g: 0.45, b: 0.08, a: 1}
   m_BuildTextureStacks: []

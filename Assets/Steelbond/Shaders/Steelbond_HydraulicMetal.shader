@@ -174,15 +174,15 @@ Shader "Steelbond/HydraulicMetal"
                 half smoothness = saturate(_Smoothness * maskSample.a + maskSample.b * 0.08h - damage * 0.22h);
                 half occlusion = lerp(1.0h, maskSample.g, _OcclusionStrength);
 
-                // Subtle grazing glint & crevice-masked thermal glow (never floods chrome/titanium into white Bloom!)
+                // Subtle grazing glint & crevice-masked thermal glow (zero specular bloom glare on chrome/titanium!)
                 half ndotv = saturate(dot(worldNormal, viewDirWS));
-                half fresnel = pow(1.0h - ndotv, 3.4h);
-                half creviceMask = saturate((1.0h - maskSample.g) * 1.35h + maskSample.b * 0.28h);
-                half3 rimSpec = albedo * fresnel * _RimHighlight * metallic * 0.14h;
-                half3 thermalGlow = _HeatColor.rgb * (heat * heat * creviceMask * 0.36h) * (0.82h + 0.18h * sin(_Time.y * 5.0h));
-                half3 rigEmission = _EmissionColor.rgb * (creviceMask * 0.24h);
-                half3 cappedHeat = min(thermalGlow + rigEmission, half3(0.75h, 0.36h, 0.12h));
-                half3 emission = cappedHeat + rimSpec + (albedo * mainLight.color * anisoSpec * 0.12h);
+                half fresnel = pow(1.0h - ndotv, 3.6h);
+                half creviceMask = saturate((1.0h - maskSample.g) * 1.35h + maskSample.b * 0.25h);
+                half3 rimSpec = albedo * fresnel * _RimHighlight * metallic * 0.08h;
+                half3 thermalGlow = _HeatColor.rgb * (heat * heat * creviceMask * 0.28h) * (0.82h + 0.18h * sin(_Time.y * 5.0h));
+                half3 rigEmission = _EmissionColor.rgb * (creviceMask * 0.18h);
+                half3 cappedHeat = min(thermalGlow + rigEmission, half3(0.62h, 0.28h, 0.09h));
+                half3 emission = cappedHeat + rimSpec + (albedo * mainLight.color * anisoSpec * 0.06h);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;

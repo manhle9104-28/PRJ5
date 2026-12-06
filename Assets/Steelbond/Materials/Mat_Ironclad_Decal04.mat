@@ -45,19 +45,19 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BumpScale: 1.05
-    - _ClearCoatMask: 0.18
+    - _BumpScale: 1
+    - _ClearCoatMask: 0.1
     - _ClearCoatSmoothness: 0.74
     - _Damage: 0
     - _DamageLevel: 0
-    - _EdgeWear: 0.4
+    - _EdgeWear: 0.34
     - _Heat: 0
     - _HeatLevel: 0
-    - _Metallic: 0.72
+    - _Metallic: 0.74
     - _OcclusionStrength: 0.88
-    - _RimSheen: 0.18
+    - _RimSheen: 0.12
     - _ScratchScale: 6
-    - _Smoothness: 0.5
+    - _Smoothness: 0.48
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _EdgeWearColor: {r: 0.6509804, g: 0.7137255, b: 0.7764706, a: 1}

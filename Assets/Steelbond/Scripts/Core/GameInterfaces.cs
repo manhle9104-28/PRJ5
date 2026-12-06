@@ -60,6 +60,29 @@ namespace Steelbond.Core
         void SimulateCommandByPhrase(string phrase);
     }
 
+    public interface IVoiceStudioService
+    {
+        IReadOnlyList<VoiceActionBinding> AllBindings { get; }
+        string[] AvailableMicrophones { get; }
+        int SelectedMicIndex { get; }
+        float VoiceThreshold01 { get; }
+        float CurrentMicLevel01 { get; }
+        bool IsCalibratingNoise { get; }
+        bool IsRecordingSample { get; }
+        string RecordingActionId { get; }
+        string LastDiagnosticMessage { get; }
+        string LastHeardSummary { get; }
+
+        void SelectMicrophone(int index);
+        void SetVoiceThreshold(float threshold01);
+        void CalibrateNoiseFloor();
+        void StartRecordVoicePrint(string actionId);
+        void ClearVoicePrints(string actionId);
+        void UpdateBindingPhrase(string actionId, string phrase);
+        void UpdateComboSteps(string actionId, VoiceActionKind[] steps);
+        void TriggerActionById(string actionId, bool isShowcase = false);
+    }
+
     public interface ICameraDirector
     {
         CameraMode CurrentMode { get; }
@@ -91,6 +114,7 @@ namespace Steelbond.Core
         public static ICombatAudio CombatAudio => Get<ICombatAudio>();
         public static ICombatVfx CombatVfx => Get<ICombatVfx>();
         public static IVoiceCommandSystem VoiceCommands => Get<IVoiceCommandSystem>();
+        public static IVoiceStudioService VoiceStudio => Get<IVoiceStudioService>();
         public static ICameraDirector CameraDirector => Get<ICameraDirector>();
         public static IReplaySystem ReplaySystem => Get<IReplaySystem>();
 

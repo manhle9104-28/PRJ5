@@ -64,6 +64,7 @@ namespace Steelbond.Cameras
         public float CockpitCrackLevel01 { get; private set; }
         public bool IsReplayOverrideActive => _replayOverrideActive;
         public bool IsDualCompareActive => _dualCompareInspectActive;
+        public bool IsVoiceShowcaseActive => _voiceShowcaseInspectActive;
 
         private RobotRigRefs _playerRig;
         private RobotRigRefs _opponentRig;
@@ -87,6 +88,7 @@ namespace Steelbond.Cameras
         private Transform _inspectFocusJoint;
         private float _manualOrbitPauseTimer = 4.0f;
         private bool _dualCompareInspectActive;
+        private bool _voiceShowcaseInspectActive;
 
         // Broadcast exchange zoom
         private float _broadcastZoomPulse;
@@ -113,7 +115,7 @@ namespace Steelbond.Cameras
         private Vignette _vignette;
         private Bloom _bloom;
         private float _baseVignetteIntensity = 0.28f;
-        private float _baseBloomIntensity = 0.34f;
+        private float _baseBloomIntensity = 0.16f;
         private float _caSpike;
         private float _vignetteSpike;
         private float _bloomSpike;
@@ -246,7 +248,8 @@ namespace Steelbond.Cameras
 
         /// <summary>
         /// Smoothly frames a specific area of the robot in GarageInspect mode:
-        /// "Full", "Head", "Core", "Arm", "Legs", or "DualCompare" (both robots side-by-side).
+        /// "Full", "Head", "Core", "Arm", "Legs", "DualCompare" (both robots side-by-side),
+        /// or "VoiceShowcase" (full-body center-left framing clear of the right-side Voice Studio drawer).
         /// </summary>
         public void FocusInspectPreset(string preset)
         {
@@ -254,11 +257,20 @@ namespace Steelbond.Cameras
             string key = preset.Trim().ToLowerInvariant();
             _inspectFocusJoint = null;
             _dualCompareInspectActive = false;
+            _voiceShowcaseInspectActive = false;
             _manualOrbitPauseTimer = HangarEntryTurntableDelay;
 
             var rig = _inspectTargetRig != null ? _inspectTargetRig : _playerRig;
 
-            if (key.Contains("dual") || key.Contains("compare") || key.Contains("so sánh") || key.Contains("2 mẫu"))
+            if (key.Contains("voice") || key.Contains("showcase") || key.Contains("studio") || key.Contains("xem chiêu"))
+            {
+                _voiceShowcaseInspectActive = true;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 1.24f, 0f);
+                _targetInspectDistance = 4.18f;
+                _targetInspectPitch = 8f;
+                _targetInspectYawOffset = 22f;
+            }
+            else if (key.Contains("dual") || key.Contains("compare") || key.Contains("so sánh") || key.Contains("2 mẫu"))
             {
                 _dualCompareInspectActive = true;
                 _manualOrbitPauseTimer = HangarEntryTurntableDelay + 2.0f;
@@ -329,6 +341,11 @@ namespace Steelbond.Cameras
             FocusInspectPreset(active ? "DualCompare" : "Full");
         }
 
+        public void SetVoiceShowcaseFocus(bool active)
+        {
+            FocusInspectPreset(active ? "VoiceShowcase" : "Full");
+        }
+
         public void SetTurntableAutoOrbit(bool enabled)
         {
             TurntableAutoOrbit = enabled;
@@ -390,9 +407,9 @@ namespace Steelbond.Cameras
         public void PulsePostProcessingImpact(float intensity01, bool isPlayerHit)
         {
             float t = Mathf.Clamp01(intensity01);
-            _caSpike = Mathf.Max(_caSpike, Mathf.Lerp(0.22f, 0.65f, t));
-            _vignetteSpike = Mathf.Max(_vignetteSpike, Mathf.Lerp(0.08f, 0.24f, t));
-            _bloomSpike = Mathf.Max(_bloomSpike, Mathf.Lerp(0.10f, 0.32f, t));
+            _caSpike = Mathf.Max(_caSpike, Mathf.Lerp(0.22f, 0.62f, t));
+            _vignetteSpike = Mathf.Max(_vignetteSpike, Mathf.Lerp(0.08f, 0.22f, t));
+            _bloomSpike = Mathf.Max(_bloomSpike, Mathf.Lerp(0.04f, 0.14f, t));
             if (isPlayerHit)
             {
                 _hitTintRed = Mathf.Max(_hitTintRed, Mathf.Lerp(0.35f, 0.85f, t));
@@ -618,7 +635,7 @@ namespace Steelbond.Cameras
             {
                 _manualOrbitPauseTimer -= dt;
             }
-            else if (TurntableAutoOrbit)
+            else if (TurntableAutoOrbit && !_voiceShowcaseInspectActive)
             {
                 _targetInspectYawOffset += TurntableSpeedDegPerSec * dt;
             }
@@ -679,6 +696,14 @@ namespace Steelbond.Cameras
                 focusWorld = _inspectFocusJoint != null
                     ? _inspectFocusJoint.position
                     : (rig != null ? rig.transform.TransformPoint(_inspectLocalFocusOffset) : basePos + _inspectLocalFocusOffset);
+
+                if (_voiceShowcaseInspectActive)
+                {
+                    // Shift aim point slightly right so the full-body robot frames cleanly center-left,
+                    // 100% clear of the right-side Voice Command Studio drawer (head to kicking feet visible!)
+                    Vector3 camRight = Vector3.Cross(Vector3.up, -frontDir).normalized;
+                    focusWorld += camRight * 0.44f;
+                }
             }
 
             // Base yaw looks directly at the robots' FRONT (+frontDir). Negate pitch so positive pitch elevates camera.
@@ -872,29 +897,32 @@ namespace Steelbond.Cameras
             if (!profile.TryGet<ColorAdjustments>(out var colorAdj))
             {
                 colorAdj = profile.Add<ColorAdjustments>(true);
-                colorAdj.postExposure.overrideState = true;
-                colorAdj.postExposure.value = 0.14f;
-                colorAdj.contrast.overrideState = true;
-                colorAdj.contrast.value = 12f;
-                colorAdj.saturation.overrideState = true;
-                colorAdj.saturation.value = -4f;
-                colorAdj.colorFilter.overrideState = true;
-                colorAdj.colorFilter.value = new Color(0.965f, 0.976f, 1.0f, 1f);
             }
+            colorAdj.postExposure.overrideState = true;
+            colorAdj.postExposure.value = 0.0f;
+            colorAdj.contrast.overrideState = true;
+            colorAdj.contrast.value = 10f;
+            colorAdj.saturation.overrideState = true;
+            colorAdj.saturation.value = -2f;
+            colorAdj.colorFilter.overrideState = true;
+            colorAdj.colorFilter.value = new Color(0.965f, 0.980f, 1.0f, 1f);
 
             if (!profile.TryGet<Bloom>(out _bloom))
             {
                 _bloom = profile.Add<Bloom>(true);
             }
+            // High threshold + strict clamp prevents ANY core light or metallic specular from blowing out to white
             _bloom.threshold.overrideState = true;
-            _bloom.threshold.value = 1.12f;
+            _bloom.threshold.value = 1.40f;
             _bloom.intensity.overrideState = true;
-            _bloom.intensity.value = 0.34f;
+            _bloom.intensity.value = 0.16f;
             _bloom.scatter.overrideState = true;
-            _bloom.scatter.value = 0.62f;
+            _bloom.scatter.value = 0.55f;
+            _bloom.clamp.overrideState = true;
+            _bloom.clamp.value = 2.0f;
             _bloom.highQualityFiltering.overrideState = true;
             _bloom.highQualityFiltering.value = true;
-            _baseBloomIntensity = 0.34f;
+            _baseBloomIntensity = 0.16f;
 
             if (!profile.TryGet<Vignette>(out _vignette))
             {

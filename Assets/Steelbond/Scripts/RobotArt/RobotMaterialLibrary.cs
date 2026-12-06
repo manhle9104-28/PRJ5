@@ -27,7 +27,8 @@ namespace Steelbond.RobotArt
         EndoBraidedCable = 13,
         IroncladDecal04 = 14,
         ObsidianDecalIX = 15,
-        DarkMachinedAlloy = 16
+        DarkMachinedAlloy = 16,
+        IroncladFaceMesh = 17
     }
 
     /// <summary>
@@ -66,6 +67,7 @@ namespace Steelbond.RobotArt
                 case RobotMaterialId.IroncladDecal04:       return "Mat_Ironclad_Decal04";
                 case RobotMaterialId.ObsidianDecalIX:       return "Mat_Obsidian_DecalIX";
                 case RobotMaterialId.DarkMachinedAlloy:     return "Mat_DarkMachinedAlloy";
+                case RobotMaterialId.IroncladFaceMesh:      return "Mat_Ironclad_FaceMesh";
                 default: return "Mat_Endo_Titanium";
             }
         }
@@ -189,139 +191,156 @@ namespace Steelbond.RobotArt
             switch (id)
             {
                 case RobotMaterialId.IroncladArmorGunmetal:
+                    // Atom-inspired weathered brushed silver-titanium raw industrial steel!
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladGunmetal, useEditorTextures,
-                        baseColor: Hex("#464E58"), metallic: 0.82f, smoothness: 0.46f, bumpScale: 1.10f,
-                        edgeWear: 0.50f, edgeColor: Hex("#9EAAB8"), rimSheen: 0.22f, rimColor: Hex("#6CC8FF"),
-                        clearCoat: 0.12f);
+                        baseColor: Hex("#848E98"), metallic: 0.86f, smoothness: 0.50f, bumpScale: 1.05f,
+                        edgeWear: 0.42f, edgeColor: Hex("#B6C0CA"), rimSheen: 0.16f, rimColor: Hex("#6CC8FF"),
+                        clearCoat: 0.08f);
                     break;
 
                 case RobotMaterialId.IroncladArmorCobalt:
+                    // Atom-inspired burnished weathered bronze-copper boxing steel (arms, gauntlets, helmet brow)!
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladCobalt, useEditorTextures,
-                        baseColor: Hex("#2A5B86"), metallic: 0.78f, smoothness: 0.50f, bumpScale: 1.05f,
-                        edgeWear: 0.52f, edgeColor: Hex("#A6B6C6"), rimSheen: 0.24f, rimColor: Hex("#58D8FF"),
-                        clearCoat: 0.18f);
+                        baseColor: Hex("#967252"), metallic: 0.84f, smoothness: 0.48f, bumpScale: 1.05f,
+                        edgeWear: 0.44f, edgeColor: Hex("#C6AE94"), rimSheen: 0.14f, rimColor: Hex("#FFD098"),
+                        clearCoat: 0.08f);
                     break;
 
                 case RobotMaterialId.IroncladHazardYellow:
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladHazard, useEditorTextures,
-                        baseColor: Hex("#E8AC1A"), metallic: 0.26f, smoothness: 0.48f, bumpScale: 0.90f,
-                        edgeWear: 0.35f, edgeColor: Hex("#96A0AA"), rimSheen: 0.10f, rimColor: Hex("#FFD880"),
-                        clearCoat: 0.10f);
+                        baseColor: Hex("#CFA028"), metallic: 0.28f, smoothness: 0.46f, bumpScale: 0.90f,
+                        edgeWear: 0.30f, edgeColor: Hex("#96A0AA"), rimSheen: 0.08f, rimColor: Hex("#FFD880"),
+                        clearCoat: 0.06f);
                     break;
 
                 case RobotMaterialId.IroncladVisorCoreCyan:
+                    // Controlled crisp electric cyan glow <= 1.0 HDR (ZERO pure-white blowout!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#18E0FF"),
+                        coolColor: Hex("#1AD8FF"),
                         overheatColor: Hex("#FF5A1F"),
-                        hdrIntensity: 1.65f,
-                        swirlSpeed: 2.6f,
-                        pulseSpeed: 3.4f,
-                        bandFreq: 7.5f,
-                        gridScale: 11f);
+                        hdrIntensity: 0.96f,
+                        swirlSpeed: 2.2f,
+                        pulseSpeed: 3.0f,
+                        bandFreq: 6.5f,
+                        gridScale: 10f);
                     break;
 
                 case RobotMaterialId.ObsidianArmorCarbon:
-                    // Carbon-obsidian stealth armor (#17191E lifted subtly so twill weave & cyan rim sparkle under ACES!)
+                    // Zeus-inspired monolithic gloss-matte jet-black obsidian carbon-steel!
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.ObsidianCarbon, useEditorTextures,
-                        baseColor: Hex("#232730"), metallic: 0.68f, smoothness: 0.46f, bumpScale: 1.20f,
-                        edgeWear: 0.58f, edgeColor: Hex("#748092"), rimSheen: 0.34f, rimColor: Hex("#52D6FF"),
-                        clearCoat: 0.24f);
+                        baseColor: Hex("#161920"), metallic: 0.72f, smoothness: 0.56f, bumpScale: 1.10f,
+                        edgeWear: 0.34f, edgeColor: Hex("#4A5464"), rimSheen: 0.22f, rimColor: Hex("#48B8FF"),
+                        clearCoat: 0.34f);
                     break;
 
                 case RobotMaterialId.ObsidianArmorGraphite:
+                    // Zeus-inspired machined black-chrome gunmetal (collars, pile-driver barrels, joints)!
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.ObsidianCarbon, useEditorTextures,
-                        baseColor: Hex("#363D4A"), metallic: 0.80f, smoothness: 0.52f, bumpScale: 1.00f,
-                        edgeWear: 0.48f, edgeColor: Hex("#94A0B0"), rimSheen: 0.26f, rimColor: Hex("#7ACFFF"),
-                        clearCoat: 0.16f);
+                        baseColor: Hex("#252A34"), metallic: 0.88f, smoothness: 0.60f, bumpScale: 0.95f,
+                        edgeWear: 0.32f, edgeColor: Hex("#6A7484"), rimSheen: 0.18f, rimColor: Hex("#6CC4FF"),
+                        clearCoat: 0.24f);
                     break;
 
                 case RobotMaterialId.ObsidianGoldAnodized:
+                    // Smoked dark machined titanium-gunmetal trim (eliminates white-clipped yellow shoulder glare!)
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.ObsidianGold, useEditorTextures,
-                        baseColor: Hex("#CFA02E"), metallic: 0.92f, smoothness: 0.72f, bumpScale: 0.88f,
-                        edgeWear: 0.38f, edgeColor: Hex("#F5DA92"), rimSheen: 0.24f, rimColor: Hex("#FFD070"),
-                        clearCoat: 0.20f);
+                        baseColor: Hex("#505866"), metallic: 0.86f, smoothness: 0.56f, bumpScale: 0.85f,
+                        edgeWear: 0.28f, edgeColor: Hex("#848E9E"), rimSheen: 0.14f, rimColor: Hex("#88C8FF"),
+                        clearCoat: 0.14f);
                     break;
 
                 case RobotMaterialId.ObsidianEndoDarkSteel:
                     mat = CreateHydraulicMaterial(
                         GetMaterialName(id), PbrTextureSetId.EndoTitanium, useEditorTextures,
-                        baseColor: Hex("#464E5A"), metallic: 0.88f, smoothness: 0.56f, bumpScale: 1.00f,
-                        aniso: 0.22f, rimHighlight: 0.18f);
+                        baseColor: Hex("#2E343E"), metallic: 0.88f, smoothness: 0.54f, bumpScale: 0.95f,
+                        aniso: 0.16f, rimHighlight: 0.12f);
                     break;
 
                 case RobotMaterialId.ObsidianOpticCrimson:
+                    // Menacing narrow crimson slit visor (saturated red, <= 1.05 HDR, zero white clipping!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#FF1E2D"),
-                        overheatColor: Hex("#FF6814"),
-                        hdrIntensity: 2.15f,
-                        swirlSpeed: 1.8f,
-                        pulseSpeed: 4.0f,
-                        bandFreq: 5.5f,
-                        gridScale: 14f);
+                        coolColor: Hex("#FF2030"),
+                        overheatColor: Hex("#FF5518"),
+                        hdrIntensity: 1.04f,
+                        swirlSpeed: 1.6f,
+                        pulseSpeed: 3.4f,
+                        bandFreq: 5.0f,
+                        gridScale: 12f);
                     break;
 
                 case RobotMaterialId.ObsidianCoreAmber:
+                    // Zeus-inspired subtle recessed emerald-green mechanical vent glow (shifts fiery red-amber on overheat; strictly <= 0.92 HDR, ZERO nuclear orb!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#FF7A14"),
-                        overheatColor: Hex("#FFD060"),
-                        hdrIntensity: 1.95f,
-                        swirlSpeed: 3.2f,
-                        pulseSpeed: 4.4f,
-                        bandFreq: 9.0f,
+                        coolColor: Hex("#18E082"),
+                        overheatColor: Hex("#FF4814"),
+                        hdrIntensity: 0.92f,
+                        swirlSpeed: 2.4f,
+                        pulseSpeed: 3.2f,
+                        bandFreq: 7.5f,
                         gridScale: 10f);
                     break;
 
                 case RobotMaterialId.EndoTitanium:
                     mat = CreateHydraulicMaterial(
                         GetMaterialName(id), PbrTextureSetId.EndoTitanium, useEditorTextures,
-                        baseColor: Hex("#5B6573"), metallic: 0.88f, smoothness: 0.56f, bumpScale: 1.00f,
-                        aniso: 0.24f, rimHighlight: 0.18f);
+                        baseColor: Hex("#56606D"), metallic: 0.86f, smoothness: 0.52f, bumpScale: 0.95f,
+                        aniso: 0.16f, rimHighlight: 0.12f);
                     break;
 
                 case RobotMaterialId.EndoHydraulicChrome:
+                    // Realistic brushed hydraulic chrome (zero specular bloom flare!)
                     mat = CreateHydraulicMaterial(
                         GetMaterialName(id), PbrTextureSetId.EndoChrome, useEditorTextures,
-                        baseColor: Hex("#BAC5D0"), metallic: 0.96f, smoothness: 0.78f, bumpScale: 0.65f,
-                        aniso: 0.26f, rimHighlight: 0.16f);
+                        baseColor: Hex("#9EA9B5"), metallic: 0.94f, smoothness: 0.68f, bumpScale: 0.65f,
+                        aniso: 0.16f, rimHighlight: 0.10f);
                     break;
 
                 case RobotMaterialId.EndoCopperCoil:
                     mat = CreateHydraulicMaterial(
                         GetMaterialName(id), PbrTextureSetId.EndoCopperCoil, useEditorTextures,
-                        baseColor: Hex("#C66B34"), metallic: 0.92f, smoothness: 0.64f, bumpScale: 1.40f,
-                        aniso: 0.34f, rimHighlight: 0.18f);
+                        baseColor: Hex("#AE5F32"), metallic: 0.90f, smoothness: 0.58f, bumpScale: 1.35f,
+                        aniso: 0.22f, rimHighlight: 0.12f);
                     break;
 
                 case RobotMaterialId.IroncladDecal04:
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladDecal04, useEditorTextures,
-                        baseColor: Color.white, metallic: 0.72f, smoothness: 0.50f, bumpScale: 1.05f,
-                        edgeWear: 0.40f, edgeColor: Hex("#A6B6C6"), rimSheen: 0.18f, rimColor: Hex("#58D8FF"),
-                        clearCoat: 0.18f);
+                        baseColor: Color.white, metallic: 0.74f, smoothness: 0.48f, bumpScale: 1.00f,
+                        edgeWear: 0.34f, edgeColor: Hex("#A6B6C6"), rimSheen: 0.12f, rimColor: Hex("#58D8FF"),
+                        clearCoat: 0.10f);
                     break;
 
                 case RobotMaterialId.ObsidianDecalIX:
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.ObsidianDecalIX, useEditorTextures,
-                        baseColor: Color.white, metallic: 0.78f, smoothness: 0.56f, bumpScale: 1.15f,
-                        edgeWear: 0.45f, edgeColor: Hex("#8A94A2"), rimSheen: 0.24f, rimColor: Hex("#52D6FF"),
+                        baseColor: Color.white, metallic: 0.78f, smoothness: 0.56f, bumpScale: 1.10f,
+                        edgeWear: 0.32f, edgeColor: Hex("#6A7484"), rimSheen: 0.16f, rimColor: Hex("#52D6FF"),
                         clearCoat: 0.22f);
                     break;
 
                 case RobotMaterialId.DarkMachinedAlloy:
                     mat = CreateHydraulicMaterial(
                         GetMaterialName(id), PbrTextureSetId.EndoTitanium, useEditorTextures,
-                        baseColor: Hex("#1E232B"), metallic: 0.86f, smoothness: 0.48f, bumpScale: 0.90f,
-                        aniso: 0.16f, rimHighlight: 0.14f);
+                        baseColor: Hex("#1A1F26"), metallic: 0.86f, smoothness: 0.46f, bumpScale: 0.85f,
+                        aniso: 0.12f, rimHighlight: 0.10f);
+                    break;
+
+                case RobotMaterialId.IroncladFaceMesh:
+                    // Perforated dark brushed-steel speaker-grille face mesh for Atom-inspired Ironclad head!
+                    mat = CreateArmorMaterial(
+                        GetMaterialName(id), PbrTextureSetId.IroncladFaceMesh, useEditorTextures,
+                        baseColor: Color.white, metallic: 0.84f, smoothness: 0.46f, bumpScale: 1.45f,
+                        edgeWear: 0.22f, edgeColor: Hex("#707A86"), rimSheen: 0.10f, rimColor: Hex("#48C8FF"),
+                        clearCoat: 0.05f);
                     break;
 
                 case RobotMaterialId.EndoBraidedCable:

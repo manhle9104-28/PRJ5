@@ -273,9 +273,9 @@ namespace Steelbond.AI
             _decisionTimer -= dt;
             if (_decisionTimer > 0f || selfFighter.IsAttacking) return;
 
-            if (dist <= 2.38f)
+            if (dist <= 2.52f)
             {
-                ChooseAndLaunchOffense(myVitals, playerVitals);
+                ChooseAndLaunchOffense(myVitals, playerVitals, dist);
             }
             else
             {
@@ -298,7 +298,10 @@ namespace Steelbond.AI
             if (Random.value > defenseChance) return;
 
             AttackType incoming = targetFighter.CurrentAttackType;
-            bool incomingIsLow = incoming == AttackType.BodyRip;
+            bool incomingIsLow = incoming == AttackType.BodyRip ||
+                                 incoming == AttackType.LowLegKick ||
+                                 incoming == AttackType.FrontPushKick ||
+                                 incoming == AttackType.KneeStrike;
 
             // Occasional slip against heavy punches on Contender/Champion
             float slipChance = difficulty == AIDifficultyProfile.Champion ? 0.28f
@@ -314,20 +317,32 @@ namespace Steelbond.AI
             _guardHoldTimer = Random.Range(0.45f, 0.85f);
         }
 
-        private void ChooseAndLaunchOffense(RobotVitalsSnapshot myVitals, RobotVitalsSnapshot playerVitals)
+        private void ChooseAndLaunchOffense(RobotVitalsSnapshot myVitals, RobotVitalsSnapshot playerVitals, float dist)
         {
             selfFighter.SetGuard(GuardState.None);
 
             GuardState playerGuard = targetFighter.CurrentGuard;
             bool leftArmWeak = myVitals.LeftArm.CurrentIntegrity < 22f;
             bool rightArmWeak = myVitals.RightArm.CurrentIntegrity < 22f;
+            bool legsHealthyForKicks = myVitals.Legs.CurrentIntegrity > 32f;
             bool onOilWithWeakLegs = selfFighter.CurrentHazard == ArenaHazardMode.OilSlick && myVitals.Legs.CurrentIntegrity < 45f;
 
             // Read Player's Guard:
-            // - If player holds HighGuard -> rip TorsoCore / Legs!
+            // - If player holds HighGuard -> punish Legs / TorsoCore with LowLegKick, KneeStrike, or BodyRip!
             if (playerGuard == GuardState.HighGuard)
             {
-                if (!leftArmWeak)
+                if (legsHealthyForKicks && !onOilWithWeakLegs && Random.value < 0.52f)
+                {
+                    if (dist <= 2.05f && Random.value < 0.45f)
+                    {
+                        selfFighter.QueueAttack(AttackType.KneeStrike, BodyPartId.TorsoCore);
+                    }
+                    else
+                    {
+                        selfFighter.QueueAttack(AttackType.LowLegKick, BodyPartId.Legs);
+                    }
+                }
+                else if (!leftArmWeak)
                 {
                     selfFighter.QueueAttack(AttackType.BodyRip, BodyPartId.TorsoCore);
                     if (Random.value < 0.55f && !rightArmWeak)
@@ -343,10 +358,14 @@ namespace Steelbond.AI
                 return;
             }
 
-            // - If player holds LowGuard -> punish Head directly!
+            // - If player holds LowGuard -> punish Head with Uppercut, RoundhouseKick, or 1-2!
             if (playerGuard == GuardState.LowGuard)
             {
-                if (!rightArmWeak && Random.value < 0.45f)
+                if (legsHealthyForKicks && !onOilWithWeakLegs && Random.value < 0.32f)
+                {
+                    BeginFairHeavyTelegraph(AttackType.RoundhouseKick, BodyPartId.Head, 0.34f);
+                }
+                else if (!rightArmWeak && Random.value < 0.45f)
                 {
                     BeginFairHeavyTelegraph(AttackType.Uppercut, BodyPartId.Head, 0.30f);
                 }
@@ -359,11 +378,29 @@ namespace Steelbond.AI
                 return;
             }
 
-            // - Open exchange: mix jabs, crosses, body rips, hooks, and fairly telegraphed Overdrive Haymaker!
+            // - Close-quarters clinch range -> fire KneeStrike or Spartan FrontPushKick to create space!
+            if (legsHealthyForKicks && !onOilWithWeakLegs && dist <= 1.72f && Random.value < 0.40f)
+            {
+                AttackType closeKick = Random.value < 0.55f ? AttackType.KneeStrike : AttackType.FrontPushKick;
+                selfFighter.QueueAttack(closeKick, BodyPartId.TorsoCore);
+                _decisionTimer = GetPostComboCooldown();
+                return;
+            }
+
+            // - Long kick range (2.30m..2.52m) -> poke with FrontPushKick or LowLegKick!
+            if (legsHealthyForKicks && !onOilWithWeakLegs && dist > 2.30f)
+            {
+                AttackType longKick = Random.value < 0.55f ? AttackType.FrontPushKick : AttackType.LowLegKick;
+                selfFighter.QueueAttack(longKick, longKick == AttackType.LowLegKick ? BodyPartId.Legs : BodyPartId.TorsoCore);
+                _decisionTimer = GetPostComboCooldown();
+                return;
+            }
+
+            // - Open exchange: mix jabs, crosses, body rips, hooks, kicks, and fairly telegraphed heavies!
             float roll = Random.value;
 
             // Telegraphed Overdrive Haymaker when charged & footing is safe
-            if (!onOilWithWeakLegs && !rightArmWeak && myVitals.OverdriveCharge >= 60f && myVitals.CoreHeat < 62f && roll < 0.22f)
+            if (!onOilWithWeakLegs && !rightArmWeak && myVitals.OverdriveCharge >= 60f && myVitals.CoreHeat < 62f && roll < 0.20f)
             {
                 BodyPartId target = playerVitals.TorsoCore.CurrentIntegrity < playerVitals.Head.CurrentIntegrity
                     ? BodyPartId.TorsoCore
@@ -372,38 +409,75 @@ namespace Steelbond.AI
                 return;
             }
 
-            // Classic 1-2 Jab -> Cross (or Jab -> Cross -> Hook)
-            if (roll < 0.48f)
+            // Classic 1-2 Jab -> Cross (chaining into LowLegKick or LeftHook!)
+            if (roll < 0.44f)
             {
                 if (!leftArmWeak) selfFighter.QueueAttack(AttackType.LeftJab, BodyPartId.Head);
                 if (!rightArmWeak) selfFighter.QueueAttack(AttackType.RightCross, BodyPartId.Head);
-                if (difficulty != AIDifficultyProfile.Rookie && !leftArmWeak && Random.value < 0.40f)
+                if (difficulty != AIDifficultyProfile.Rookie && Random.value < 0.45f)
                 {
-                    selfFighter.QueueAttack(AttackType.LeftHook, BodyPartId.RightArm);
+                    if (legsHealthyForKicks && !onOilWithWeakLegs && Random.value < 0.55f)
+                    {
+                        selfFighter.QueueAttack(AttackType.LowLegKick, BodyPartId.Legs);
+                    }
+                    else if (!leftArmWeak)
+                    {
+                        selfFighter.QueueAttack(AttackType.LeftHook, BodyPartId.RightArm);
+                    }
                 }
             }
-            // Body-Head Mixup: BodyRip -> RightHook
-            else if (roll < 0.76f)
+            // Body-Head or Kick Mixup
+            else if (roll < 0.72f)
             {
-                BodyPartId lowTarget = playerVitals.Legs.CurrentIntegrity < 50f ? BodyPartId.Legs : BodyPartId.TorsoCore;
-                selfFighter.QueueAttack(AttackType.BodyRip, lowTarget);
-                if (!rightArmWeak && Random.value < 0.65f)
+                if (legsHealthyForKicks && !onOilWithWeakLegs && Random.value < 0.48f)
                 {
-                    selfFighter.QueueAttack(AttackType.RightHook, BodyPartId.Head);
+                    selfFighter.QueueAttack(AttackType.LowLegKick, BodyPartId.Legs);
+                    if (!rightArmWeak && Random.value < 0.50f)
+                    {
+                        selfFighter.QueueAttack(AttackType.RightCross, BodyPartId.Head);
+                    }
+                }
+                else
+                {
+                    BodyPartId lowTarget = playerVitals.Legs.CurrentIntegrity < 50f ? BodyPartId.Legs : BodyPartId.TorsoCore;
+                    selfFighter.QueueAttack(AttackType.BodyRip, lowTarget);
+                    if (!rightArmWeak && Random.value < 0.65f)
+                    {
+                        selfFighter.QueueAttack(AttackType.RightHook, BodyPartId.Head);
+                    }
                 }
             }
-            // Fairly Telegraphed Uppercut
-            else if (!onOilWithWeakLegs && !rightArmWeak && roll < 0.90f)
+            // Fairly Telegraphed High Kick or Uppercut
+            else if (!onOilWithWeakLegs && roll < 0.88f)
             {
-                BeginFairHeavyTelegraph(AttackType.Uppercut, BodyPartId.Head, 0.30f);
+                if (legsHealthyForKicks && Random.value < 0.50f)
+                {
+                    BeginFairHeavyTelegraph(AttackType.RoundhouseKick, BodyPartId.Head, 0.34f);
+                }
+                else if (!rightArmWeak)
+                {
+                    BeginFairHeavyTelegraph(AttackType.Uppercut, BodyPartId.Head, 0.30f);
+                }
+                else
+                {
+                    selfFighter.QueueAttack(AttackType.FrontPushKick, BodyPartId.TorsoCore);
+                    _decisionTimer = GetPostComboCooldown();
+                }
                 return;
             }
-            // Quick limb-targeting check jab
+            // Quick limb-targeting check or push-kick
             else
             {
-                AttackType strike = rightArmWeak ? AttackType.LeftHook : AttackType.RightHook;
-                BodyPartId limbTarget = playerVitals.RightArm.CurrentIntegrity < 60f ? BodyPartId.RightArm : BodyPartId.Head;
-                selfFighter.QueueAttack(strike, limbTarget);
+                if (legsHealthyForKicks && !onOilWithWeakLegs && Random.value < 0.45f)
+                {
+                    selfFighter.QueueAttack(AttackType.FrontPushKick, BodyPartId.TorsoCore);
+                }
+                else
+                {
+                    AttackType strike = rightArmWeak ? AttackType.LeftHook : AttackType.RightHook;
+                    BodyPartId limbTarget = playerVitals.RightArm.CurrentIntegrity < 60f ? BodyPartId.RightArm : BodyPartId.Head;
+                    selfFighter.QueueAttack(strike, limbTarget);
+                }
             }
 
             _decisionTimer = GetPostComboCooldown();

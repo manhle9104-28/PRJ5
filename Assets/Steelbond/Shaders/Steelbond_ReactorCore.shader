@@ -155,19 +155,20 @@ Shader "Steelbond/ReactorCore"
                 // Breathing heartbeat pulse
                 half pulse = 0.86h + 0.14h * sin(t * (_PulseSpeed + heat * 6.0));
 
-                // Color shift from saturated cool base -> fiery overheat (vivid jewel tone, never flat whiteout)
+                // Color shift from saturated cool base -> fiery overheat (strictly capped <= 1.08 idle / 1.32 overheat so NEVER pure-white glare!)
                 half3 coreColor = lerp(_BaseColor.rgb, _OverheatColor.rgb, saturate(heat * 0.92 + damage * 0.20));
-                half3 hotCenter = lerp(coreColor, half3(1.0h, 0.97h, 0.92h), saturate(plasmaCore * 0.55 + energyBand * 0.28 + heat * 0.18));
+                half3 hotCenter = lerp(coreColor, half3(0.95h, 0.98h, 1.0h), saturate(plasmaCore * 0.22 + energyBand * 0.14 + heat * 0.14));
 
-                half3 finalRadiance = lerp(coreColor * 0.42h, hotCenter * 1.18h, energyBand);
-                finalRadiance += coreColor * fresnel * 0.65h;
-                finalRadiance *= lerp(1.0h, 0.62h, radialRing * 0.45h);
+                half3 finalRadiance = lerp(coreColor * 0.35h, hotCenter * 0.92h, energyBand);
+                finalRadiance += coreColor * fresnel * 0.38h;
+                finalRadiance *= lerp(1.0h, 0.58h, radialRing * 0.45h);
 
                 half emLuma = max(0.001h, dot(_EmissionColor.rgb, half3(0.3, 0.59, 0.11)));
-                half3 emissionTint = lerp(half3(1.0, 1.0, 1.0), _EmissionColor.rgb / emLuma, 0.25h);
-                half boost = _EmissionIntensity * (1.0h + heat * 0.45h) * pulse * glitchDip;
+                half3 emissionTint = lerp(half3(1.0, 1.0, 1.0), _EmissionColor.rgb / emLuma, 0.20h);
+                half boost = _EmissionIntensity * (1.0h + heat * 0.25h) * pulse * glitchDip;
 
-                half3 hdrColor = min(finalRadiance * emissionTint * boost, half3(2.55h, 2.55h, 2.55h));
+                half maxCap = lerp(1.08h, 1.32h, heat);
+                half3 hdrColor = min(finalRadiance * emissionTint * boost, half3(maxCap, maxCap, maxCap));
                 hdrColor = MixFog(hdrColor, input.fogFactor);
                 return half4(hdrColor, 1.0h);
             }

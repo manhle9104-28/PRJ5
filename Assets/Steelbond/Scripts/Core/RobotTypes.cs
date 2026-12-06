@@ -52,7 +52,44 @@ namespace Steelbond.Core
         RightHook = 3,
         Uppercut = 4,
         BodyRip = 5,
-        OverdriveHaymaker = 6
+        OverdriveHaymaker = 6,
+        LowLegKick = 7,
+        FrontPushKick = 8,
+        RoundhouseKick = 9,
+        KneeStrike = 10
+    }
+
+    public enum VoiceCommandCategory
+    {
+        Punch = 0,
+        Kick = 1,
+        MovementDefense = 2,
+        Combo = 3
+    }
+
+    public enum VoiceActionKind
+    {
+        None = 0,
+        LeftJab = 1,
+        RightCross = 2,
+        LeftHook = 3,
+        RightHook = 4,
+        Uppercut = 5,
+        BodyRip = 6,
+        OverdriveHaymaker = 7,
+        LowLegKick = 8,
+        FrontPushKick = 9,
+        RoundhouseKick = 10,
+        KneeStrike = 11,
+        StepForward = 12,
+        StepBack = 13,
+        CircleLeft = 14,
+        CircleRight = 15,
+        SlipLeft = 16,
+        SlipRight = 17,
+        HighGuard = 18,
+        LowGuard = 19,
+        CustomCombo = 20
     }
 
     public enum GuardState
@@ -261,6 +298,63 @@ namespace Steelbond.Core
         public bool IsOverdrive;
         [Range(0f, 1f)] public float Confidence = 1f;
         public float CooldownSeconds = 1.5f;
+    }
+
+    [Serializable]
+    public class VoiceActionBinding
+    {
+        public string ActionId = string.Empty;
+        public VoiceCommandCategory Category = VoiceCommandCategory.Punch;
+        public VoiceActionKind ActionKind = VoiceActionKind.None;
+        public string DisplayNameVn = string.Empty;
+        public string DisplayNameEn = string.Empty;
+        public string TargetHint = string.Empty;
+        public string SpokenPhrase = string.Empty;
+        public string[] Aliases = Array.Empty<string>();
+        public VoiceActionKind[] ComboSteps = Array.Empty<VoiceActionKind>();
+        [Range(0f, 100f)] public float Proficiency = 100f;
+        public float CooldownSeconds = 1.2f;
+        public int RecordedSampleCount;
+        public bool Enabled = true;
+
+        public VoiceActionBinding Clone()
+        {
+            var copy = (VoiceActionBinding)MemberwiseClone();
+            copy.Aliases = Aliases != null ? (string[])Aliases.Clone() : Array.Empty<string>();
+            copy.ComboSteps = ComboSteps != null ? (VoiceActionKind[])ComboSteps.Clone() : Array.Empty<VoiceActionKind>();
+            return copy;
+        }
+
+        public static bool TryGetAttackType(VoiceActionKind kind, out AttackType attack)
+        {
+            switch (kind)
+            {
+                case VoiceActionKind.LeftJab: attack = AttackType.LeftJab; return true;
+                case VoiceActionKind.RightCross: attack = AttackType.RightCross; return true;
+                case VoiceActionKind.LeftHook: attack = AttackType.LeftHook; return true;
+                case VoiceActionKind.RightHook: attack = AttackType.RightHook; return true;
+                case VoiceActionKind.Uppercut: attack = AttackType.Uppercut; return true;
+                case VoiceActionKind.BodyRip: attack = AttackType.BodyRip; return true;
+                case VoiceActionKind.OverdriveHaymaker: attack = AttackType.OverdriveHaymaker; return true;
+                case VoiceActionKind.LowLegKick: attack = AttackType.LowLegKick; return true;
+                case VoiceActionKind.FrontPushKick: attack = AttackType.FrontPushKick; return true;
+                case VoiceActionKind.RoundhouseKick: attack = AttackType.RoundhouseKick; return true;
+                case VoiceActionKind.KneeStrike: attack = AttackType.KneeStrike; return true;
+                default: attack = AttackType.LeftJab; return false;
+            }
+        }
+
+        public static bool TryGetGuardState(VoiceActionKind kind, out GuardState guard)
+        {
+            switch (kind)
+            {
+                case VoiceActionKind.HighGuard: guard = GuardState.HighGuard; return true;
+                case VoiceActionKind.LowGuard: guard = GuardState.LowGuard; return true;
+                case VoiceActionKind.SlipLeft: guard = GuardState.SlipLeft; return true;
+                case VoiceActionKind.SlipRight: guard = GuardState.SlipRight; return true;
+                default: guard = GuardState.None; return false;
+            }
+        }
     }
 
     [Serializable]

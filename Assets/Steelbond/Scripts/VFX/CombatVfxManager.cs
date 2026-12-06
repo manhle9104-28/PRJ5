@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using Steelbond.Core;
 using UnityEngine;
@@ -79,6 +80,7 @@ namespace Steelbond.VFX
             CombatEvents.OnKnockdownStarted += HandleKnockdownStarted;
             CombatEvents.OnArenaHazardChanged += HandleArenaHazardChanged;
             CombatEvents.OnGamePhaseChanged += HandleGamePhaseChanged;
+            CombatEvents.OnShowcaseActionRequested += HandleShowcaseActionRequested;
         }
 
         private void OnDisable()
@@ -90,6 +92,7 @@ namespace Steelbond.VFX
             CombatEvents.OnKnockdownStarted -= HandleKnockdownStarted;
             CombatEvents.OnArenaHazardChanged -= HandleArenaHazardChanged;
             CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
+            CombatEvents.OnShowcaseActionRequested -= HandleShowcaseActionRequested;
         }
 
         private void OnDestroy()
@@ -245,6 +248,36 @@ namespace Steelbond.VFX
             var dust = _knockdownDustPool[idx];
             dust.transform.SetPositionAndRotation(floorPos, Quaternion.identity);
             dust.Emit(_currentHazardMode == ArenaHazardMode.OilSlick ? 32 : 24);
+        }
+
+        /// <summary>
+        /// Spawns crisp kinetic strike flash &amp; spark arc feedback during Hangar / Voice Studio move showcases
+        /// (works in any GameMatchPhase even with no opponent hit target).
+        /// </summary>
+        public void SpawnShowcaseStrikeFeedback(Vector3 position, Vector3 direction, bool isHeavy, bool isKick)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            Vector3 dir = direction.sqrMagnitude > 0.001f ? direction.normalized : Vector3.forward;
+            Quaternion orient = Quaternion.LookRotation(dir, Vector3.up);
+
+            Color core = isKick
+                ? new Color(0.55f, 0.94f, 1.0f, 1f)
+                : (isHeavy ? new Color(1.0f, 0.88f, 0.55f, 1f) : new Color(0.85f, 0.96f, 1.0f, 1f));
+            Color tail = isKick
+                ? new Color(0.14f, 0.68f, 1.0f, 1f)
+                : new Color(1.0f, 0.48f, 0.14f, 1f);
+
+            int count = isHeavy ? 28 : 14;
+            EmitSparks(position, orient, count, core, tail, isHeavy ? 6.2f : 4.2f);
+
+            if (isHeavy || isKick)
+            {
+                var ring = _guardRingPool[_guardCursor];
+                _guardCursor = (_guardCursor + 1) % GuardPoolSize;
+                ring.transform.SetPositionAndRotation(position, orient);
+                ring.Emit(1);
+            }
         }
 
         public void TriggerImpactScreenFeedback(float intensity01, bool isPlayerHit)
@@ -809,6 +842,46 @@ namespace Steelbond.VFX
             {
                 ClearAllPersistentEffects();
             }
+        }
+
+        private void HandleShowcaseActionRequested(VoiceActionBinding binding)
+        {
+            if (binding == null || !isActiveAndEnabled) return;
+            StartCoroutine(ShowcaseFeedbackCoroutine(binding));
+        }
+
+        private IEnumerator ShowcaseFeedbackCoroutine(VoiceActionBinding binding)
+        {
+            yield return new WaitForSeconds(0.14f);
+            var rig = ResolveFighterRig(0);
+            if (rig == null) yield break;
+
+            VoiceActionKind kind = binding.ActionKind;
+            if (kind == VoiceActionKind.CustomCombo && binding.ComboSteps != null && binding.ComboSteps.Length > 0)
+                kind = binding.ComboSteps[0];
+
+            bool isKick = kind == VoiceActionKind.LowLegKick || kind == VoiceActionKind.FrontPushKick
+                       || kind == VoiceActionKind.RoundhouseKick || kind == VoiceActionKind.KneeStrike;
+            bool isDefense = kind == VoiceActionKind.HighGuard || kind == VoiceActionKind.LowGuard
+                          || kind == VoiceActionKind.SlipLeft || kind == VoiceActionKind.SlipRight
+                          || kind == VoiceActionKind.StepForward || kind == VoiceActionKind.StepBack
+                          || kind == VoiceActionKind.CircleLeft || kind == VoiceActionKind.CircleRight;
+            if (isDefense) yield break;
+
+            bool isHeavy = kind == VoiceActionKind.OverdriveHaymaker || kind == VoiceActionKind.Uppercut
+                        || kind == VoiceActionKind.RoundhouseKick || kind == VoiceActionKind.FrontPushKick
+                        || kind == VoiceActionKind.LeftHook || kind == VoiceActionKind.RightHook;
+
+            Transform emitter = rig.RightFist != null ? rig.RightFist : rig.ChestCore;
+            if (kind == VoiceActionKind.LeftJab || kind == VoiceActionKind.LeftHook)
+                emitter = rig.LeftFist != null ? rig.LeftFist : emitter;
+            else if (kind == VoiceActionKind.KneeStrike)
+                emitter = rig.RightKnee != null ? rig.RightKnee : rig.Pelvis;
+            else if (isKick)
+                emitter = rig.RightFoot != null ? rig.RightFoot : rig.RightShin;
+
+            Vector3 pos = emitter != null ? emitter.position : rig.transform.position + Vector3.up * 1.3f;
+            SpawnShowcaseStrikeFeedback(pos, rig.transform.forward, isHeavy, isKick);
         }
 
         private RobotRigRefs ResolveFighterRig(int fighterIndex)

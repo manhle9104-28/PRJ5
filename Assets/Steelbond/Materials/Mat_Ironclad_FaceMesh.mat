@@ -1,0 +1,69 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Mat_Ironclad_FaceMesh
+  m_Shader: {fileID: 4800000, guid: de9be712492b5f74a990d1cfb4f070fa, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: 76aa306884e95f54c8d3538aa424454a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _BumpMap:
+        m_Texture: {fileID: 2800000, guid: 2f19a7e5eda588645b6ec390c9fa2966, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _EmissionMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MaskMap:
+        m_Texture: {fileID: 2800000, guid: bb3d4acdb63a3b848b00493a541c334e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MetallicGlossMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _BumpScale: 1.45
+    - _ClearCoatMask: 0.05
+    - _ClearCoatSmoothness: 0.74
+    - _Damage: 0
+    - _DamageLevel: 0
+    - _EdgeWear: 0.22
+    - _Heat: 0
+    - _HeatLevel: 0
+    - _Metallic: 0.84
+    - _OcclusionStrength: 0.88
+    - _RimSheen: 0.1
+    - _ScratchScale: 6
+    - _Smoothness: 0.46
+    m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _EdgeWearColor: {r: 0.4392157, g: 0.47843137, b: 0.5254902, a: 1}
+    - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
+    - _HeatColor: {r: 2.8, g: 0.72, b: 0.14, a: 1}
+    - _RimColor: {r: 0.28235295, g: 0.78431374, b: 1, a: 1}
+    - _ScorchColor: {r: 0.089999996, g: 0.079999976, b: 0.079999976, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

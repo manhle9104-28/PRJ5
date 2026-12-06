@@ -204,8 +204,14 @@ namespace Steelbond.GameFlow
 
             TransitionPhase(GameMatchPhase.HangarInspect);
 
+            if (VoiceManager != null)
+            {
+                VoiceManager.ShowcaseModeActive = true;
+            }
+
             if (CameraDirector != null && PlayerRig != null)
             {
+                CameraDirector.SetVoiceShowcaseFocus(false);
                 CameraDirector.BindFighters(PlayerRig, OpponentRig);
                 CameraDirector.FocusOnGarageInspect(PlayerRig, true);
                 CameraDirector.SetCameraMode(CameraMode.GarageInspect, instant: true);
@@ -227,6 +233,9 @@ namespace Steelbond.GameFlow
             _matchEnded = false;
             _pitStopTriggeredByQuickTest = false;
             _isDualCompareActive = false;
+            if (VoiceManager != null) VoiceManager.ShowcaseModeActive = false;
+            HudController?.SetVoiceTrainerOpen(false);
+            CameraDirector?.SetVoiceShowcaseFocus(false);
             HudController?.SetDualCompareActive(false);
 
             KnockdownController?.CancelKnockdown();
@@ -347,6 +356,11 @@ namespace Steelbond.GameFlow
                 {
                     SetDualCompareMode(true);
                 }
+                else if (HudController != null && HudController.IsVoiceTrainerOpen && CameraDirector != null && PlayerRig != null)
+                {
+                    CameraDirector.FocusOnGarageInspect(PlayerRig, true);
+                    CameraDirector.SetVoiceShowcaseFocus(true);
+                }
                 else if (CameraDirector != null && PlayerRig != null)
                 {
                     CameraDirector.FocusOnGarageInspect(PlayerRig, true);
@@ -401,6 +415,9 @@ namespace Steelbond.GameFlow
 
             if (active)
             {
+                HudController?.SetVoiceTrainerOpen(false);
+                CameraDirector?.SetVoiceShowcaseFocus(false);
+
                 RobotModelId desiredOpp = playerModelId == RobotModelId.IroncladMkIV
                     ? RobotModelId.ObsidianRex
                     : RobotModelId.IroncladMkIV;
@@ -465,6 +482,25 @@ namespace Steelbond.GameFlow
             if (_isDualCompareActive && OpponentRig != null && OpponentRig.gameObject.activeInHierarchy)
             {
                 OpponentFighter?.BoxingAnimator?.TriggerHangarShowcaseFlex();
+            }
+        }
+
+        private void HandleVoiceStudioToggled(bool open)
+        {
+            if (CurrentPhase != GameMatchPhase.HangarInspect) return;
+
+            if (open)
+            {
+                if (_isDualCompareActive)
+                {
+                    SetDualCompareMode(false);
+                }
+                if (VoiceManager != null) VoiceManager.ShowcaseModeActive = true;
+                CameraDirector?.SetVoiceShowcaseFocus(true);
+            }
+            else
+            {
+                CameraDirector?.SetVoiceShowcaseFocus(false);
             }
         }
 
@@ -1000,6 +1036,7 @@ namespace Steelbond.GameFlow
             HudController.OnCameraInspectPresetSelected -= FocusInspectPreset;
             HudController.OnDualCompareToggled -= SetDualCompareMode;
             HudController.OnHangarShowcaseFlexClicked -= TriggerHangarShowcaseFlex;
+            HudController.OnVoiceStudioToggled -= HandleVoiceStudioToggled;
             HudController.OnHazardModeSelected -= SetHazardMode;
             HudController.OnDummyModeToggled -= SetDummyOpponent;
             HudController.OnStartFightClicked -= EnterFight;
@@ -1026,6 +1063,7 @@ namespace Steelbond.GameFlow
             HudController.OnCameraInspectPresetSelected += FocusInspectPreset;
             HudController.OnDualCompareToggled += SetDualCompareMode;
             HudController.OnHangarShowcaseFlexClicked += TriggerHangarShowcaseFlex;
+            HudController.OnVoiceStudioToggled += HandleVoiceStudioToggled;
             HudController.OnHazardModeSelected += SetHazardMode;
             HudController.OnDummyModeToggled += SetDummyOpponent;
             HudController.OnStartFightClicked += EnterFight;

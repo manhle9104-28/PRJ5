@@ -32,6 +32,7 @@ namespace Steelbond.Arena
         public Material JumbotronScreenMaterial { get; private set; }
         public Material EmissiveAmberMaterial { get; private set; }
         public Material EmissiveCyanMaterial { get; private set; }
+        public Material EmissiveStadiumBlueMaterial { get; private set; }
         public Material EmissiveCrimsonMaterial { get; private set; }
         public Material EmissiveLampMaterial { get; private set; }
         public Material VolumetricWarmCoreMaterial { get; private set; }
@@ -854,22 +855,27 @@ namespace Steelbond.Arena
             EmissiveAmberMaterial = CreateEmissiveLitMaterial(
                 "Mat_Arena_EmissiveAmber",
                 new Color(1f, 0.58f, 0.15f, 1f),
-                new Color(1.0f, 0.55f, 0.14f) * 2.1f);
+                new Color(1.0f, 0.55f, 0.14f) * 1.35f);
 
             EmissiveCyanMaterial = CreateEmissiveLitMaterial(
                 "Mat_Arena_EmissiveCyan",
                 new Color(0.22f, 0.85f, 1f, 1f),
-                new Color(0.22f, 0.85f, 1.0f) * 2.2f);
+                new Color(0.22f, 0.85f, 1.0f) * 1.40f);
+
+            EmissiveStadiumBlueMaterial = CreateEmissiveLitMaterial(
+                "Mat_Arena_EmissiveStadiumBlue",
+                new Color(0.14f, 0.58f, 1.0f, 1f),
+                new Color(0.14f, 0.62f, 1.0f) * 1.35f);
 
             EmissiveCrimsonMaterial = CreateEmissiveLitMaterial(
                 "Mat_Arena_EmissiveCrimson",
                 new Color(1f, 0.18f, 0.18f, 1f),
-                new Color(1.0f, 0.15f, 0.15f) * 2.2f);
+                new Color(1.0f, 0.15f, 0.15f) * 1.40f);
 
             EmissiveLampMaterial = CreateEmissiveLitMaterial(
                 "Mat_Arena_SodiumLampLens",
-                new Color(1f, 0.88f, 0.72f, 1f),
-                new Color(1.0f, 0.82f, 0.61f) * 2.8f);
+                new Color(0.95f, 0.90f, 0.82f, 1f),
+                new Color(0.95f, 0.86f, 0.72f) * 1.55f);
         }
 
         /// <summary>

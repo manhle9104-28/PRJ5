@@ -312,6 +312,22 @@ namespace Steelbond.Cameras
 
         private void RecordCurrentFrame()
         {
+            if (_ringBuffer == null || _ringBuffer.Length != MaxFrames)
+            {
+                AllocateRingBuffer();
+                _writeHead = 0;
+                _recordedCount = 0;
+            }
+
+            // Re-cache joint references automatically if a robot model was swapped/rebuilt in-place
+            if (_playerRig != null && _playerJoints[1] != _playerRig.Pelvis)
+                CacheJointArrays(_playerRig, _playerJoints);
+            if (_opponentRig != null && _opponentJoints[1] != _opponentRig.Pelvis)
+                CacheJointArrays(_opponentRig, _opponentJoints);
+
+            if (_writeHead < 0 || _writeHead >= _ringBuffer.Length)
+                _writeHead = 0;
+
             CaptureFrame(ref _ringBuffer[_writeHead]);
             _writeHead = (_writeHead + 1) % MaxFrames;
             if (_recordedCount < MaxFrames) _recordedCount++;
@@ -319,6 +335,9 @@ namespace Steelbond.Cameras
 
         private void CaptureFrame(ref ReplayFrame frame)
         {
+            if (frame.Player.JointLocalPos == null || frame.Opponent.JointLocalPos == null)
+                frame = ReplayFrame.Allocate();
+
             frame.Timestamp = Time.time;
             CaptureFighterPose(_playerRig, _playerJoints, ref frame.Player);
             CaptureFighterPose(_opponentRig, _opponentJoints, ref frame.Opponent);
@@ -326,14 +345,20 @@ namespace Steelbond.Cameras
 
         private static void CaptureFighterPose(RobotRigRefs rig, Transform[] joints, ref FighterPoseFrame pose)
         {
-            if (rig == null)
+            if (rig == null || joints == null || pose.JointLocalPos == null || pose.JointLocalRot == null)
+            {
+                pose.Valid = false;
+                return;
+            }
+
+            Transform rootTr = rig.transform;
+            if (rootTr == null)
             {
                 pose.Valid = false;
                 return;
             }
 
             pose.Valid = true;
-            Transform rootTr = rig.transform;
             pose.RootWorldPos = rootTr.position;
             pose.RootWorldRot = rootTr.rotation;
 

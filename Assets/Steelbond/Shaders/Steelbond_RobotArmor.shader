@@ -252,17 +252,17 @@ Shader "Steelbond/RobotArmor"
                 half ndotv = saturate(dot(worldNormal, viewDirWS));
                 half fresnel = pow(1.0h - ndotv, 3.4h);
 
-                // Razor-thin ember cracks & tight panel-seam thermal glow (never broad bright blotches!)
+                // Razor-thin ember cracks & tight panel-seam thermal glow (strictly capped <= 0.72 so NO blinding glare!)
                 half pulse = 0.88h + 0.12h * sin(_Time.y * (4.0h + heat * 7.0h));
                 half seamCrevice = saturate((1.0h - maskSample.g) * 1.45h - 0.35h);
-                half emberMask = saturate(crackLine * 1.4h + seamCrevice * heat * 0.65h);
-                half3 crackGlow = half3(2.2h, 0.52h, 0.08h) * crackLine * (0.45h + heat * 0.85h) * pulse;
-                half3 seamHeat = half3(1.8h, 0.42h, 0.06h) * (heat * heat * seamCrevice * 0.55h) * pulse;
-                half3 rimGlow = _RimColor.rgb * fresnel * _RimSheen * (0.07h + metallic * 0.09h);
+                half emberMask = saturate(crackLine * 1.35h + seamCrevice * heat * 0.55h);
+                half3 crackGlow = half3(1.45h, 0.36h, 0.06h) * crackLine * (0.35h + heat * 0.55h) * pulse;
+                half3 seamHeat = half3(1.15h, 0.28h, 0.05h) * (heat * heat * seamCrevice * 0.45h) * pulse;
+                half3 rimGlow = _RimColor.rgb * fresnel * _RimSheen * (0.045h + metallic * 0.055h);
 
                 // Respect RobotRigRefs _EmissionColor ONLY inside tight cracks/panel crevices
-                half3 rigEmission = _EmissionColor.rgb * saturate(emissionTex + emberMask * 0.25h);
-                half3 totalThermal = min(crackGlow + seamHeat + rigEmission, half3(0.85h, 0.38h, 0.10h));
+                half3 rigEmission = _EmissionColor.rgb * saturate(emissionTex + emberMask * 0.22h);
+                half3 totalThermal = min(crackGlow + seamHeat + rigEmission, half3(0.72h, 0.32h, 0.09h));
                 half3 emission = totalThermal + rimGlow;
 
                 // Perturb normal cleanly along thin scratches & fracture hairlines

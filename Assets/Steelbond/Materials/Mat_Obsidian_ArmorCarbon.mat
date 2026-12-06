@@ -45,25 +45,25 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BumpScale: 1.2
-    - _ClearCoatMask: 0.24
+    - _BumpScale: 1.1
+    - _ClearCoatMask: 0.34
     - _ClearCoatSmoothness: 0.74
     - _Damage: 0
     - _DamageLevel: 0
-    - _EdgeWear: 0.58
+    - _EdgeWear: 0.34
     - _Heat: 0
     - _HeatLevel: 0
-    - _Metallic: 0.68
+    - _Metallic: 0.72
     - _OcclusionStrength: 0.88
-    - _RimSheen: 0.34
+    - _RimSheen: 0.22
     - _ScratchScale: 6
-    - _Smoothness: 0.46
+    - _Smoothness: 0.56
     m_Colors:
-    - _BaseColor: {r: 0.13725491, g: 0.15294118, b: 0.1882353, a: 1}
-    - _EdgeWearColor: {r: 0.45490196, g: 0.5019608, b: 0.57254905, a: 1}
+    - _BaseColor: {r: 0.08627451, g: 0.09803922, b: 0.1254902, a: 1}
+    - _EdgeWearColor: {r: 0.2901961, g: 0.32941177, b: 0.39215687, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _HeatColor: {r: 2.8, g: 0.72, b: 0.14, a: 1}
-    - _RimColor: {r: 0.32156864, g: 0.8392157, b: 1, a: 1}
+    - _RimColor: {r: 0.28235295, g: 0.72156864, b: 1, a: 1}
     - _ScorchColor: {r: 0.089999996, g: 0.079999976, b: 0.079999976, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

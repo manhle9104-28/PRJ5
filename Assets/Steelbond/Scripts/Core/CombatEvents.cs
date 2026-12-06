@@ -23,6 +23,8 @@ namespace Steelbond.Core
 
         public static event Action<VoiceCommandSlot, string> OnVoiceCommandRecognized;
         public static event Action<int, VoiceCommandSlot> OnVoiceCommandExecuted;
+        public static event Action<VoiceActionBinding, float, string> OnVoiceActionRecognized;
+        public static event Action<VoiceActionBinding> OnShowcaseActionRequested;
 
         public static event Action<CameraMode> OnCameraModeChanged;
         public static event Action<ArenaHazardMode> OnArenaHazardChanged;
@@ -54,6 +56,8 @@ namespace Steelbond.Core
 
             OnVoiceCommandRecognized = null;
             OnVoiceCommandExecuted = null;
+            OnVoiceActionRecognized = null;
+            OnShowcaseActionRequested = null;
 
             OnCameraModeChanged = null;
             OnArenaHazardChanged = null;
@@ -83,6 +87,8 @@ namespace Steelbond.Core
 
         public static void RaiseVoiceCommandRecognized(VoiceCommandSlot slot, string rawTranscript) => OnVoiceCommandRecognized?.Invoke(slot, rawTranscript);
         public static void RaiseVoiceCommandExecuted(int fighterIndex, VoiceCommandSlot slot) => OnVoiceCommandExecuted?.Invoke(fighterIndex, slot);
+        public static void RaiseVoiceActionRecognized(VoiceActionBinding binding, float confidence01, string engineSource) => OnVoiceActionRecognized?.Invoke(binding, confidence01, engineSource);
+        public static void RaiseShowcaseActionRequested(VoiceActionBinding binding) => OnShowcaseActionRequested?.Invoke(binding);
 
         public static void RaiseCameraModeChanged(CameraMode mode) => OnCameraModeChanged?.Invoke(mode);
         public static void RaiseArenaHazardChanged(ArenaHazardMode hazardMode) => OnArenaHazardChanged?.Invoke(hazardMode);

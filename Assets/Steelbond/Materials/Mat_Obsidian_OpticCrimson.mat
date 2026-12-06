@@ -25,19 +25,19 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _BandFrequency: 5.5
+    - _BandFrequency: 5
     - _Damage: 0
     - _DamageLevel: 0
-    - _EmissionIntensity: 2.15
+    - _EmissionIntensity: 1.04
     - _FresnelPower: 2.1
-    - _GridScale: 14
+    - _GridScale: 12
     - _Heat: 0
     - _HeatLevel: 0
-    - _PulseSpeed: 4
-    - _SwirlSpeed: 1.8
+    - _PulseSpeed: 3.4
+    - _SwirlSpeed: 1.6
     m_Colors:
-    - _BaseColor: {r: 1, g: 0.11764706, b: 0.1764706, a: 1}
-    - _EmissionColor: {r: 2.15, g: 0.2529412, b: 0.3794118, a: 2.15}
-    - _OverheatColor: {r: 1, g: 0.40784314, b: 0.078431375, a: 1}
+    - _BaseColor: {r: 1, g: 0.1254902, b: 0.1882353, a: 1}
+    - _EmissionColor: {r: 1.04, g: 0.13050981, b: 0.1957647, a: 1.04}
+    - _OverheatColor: {r: 1, g: 0.33333334, b: 0.09411765, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

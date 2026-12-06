@@ -35,6 +35,7 @@ namespace Steelbond.Audio
         private AudioClip _clipGuardBlock;
         private AudioClip _clipArmorDetach;
         private AudioClip _clipPunchWhoosh;
+        private AudioClip _clipKickWhoosh;
         private AudioClip _clipServoWhir;
         private AudioClip _clipKnockdownThud;
         private AudioClip _clipBellSingle;
@@ -79,6 +80,8 @@ namespace Steelbond.Audio
             CombatEvents.OnRoundChanged += HandleRoundChanged;
             CombatEvents.OnMatchEnded += HandleMatchEnded;
             CombatEvents.OnVoiceCommandRecognized += HandleVoiceRecognized;
+            CombatEvents.OnVoiceActionRecognized += HandleVoiceActionRecognized;
+            CombatEvents.OnShowcaseActionRequested += HandleShowcaseActionRequested;
             CombatEvents.OnArenaHazardChanged += HandleArenaHazardChanged;
             CombatEvents.OnVitalsUpdated += HandleVitalsUpdated;
             CombatEvents.OnPitStopCompleted += HandlePitStopCompleted;
@@ -93,6 +96,8 @@ namespace Steelbond.Audio
             CombatEvents.OnRoundChanged -= HandleRoundChanged;
             CombatEvents.OnMatchEnded -= HandleMatchEnded;
             CombatEvents.OnVoiceCommandRecognized -= HandleVoiceRecognized;
+            CombatEvents.OnVoiceActionRecognized -= HandleVoiceActionRecognized;
+            CombatEvents.OnShowcaseActionRequested -= HandleShowcaseActionRequested;
             CombatEvents.OnArenaHazardChanged -= HandleArenaHazardChanged;
             CombatEvents.OnVitalsUpdated -= HandleVitalsUpdated;
             CombatEvents.OnPitStopCompleted -= HandlePitStopCompleted;
@@ -161,9 +166,40 @@ namespace Steelbond.Audio
 
         public void PlayPunchWhoosh(Vector3 position, AttackType attack)
         {
+            int idx = (int)attack;
+            if (idx >= 7)
+            {
+                PlayKickWhoosh(position, heavy: idx >= 9);
+                return;
+            }
             bool heavy = attack == AttackType.OverdriveHaymaker || attack == AttackType.Uppercut ||
                          attack == AttackType.LeftHook || attack == AttackType.RightHook;
             PlayClip(_clipPunchWhoosh, position, heavy ? 0.65f : 0.45f, heavy ? 0.85f : 1.08f);
+        }
+
+        public void PlayKickWhoosh(Vector3 position, bool heavy)
+        {
+            PlayClip(_clipKickWhoosh, position, heavy ? 0.78f : 0.60f, heavy ? 0.88f : 1.06f);
+        }
+
+        /// <summary>
+        /// Plays immediate crisp hydraulic/whoosh audio feedback during Hangar / Voice Studio move showcases.
+        /// </summary>
+        public void PlayShowcaseMoveCue(Vector3 position, bool isKick, bool isDefense, bool isHeavy)
+        {
+            if (isDefense)
+            {
+                PlayServoWhir(position, isHeavy ? 0.85f : 0.60f);
+                return;
+            }
+            if (isKick)
+            {
+                PlayKickWhoosh(position, isHeavy);
+            }
+            else
+            {
+                PlayClip(_clipPunchWhoosh, position, isHeavy ? 0.72f : 0.54f, isHeavy ? 0.84f : 1.06f);
+            }
         }
 
         public void PlayKnockdownThud(Vector3 position)
@@ -306,6 +342,7 @@ namespace Steelbond.Audio
             _clipGuardBlock = Track(BuildGuardBlockClip());
             _clipArmorDetach = Track(BuildArmorDetachClip());
             _clipPunchWhoosh = Track(BuildPunchWhooshClip());
+            _clipKickWhoosh = Track(BuildKickWhooshClip());
             _clipServoWhir = Track(BuildServoWhirClip());
             _clipKnockdownThud = Track(BuildKnockdownThudClip());
             _clipBellSingle = Track(BuildRingBellClip(rings: 1));
@@ -486,6 +523,35 @@ namespace Steelbond.Audio
                 data[i] = SoftLimit((lp * 0.95f * env + servo) * 1.15f);
             }
             return CreateClip("SFX_PunchWhoosh", data);
+        }
+
+        private AudioClip BuildKickWhooshClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.28f);
+            float[] data = new float[len];
+            var rng = new System.Random(619);
+            float lp = 0f;
+            float phase = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                float u = (float)i / len;
+                float env = Mathf.Sin(u * Mathf.PI);
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float cutoff = Mathf.Lerp(0.05f, 0.28f, env);
+                lp += (white - lp) * cutoff;
+
+                // Heavy leg hydraulic actuator ramp + whip-air sub thump
+                float servoFreq = Mathf.Lerp(140f, 410f, u);
+                phase += 2f * Mathf.PI * servoFreq / SampleRate;
+                float servo = Mathf.Sin(phase) * 0.26f * env;
+                float whipThump = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(115f, 44f, u) * t) * env * env * 0.45f;
+
+                data[i] = SoftLimit((lp * 1.15f * env + servo + whipThump) * 1.2f);
+            }
+            return CreateClip("SFX_KickWhoosh", data);
         }
 
         private AudioClip BuildServoWhirClip()
@@ -810,6 +876,31 @@ namespace Steelbond.Audio
         private void HandleVoiceRecognized(VoiceCommandSlot slot, string rawTranscript)
         {
             PlayVoiceAck(slot != null ? slot.CommandId : rawTranscript);
+        }
+
+        private void HandleVoiceActionRecognized(VoiceActionBinding binding, float confidence01, string engineSource)
+        {
+            PlayVoiceAck(binding != null ? binding.ActionId : engineSource);
+        }
+
+        private void HandleShowcaseActionRequested(VoiceActionBinding binding)
+        {
+            if (binding == null) return;
+            VoiceActionKind kind = binding.ActionKind;
+            if (kind == VoiceActionKind.CustomCombo && binding.ComboSteps != null && binding.ComboSteps.Length > 0)
+                kind = binding.ComboSteps[0];
+
+            bool isKick = kind == VoiceActionKind.LowLegKick || kind == VoiceActionKind.FrontPushKick
+                       || kind == VoiceActionKind.RoundhouseKick || kind == VoiceActionKind.KneeStrike;
+            bool isDefense = kind == VoiceActionKind.HighGuard || kind == VoiceActionKind.LowGuard
+                          || kind == VoiceActionKind.SlipLeft || kind == VoiceActionKind.SlipRight
+                          || kind == VoiceActionKind.StepForward || kind == VoiceActionKind.StepBack
+                          || kind == VoiceActionKind.CircleLeft || kind == VoiceActionKind.CircleRight;
+            bool isHeavy = kind == VoiceActionKind.OverdriveHaymaker || kind == VoiceActionKind.Uppercut
+                        || kind == VoiceActionKind.RoundhouseKick || kind == VoiceActionKind.FrontPushKick
+                        || kind == VoiceActionKind.LeftHook || kind == VoiceActionKind.RightHook;
+
+            PlayShowcaseMoveCue(Vector3.zero, isKick, isDefense, isHeavy);
         }
 
         private void HandleArenaHazardChanged(ArenaHazardMode mode)

@@ -508,6 +508,44 @@ namespace Steelbond.Combat
             return 0.40f;
         }
 
+        public float GetLegDamageMultiplier()
+        {
+            if (vitals == null) return 1f;
+            float integrity = vitals.Legs.CurrentIntegrity;
+
+            if (integrity >= 70f) return 1.00f;
+            if (integrity >= 35f) return 0.84f;
+            if (integrity >= 15f) return 0.60f;
+            return 0.42f;
+        }
+
+        public bool CanExecuteHeavyKick()
+        {
+            if (vitals == null) return true;
+            return vitals.Legs.CurrentIntegrity >= CriticalLimbThreshold;
+        }
+
+        public float GetAttackSpeedMultiplier(BodyPartId limbPart)
+        {
+            return limbPart == BodyPartId.Legs
+                ? Mathf.Lerp(0.58f, 1.00f, GetLegMobilityMultiplier())
+                : GetArmSpeedMultiplier(limbPart);
+        }
+
+        public float GetAttackDamageMultiplier(BodyPartId limbPart)
+        {
+            return limbPart == BodyPartId.Legs
+                ? GetLegDamageMultiplier()
+                : GetArmDamageMultiplier(limbPart);
+        }
+
+        public bool CanExecuteHeavyAttackWithLimb(BodyPartId limbPart)
+        {
+            return limbPart == BodyPartId.Legs
+                ? CanExecuteHeavyKick()
+                : CanExecuteHeavyAttackWithArm(limbPart);
+        }
+
         public float GetHeadGlitchIntensity01()
         {
             if (vitals == null) return 0f;

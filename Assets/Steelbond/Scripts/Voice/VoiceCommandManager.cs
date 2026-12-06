@@ -10,25 +10,15 @@ using UnityEngine.Windows.Speech;
 namespace Steelbond.Voice
 {
     [Serializable]
-    public class VoiceAcousticSignature
-    {
-        public bool HasSample;
-        public float DurationSeconds;
-        public float PeakRms;
-        public float AverageRms;
-        public float[] EnergyEnvelope = new float[8];
-    }
-
-    [Serializable]
     public class VoiceSlotRuntimeState
     {
         public int SlotIndex;
         public string HotkeyLabel;
+        public string LinkedActionId;
         public VoiceCommandSlot Slot;
-        [Range(0f, 100f)] public float ProficiencyPercent = 15f;
+        [Range(0f, 100f)] public float ProficiencyPercent = 25f;
         public float CooldownRemaining;
         public int TimesExecuted;
-        public VoiceAcousticSignature AcousticSignature = new VoiceAcousticSignature();
 
         public float Proficiency01 => Mathf.Clamp01(ProficiencyPercent / 100f);
         public float CooldownNormalized =>
@@ -38,20 +28,40 @@ namespace Steelbond.Voice
         public bool IsOnCooldown => CooldownRemaining > 0.01f;
     }
 
-    public class VoiceCommandManager : MonoBehaviour, IVoiceCommandSystem
+    /// <summary>
+    /// Dual-Engine 100% Offline Voice Control & Studio Service for STEELBOND:
+    /// - Engine 1: Language-independent 16-Band Log-Mel Spectrogram + DTW Voice Print Matcher
+    ///   (works offline with Vietnamese, English, or any custom coach shout, up to 3 samples/action, JSON persisted).
+    /// - Engine 2: Windows Offline KeywordRecognizer (ConfidenceLevel.Low) running in parallel.
+    /// Implements both IVoiceCommandSystem (backwards-compatible 5-slot HUD deck) and IVoiceStudioService (24-action 4-tab studio).
+    /// </summary>
+    public class VoiceCommandManager : MonoBehaviour, IVoiceCommandSystem, IVoiceStudioService
     {
         public const int SlotCount = 5;
+        private const int MicSampleRate = VoicePrintDtwMatcher.SampleRate;
+        private const int MicClipSeconds = 3;
+        private const int MaxUtteranceSamples = MicSampleRate * 22 / 10; // 2.2s
 
-        [Header("Voice Settings")]
+        [Header("Voice Engine Settings")]
         [SerializeField] private bool autoStartListening = true;
         [SerializeField] private bool enableKeyboardHotkeys = true;
-        [SerializeField] private float micVoiceThreshold = 0.075f;
-        [SerializeField] private float acousticMatchThreshold = 0.74f;
-        [SerializeField] private float maxRecordDuration = 2.0f;
+        [SerializeField, Range(0.01f, 0.50f)] private float voiceThreshold01 = 0.065f;
+        [SerializeField, Range(0.35f, 0.90f)] private float dtwMinConfidence01 = 0.54f;
+        [SerializeField] private float maxRecordDuration = 2.1f;
 
+        private readonly List<VoiceActionBinding> _allBindings = new List<VoiceActionBinding>(24);
+        private readonly Dictionary<string, VoiceActionBinding> _bindingById =
+            new Dictionary<string, VoiceActionBinding>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, VoiceActionBinding> _phraseToBinding =
+            new Dictionary<string, VoiceActionBinding>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, float> _cooldownByActionId =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
+        // Legacy 5-slot HUD deck (mapped to the 5 Combo bindings for hotkeys 6..0)
         private readonly List<VoiceCommandSlot> _registeredCommands = new List<VoiceCommandSlot>(SlotCount);
         private readonly List<VoiceSlotRuntimeState> _slotStates = new List<VoiceSlotRuntimeState>(SlotCount);
-        private readonly Dictionary<string, int> _phraseToSlotIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        private readonly VoicePrintDtwMatcher _dtwMatcher = new VoicePrintDtwMatcher();
 
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         private KeywordRecognizer _keywordRecognizer;
@@ -59,65 +69,121 @@ namespace Steelbond.Voice
         private bool _keywordEngineActive;
         private bool _isListening;
         private bool _isMicAvailable;
+        private string[] _availableMics = Array.Empty<string>();
+        private int _selectedMicIndex = -1;
         private string _activeMicDevice;
         private AudioClip _micClip;
-        private readonly float[] _micSampleBuffer = new float[512];
+        private int _lastMicSamplePos;
+
+        // Reusable PCM scratch buffers
+        private readonly float[] _pcmChunkBuffer = new float[MicSampleRate / 4]; // 0.25s max per frame
+        private readonly float[] _recordPcmBuffer = new float[MaxUtteranceSamples];
+        private int _recordPcmCount;
+        private readonly float[] _utterancePcmBuffer = new float[MaxUtteranceSamples];
+        private int _utterancePcmCount;
+
+        // Live meter & noise floor calibration
         private float _micLevel01;
         private float _smoothedMicLevel;
+        private float _micDb = -60f;
+        private float _noiseFloor01 = 0.015f;
+        private bool _isCalibratingNoise;
+        private float _calibrationElapsed;
+        private float _calibrationRmsSum;
+        private int _calibrationFrameCount;
+        private float _calibrationPeak;
+
+        // Recording & live VAD state
+        private bool _isRecordingSample;
+        private string _recordingActionId = string.Empty;
+        private float _recordingElapsed;
+        private bool _recordingSawSpeech;
+        private float _recordingSilenceTail;
+
+        private bool _utteranceActive;
+        private float _utteranceElapsed;
+        private float _utteranceSilenceTail;
+
+        // Live diagnostics
         private string _lastRecognizedText = string.Empty;
         private int _lastTriggeredSlotIndex = -1;
         private float _lastTriggerRealtime = -10f;
-        private string _speechEngineStatusText = "Đang khởi tạo...";
+        private string _lastDiagnosticMessage = "Đang khởi tạo bộ nhận diện giọng nói...";
+        private string _lastHeardSummary = "Chưa ghi nhận khẩu lệnh nào";
 
-        // Acoustic Coach Voice Recorder & live utterance detector (supports Vietnamese & custom cues)
-        private bool _isRecordingSlot;
-        private int _recordingSlotIndex = -1;
-        private float _recordingElapsed;
-        private readonly List<float> _recordingRmsFrames = new List<float>(128);
-        private bool _utteranceActive;
-        private float _utteranceElapsed;
-        private float _utteranceSilenceTimer;
-        private readonly List<float> _liveUtteranceFrames = new List<float>(128);
+        /// <summary>
+        /// When true (HangarInspect), recognized voice commands trigger live 3D Showcase moves instead of Fight actions.
+        /// </summary>
+        public bool ShowcaseModeActive { get; set; } = true;
 
         public event Action OnVoiceStateChanged;
-        public event Action<int, VoiceCommandSlot, string> OnSlotTriggeredLocal;
+        public event Action<VoiceActionBinding, float, string> OnActionTriggeredLocal;
 
+        // IVoiceCommandSystem
         public bool IsListening => _isListening;
         public bool IsMicrophoneAvailable => _isMicAvailable;
         public IReadOnlyList<VoiceCommandSlot> RegisteredCommands => _registeredCommands;
         public IReadOnlyList<VoiceSlotRuntimeState> SlotStates => _slotStates;
 
+        // IVoiceStudioService
+        public IReadOnlyList<VoiceActionBinding> AllBindings => _allBindings;
+        public string[] AvailableMicrophones => _availableMics;
+        public int SelectedMicIndex => _selectedMicIndex;
+        public float VoiceThreshold01 => voiceThreshold01;
+        public float CurrentMicLevel01 => _micLevel01;
+        public bool IsCalibratingNoise => _isCalibratingNoise;
+        public bool IsRecordingSample => _isRecordingSample;
+        public string RecordingActionId => _recordingActionId;
+        public string LastDiagnosticMessage => _lastDiagnosticMessage;
+        public string LastHeardSummary => _lastHeardSummary;
+
+        // Convenience telemetry aliases
         public float MicLevel01 => _micLevel01;
+        public float MicDecibels => _micDb;
+        public float NoiseFloor01 => _noiseFloor01;
         public string LastRecognizedText => _lastRecognizedText;
         public int LastTriggeredSlotIndex => _lastTriggeredSlotIndex;
         public float LastTriggerRealtime => _lastTriggerRealtime;
-        public string SpeechEngineStatusText => _speechEngineStatusText;
-        public bool IsRecordingSlot => _isRecordingSlot;
-        public int RecordingSlotIndex => _recordingSlotIndex;
-        public float RecordingProgress01 => _isRecordingSlot ? Mathf.Clamp01(_recordingElapsed / maxRecordDuration) : 0f;
+        public string SpeechEngineStatusText => _lastDiagnosticMessage;
+        public bool IsRecordingSlot => _isRecordingSample;
+        public int RecordingSlotIndex => FindComboSlotIndexByActionId(_recordingActionId);
+        public float RecordingProgress01 => _isRecordingSample ? Mathf.Clamp01(_recordingElapsed / maxRecordDuration) : 0f;
         public bool IsKeywordEngineActive => _keywordEngineActive;
+        public int TotalRecordedSamples => _dtwMatcher.TotalSampleCount;
 
         private void Awake()
         {
-            InitializeDefaultSlots();
+            InitializeAllDefaultBindings();
+            LoadProfileFromDisk();
+            SyncLegacySlotsFromComboBindings();
+            RebuildPhraseLookup();
+
             ServiceHub.Register<IVoiceCommandSystem>(this);
+            ServiceHub.Register<IVoiceStudioService>(this);
         }
 
         private void OnEnable()
         {
             ServiceHub.Register<IVoiceCommandSystem>(this);
+            ServiceHub.Register<IVoiceStudioService>(this);
+            CombatEvents.OnGamePhaseChanged += HandleGamePhaseChanged;
+        }
+
+        private void OnDisable()
+        {
+            CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
         }
 
         private void Start()
         {
-            DetectMicrophone();
+            RefreshMicrophoneList();
             if (autoStartListening)
             {
                 StartListening();
             }
             else
             {
-                UpdateStatusText();
+                UpdateDiagnosticMessage();
             }
         }
 
@@ -125,275 +191,421 @@ namespace Steelbond.Voice
         {
             StopListening();
             ServiceHub.Unregister<IVoiceCommandSystem>(this);
+            ServiceHub.Unregister<IVoiceStudioService>(this);
         }
 
         private void Update()
         {
             float dt = Time.unscaledDeltaTime;
 
-            bool cooldownChanged = false;
-            for (int i = 0; i < _slotStates.Count; i++)
-            {
-                if (_slotStates[i].CooldownRemaining > 0f)
-                {
-                    _slotStates[i].CooldownRemaining = Mathf.Max(0f, _slotStates[i].CooldownRemaining - dt);
-                    cooldownChanged = true;
-                }
-            }
-
-            UpdateMicrophoneSampling(dt);
+            bool anyCdChanged = UpdateCooldowns(dt);
+            ProcessIncomingMicrophoneAudio(dt);
 
             if (enableKeyboardHotkeys)
             {
                 HandleHotkeys();
             }
 
-            if (cooldownChanged)
+            if (anyCdChanged)
             {
                 OnVoiceStateChanged?.Invoke();
             }
         }
 
-        private void InitializeDefaultSlots()
+        private void HandleGamePhaseChanged(GameMatchPhase prev, GameMatchPhase next)
         {
-            if (_registeredCommands.Count > 0) return;
-
-            AddDefaultSlot(
-                0, "6", "jab_cross", "JAB CROSS",
-                new[] { "jab cross", "combo", "one two", "mot hai", "một hai", "búa kép" },
-                AttackType.LeftJab, GuardState.None, false, false, 1.8f, 25f);
-
-            AddDefaultSlot(
-                1, "7", "uppercut", "UPPERCUT",
-                new[] { "uppercut", "upper", "moc nguoc", "móc ngược" },
-                AttackType.Uppercut, GuardState.None, false, false, 2.3f, 20f);
-
-            AddDefaultSlot(
-                2, "8", "body_rip", "BODY RIP",
-                new[] { "body rip", "body", "ep than", "ép thân", "phá trụ" },
-                AttackType.BodyRip, GuardState.None, false, false, 2.1f, 20f);
-
-            AddDefaultSlot(
-                3, "9", "iron_guard", "IRON GUARD",
-                new[] { "iron guard", "guard", "block", "phong thu", "phòng thủ", "lùi thủ" },
-                AttackType.LeftJab, GuardState.HighGuard, true, false, 2.8f, 30f);
-
-            AddDefaultSlot(
-                4, "0", "overdrive", "OVERDRIVE",
-                new[] { "overdrive", "finish", "max power", "het suc", "hết sức", "tất sát" },
-                AttackType.OverdriveHaymaker, GuardState.None, false, true, 4.5f, 15f);
-
-            RebuildPhraseLookup();
+            ShowcaseModeActive = next == GameMatchPhase.HangarInspect;
         }
 
-        private void AddDefaultSlot(
-            int index,
-            string hotkeyLabel,
-            string id,
-            string displayLabel,
-            string[] phrases,
-            AttackType attack,
-            GuardState guard,
-            bool isDefensive,
-            bool isOverdrive,
-            float cooldown,
-            float startProficiency)
+        // =====================================================================
+        // DEFAULT 24-ACTION CATEGORIZED LIBRARY (7 PUNCH / 4 KICK / 8 MOVE / 5 COMBO)
+        // =====================================================================
+
+        private void InitializeAllDefaultBindings()
         {
-            var slot = new VoiceCommandSlot
+            if (_allBindings.Count > 0) return;
+
+            // --- TAB 1: PUNCHES (7) ---
+            AddBinding("punch_jab", VoiceCommandCategory.Punch, VoiceActionKind.LeftJab,
+                "Đấm Thẳng Trái", "Left Jab", "Đầu / Tay", "jab",
+                new[] { "left jab", "dam trai", "đấm trái", "thang trai" }, null, 0.9f);
+
+            AddBinding("punch_cross", VoiceCommandCategory.Punch, VoiceActionKind.RightCross,
+                "Đấm Thẳng Phải", "Right Cross", "Đầu / Lõi", "cross",
+                new[] { "right cross", "dam phai", "đấm phải", "thang phai" }, null, 1.0f);
+
+            AddBinding("punch_lhook", VoiceCommandCategory.Punch, VoiceActionKind.LeftHook,
+                "Móc Ngang Trái", "Left Hook", "Đầu / Vai", "left hook",
+                new[] { "hook trai", "moc trai", "móc trái" }, null, 1.2f);
+
+            AddBinding("punch_rhook", VoiceCommandCategory.Punch, VoiceActionKind.RightHook,
+                "Móc Ngang Phải", "Right Hook", "Đầu / Vai", "right hook",
+                new[] { "hook phai", "moc phai", "móc phải" }, null, 1.2f);
+
+            AddBinding("punch_uppercut", VoiceCommandCategory.Punch, VoiceActionKind.Uppercut,
+                "Móc Ngược Cằm", "Uppercut", "Đầu (Phá Thủ)", "uppercut",
+                new[] { "upper", "moc nguoc", "móc ngược" }, null, 1.4f);
+
+            AddBinding("punch_bodyrip", VoiceCommandCategory.Punch, VoiceActionKind.BodyRip,
+                "Đấm Ép Thân", "Body Rip", "Lõi Phản Ứng", "body rip",
+                new[] { "body", "ep than", "ép thân", "danh bung" }, null, 1.3f);
+
+            AddBinding("punch_overdrive", VoiceCommandCategory.Punch, VoiceActionKind.OverdriveHaymaker,
+                "Tất Sát Quá Tải", "Overdrive", "Toàn Thân (KO)", "overdrive",
+                new[] { "finish", "haymaker", "het suc", "hết sức", "tat sat" }, null, 2.8f);
+
+            // --- TAB 2: KICKS (4) ---
+            AddBinding("kick_low", VoiceCommandCategory.Kick, VoiceActionKind.LowLegKick,
+                "Đá Quét Trụ", "Low Leg Kick", "Chân (Phá Trụ)", "low kick",
+                new[] { "leg kick", "da thap", "đá thấp", "quet tru" }, null, 1.2f);
+
+            AddBinding("kick_front", VoiceCommandCategory.Kick, VoiceActionKind.FrontPushKick,
+                "Đạp Thẳng Bụng", "Front Push Kick", "Lõi (Đẩy Lùi)", "push kick",
+                new[] { "front kick", "dap thang", "đạp thẳng", "da truoc" }, null, 1.3f);
+
+            AddBinding("kick_roundhouse", VoiceCommandCategory.Kick, VoiceActionKind.RoundhouseKick,
+                "Đá Vòng Cầu", "Roundhouse Kick", "Đầu / Sườn", "roundhouse",
+                new[] { "high kick", "da vong", "đá vòng", "vong cau" }, null, 1.6f);
+
+            AddBinding("kick_knee", VoiceCommandCategory.Kick, VoiceActionKind.KneeStrike,
+                "Lên Gối Cận Chiến", "Knee Strike", "Lõi / Bụng", "knee",
+                new[] { "knee strike", "len goi", "lên gối", "da goi" }, null, 1.4f);
+
+            // --- TAB 3: MOVEMENT & DEFENSE (8) ---
+            AddBinding("move_forward", VoiceCommandCategory.MovementDefense, VoiceActionKind.StepForward,
+                "Bước Áp Sát", "Step Forward", "Tiến Áp Sát", "step in",
+                new[] { "forward", "advance", "ap sat", "áp sát", "tien len" }, null, 0.8f);
+
+            AddBinding("move_back", VoiceCommandCategory.MovementDefense, VoiceActionKind.StepBack,
+                "Lùi Giữ Cự Ly", "Step Back", "Lùi Phòng Thủ", "step back",
+                new[] { "back", "retreat", "lui lai", "lùi lại" }, null, 0.8f);
+
+            AddBinding("move_left", VoiceCommandCategory.MovementDefense, VoiceActionKind.CircleLeft,
+                "Di Chuyển Trái", "Circle Left", "Vòng Góc Trái", "circle left",
+                new[] { "move left", "qua trai", "qua trái", "sang trai" }, null, 0.9f);
+
+            AddBinding("move_right", VoiceCommandCategory.MovementDefense, VoiceActionKind.CircleRight,
+                "Di Chuyển Phải", "Circle Right", "Vòng Góc Phải", "circle right",
+                new[] { "move right", "qua phai", "qua phải", "sang phai" }, null, 0.9f);
+
+            AddBinding("def_slipleft", VoiceCommandCategory.MovementDefense, VoiceActionKind.SlipLeft,
+                "Né Đòn Trái", "Slip Left", "Né Phản Công", "slip left",
+                new[] { "dodge left", "ne trai", "né trái" }, null, 1.0f);
+
+            AddBinding("def_slipright", VoiceCommandCategory.MovementDefense, VoiceActionKind.SlipRight,
+                "Né Đòn Phải", "Slip Right", "Né Phản Công", "slip right",
+                new[] { "dodge right", "ne phai", "né phải" }, null, 1.0f);
+
+            AddBinding("def_highguard", VoiceCommandCategory.MovementDefense, VoiceActionKind.HighGuard,
+                "Thủ Cao Che Đầu", "High Guard", "Che Đầu / Tay", "high guard",
+                new[] { "guard", "block", "thu cao", "thủ cao", "phong thu" }, null, 1.4f);
+
+            AddBinding("def_lowguard", VoiceCommandCategory.MovementDefense, VoiceActionKind.LowGuard,
+                "Thủ Thấp Che Lõi", "Low Guard", "Che Lõi / Chân", "low guard",
+                new[] { "cover body", "thu thap", "thủ thấp", "che bung" }, null, 1.4f);
+
+            // --- TAB 4: TACTICAL COMBOS (5 — Editable steps & mapped to HUD Deck Hotkeys 6..0!) ---
+            AddBinding("jab_cross", VoiceCommandCategory.Combo, VoiceActionKind.CustomCombo,
+                "Combo Búa Kép", "JAB CROSS", "3 Đòn Áp Sát", "jab cross",
+                new[] { "combo", "one two", "mot hai", "một hai", "bua kep" },
+                new[] { VoiceActionKind.LeftJab, VoiceActionKind.RightCross, VoiceActionKind.LeftHook }, 1.8f, 30f);
+
+            AddBinding("uppercut", VoiceCommandCategory.Combo, VoiceActionKind.CustomCombo,
+                "Combo Phá Thủ", "UPPERCUT", "Đầu & Lõi", "break guard",
+                new[] { "upper combo", "pha thu", "phá thủ" },
+                new[] { VoiceActionKind.LeftJab, VoiceActionKind.BodyRip, VoiceActionKind.Uppercut }, 2.2f, 25f);
+
+            AddBinding("body_rip", VoiceCommandCategory.Combo, VoiceActionKind.CustomCombo,
+                "Combo Phá Trụ", "BODY RIP", "Chân & Sườn", "leg crusher",
+                new[] { "pha tru", "phá trụ", "low rip" },
+                new[] { VoiceActionKind.LowLegKick, VoiceActionKind.BodyRip, VoiceActionKind.RightHook }, 2.1f, 25f);
+
+            AddBinding("iron_guard", VoiceCommandCategory.Combo, VoiceActionKind.CustomCombo,
+                "Combo Thủ Phản", "IRON GUARD", "Phòng Thủ Phản", "iron guard",
+                new[] { "iron counter", "lui thu", "lùi thủ", "phan don" },
+                new[] { VoiceActionKind.HighGuard, VoiceActionKind.SlipRight, VoiceActionKind.RightCross }, 2.6f, 30f);
+
+            AddBinding("overdrive", VoiceCommandCategory.Combo, VoiceActionKind.CustomCombo,
+                "Combo Tất Sát", "OVERDRIVE", "Kết Liễu KO", "max power",
+                new[] { "overdrive combo", "ket lieu", "kết liễu" },
+                new[] { VoiceActionKind.FrontPushKick, VoiceActionKind.KneeStrike, VoiceActionKind.OverdriveHaymaker }, 4.2f, 20f);
+        }
+
+        private void AddBinding(
+            string id,
+            VoiceCommandCategory category,
+            VoiceActionKind kind,
+            string vn,
+            string en,
+            string targetHint,
+            string phrase,
+            string[] aliases,
+            VoiceActionKind[] comboSteps,
+            float cooldown,
+            float startProficiency = 25f)
+        {
+            var binding = new VoiceActionBinding
             {
-                CommandId = id,
-                DisplayLabel = displayLabel,
-                TriggerPhrases = phrases,
-                MappedAttack = attack,
-                MappedGuard = guard,
-                IsDefensive = isDefensive,
-                IsOverdrive = isOverdrive,
-                Confidence = 1f,
-                CooldownSeconds = cooldown
+                ActionId = id,
+                Category = category,
+                ActionKind = kind,
+                DisplayNameVn = vn,
+                DisplayNameEn = en,
+                TargetHint = targetHint,
+                SpokenPhrase = phrase,
+                Aliases = aliases ?? Array.Empty<string>(),
+                ComboSteps = comboSteps ?? Array.Empty<VoiceActionKind>(),
+                Proficiency = startProficiency,
+                CooldownSeconds = cooldown,
+                RecordedSampleCount = 0,
+                Enabled = true
             };
 
-            _registeredCommands.Add(slot);
-            _slotStates.Add(new VoiceSlotRuntimeState
+            _allBindings.Add(binding);
+            _bindingById[id] = binding;
+            _cooldownByActionId[id] = 0f;
+        }
+
+        private void SyncLegacySlotsFromComboBindings()
+        {
+            _registeredCommands.Clear();
+            _slotStates.Clear();
+
+            string[] comboIds = { "jab_cross", "uppercut", "body_rip", "iron_guard", "overdrive" };
+            string[] hotkeys = { "6", "7", "8", "9", "0" };
+            AttackType[] legacyAttacks =
             {
-                SlotIndex = index,
-                HotkeyLabel = hotkeyLabel,
-                Slot = slot,
-                ProficiencyPercent = startProficiency,
-                CooldownRemaining = 0f,
-                TimesExecuted = 0,
-                AcousticSignature = new VoiceAcousticSignature()
-            });
+                AttackType.LeftJab,
+                AttackType.Uppercut,
+                AttackType.BodyRip,
+                AttackType.LeftJab,
+                AttackType.OverdriveHaymaker
+            };
+
+            for (int i = 0; i < comboIds.Length; i++)
+            {
+                if (!_bindingById.TryGetValue(comboIds[i], out var b)) continue;
+
+                var phrases = new List<string> { b.SpokenPhrase };
+                if (b.Aliases != null) phrases.AddRange(b.Aliases);
+
+                var slot = new VoiceCommandSlot
+                {
+                    CommandId = b.ActionId,
+                    DisplayLabel = b.DisplayNameEn,
+                    TriggerPhrases = phrases.ToArray(),
+                    MappedAttack = legacyAttacks[i],
+                    MappedGuard = i == 3 ? GuardState.HighGuard : GuardState.None,
+                    IsDefensive = i == 3,
+                    IsOverdrive = i == 4,
+                    Confidence = Mathf.Lerp(0.75f, 1f, b.Proficiency / 100f),
+                    CooldownSeconds = b.CooldownSeconds
+                };
+
+                _registeredCommands.Add(slot);
+                _slotStates.Add(new VoiceSlotRuntimeState
+                {
+                    SlotIndex = i,
+                    HotkeyLabel = hotkeys[i],
+                    LinkedActionId = b.ActionId,
+                    Slot = slot,
+                    ProficiencyPercent = b.Proficiency,
+                    CooldownRemaining = 0f,
+                    TimesExecuted = 0
+                });
+            }
         }
 
         private void RebuildPhraseLookup()
         {
-            _phraseToSlotIndex.Clear();
-            for (int i = 0; i < _registeredCommands.Count; i++)
+            _phraseToBinding.Clear();
+            for (int i = 0; i < _allBindings.Count; i++)
             {
-                var slot = _registeredCommands[i];
-                if (slot == null || slot.TriggerPhrases == null) continue;
-                for (int p = 0; p < slot.TriggerPhrases.Length; p++)
+                var b = _allBindings[i];
+                if (b == null || !b.Enabled) continue;
+
+                RegisterPhraseKey(b.SpokenPhrase, b);
+                if (b.Aliases != null)
                 {
-                    string phrase = slot.TriggerPhrases[p];
-                    if (string.IsNullOrWhiteSpace(phrase)) continue;
-                    string normalized = phrase.Trim();
-                    if (!_phraseToSlotIndex.ContainsKey(normalized))
+                    for (int a = 0; a < b.Aliases.Length; a++)
                     {
-                        _phraseToSlotIndex[normalized] = i;
+                        RegisterPhraseKey(b.Aliases[a], b);
                     }
                 }
             }
         }
 
-        private void DetectMicrophone()
+        private void RegisterPhraseKey(string phrase, VoiceActionBinding binding)
         {
-            _isMicAvailable = false;
-            _activeMicDevice = null;
+            if (string.IsNullOrWhiteSpace(phrase)) return;
+            string clean = phrase.Trim();
+            if (!_phraseToBinding.ContainsKey(clean))
+            {
+                _phraseToBinding[clean] = binding;
+            }
+        }
 
+        // =====================================================================
+        // IVoiceStudioService & IVoiceCommandSystem PUBLIC API
+        // =====================================================================
+
+        public void RefreshMicrophoneList()
+        {
+            string prevName = _activeMicDevice;
             try
             {
-                string[] devices = Microphone.devices;
-                if (devices != null && devices.Length > 0)
-                {
-                    _activeMicDevice = devices[0];
-                    _isMicAvailable = true;
-                }
+                _availableMics = Microphone.devices ?? Array.Empty<string>();
             }
             catch (Exception)
             {
-                _isMicAvailable = false;
+                _availableMics = Array.Empty<string>();
+            }
+
+            _isMicAvailable = _availableMics.Length > 0;
+            if (!_isMicAvailable)
+            {
+                _selectedMicIndex = -1;
                 _activeMicDevice = null;
-            }
-        }
-
-        public void StartListening()
-        {
-            if (_isListening) return;
-
-            DetectMicrophone();
-            _isListening = true;
-
-            StartMicrophoneMonitor();
-            StartWindowsKeywordRecognizer();
-            UpdateStatusText();
-            OnVoiceStateChanged?.Invoke();
-        }
-
-        public void StopListening()
-        {
-            _isListening = false;
-            _isRecordingSlot = false;
-            _recordingSlotIndex = -1;
-            _utteranceActive = false;
-            _micLevel01 = 0f;
-            _smoothedMicLevel = 0f;
-
-            StopWindowsKeywordRecognizer();
-            StopMicrophoneMonitor();
-            UpdateStatusText();
-            OnVoiceStateChanged?.Invoke();
-        }
-
-        public void ToggleVoiceListening(bool enable)
-        {
-            if (enable)
-            {
-                StartListening();
-            }
-            else
-            {
-                StopListening();
-            }
-        }
-
-        public void SimulateCommandById(string commandId)
-        {
-            if (string.IsNullOrWhiteSpace(commandId)) return;
-
-            for (int i = 0; i < _registeredCommands.Count; i++)
-            {
-                var slot = _registeredCommands[i];
-                if (slot != null && string.Equals(slot.CommandId, commandId.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    ExecuteSlot(i, slot.DisplayLabel, bypassCooldown: true, fromVoice: false);
-                    return;
-                }
-            }
-        }
-
-        public void SimulateCommandByPhrase(string phrase)
-        {
-            if (string.IsNullOrWhiteSpace(phrase)) return;
-
-            string trimmed = phrase.Trim();
-            if (_phraseToSlotIndex.TryGetValue(trimmed, out int exactIdx))
-            {
-                ExecuteSlot(exactIdx, trimmed, bypassCooldown: true, fromVoice: true);
                 return;
             }
 
-            string lower = trimmed.ToLowerInvariant();
-            for (int i = 0; i < _registeredCommands.Count; i++)
+            int foundIdx = -1;
+            if (!string.IsNullOrEmpty(prevName))
             {
-                var slot = _registeredCommands[i];
-                if (slot == null) continue;
-
-                if (slot.DisplayLabel != null && lower.Contains(slot.DisplayLabel.ToLowerInvariant()))
+                for (int i = 0; i < _availableMics.Length; i++)
                 {
-                    ExecuteSlot(i, trimmed, bypassCooldown: true, fromVoice: true);
-                    return;
-                }
-
-                if (slot.TriggerPhrases == null) continue;
-                for (int p = 0; p < slot.TriggerPhrases.Length; p++)
-                {
-                    string tp = slot.TriggerPhrases[p];
-                    if (!string.IsNullOrWhiteSpace(tp) && lower.Contains(tp.ToLowerInvariant()))
+                    if (string.Equals(_availableMics[i], prevName, StringComparison.OrdinalIgnoreCase))
                     {
-                        ExecuteSlot(i, trimmed, bypassCooldown: true, fromVoice: true);
-                        return;
-                    }
-                }
-            }
-        }
-
-        public bool TriggerSlotManually(int slotIndex)
-        {
-            return TriggerSlotManually(slotIndex, false);
-        }
-
-        public bool TriggerSlotManually(int slotIndex, bool bypassCooldown)
-        {
-            if (slotIndex < 0 || slotIndex >= _registeredCommands.Count) return false;
-            var slot = _registeredCommands[slotIndex];
-            string primaryPhrase = GetSlotPrimaryPhrase(slotIndex);
-            return ExecuteSlot(slotIndex, primaryPhrase, bypassCooldown, fromVoice: false);
-        }
-
-        public void UpdateSlotPhrase(int slotIndex, string newPhrase)
-        {
-            if (slotIndex < 0 || slotIndex >= _registeredCommands.Count) return;
-            if (string.IsNullOrWhiteSpace(newPhrase)) return;
-
-            string clean = newPhrase.Trim();
-            var slot = _registeredCommands[slotIndex];
-            var list = new List<string> { clean };
-
-            if (slot.TriggerPhrases != null)
-            {
-                for (int i = 0; i < slot.TriggerPhrases.Length; i++)
-                {
-                    string existing = slot.TriggerPhrases[i];
-                    if (!string.IsNullOrWhiteSpace(existing) &&
-                        !string.Equals(existing.Trim(), clean, StringComparison.OrdinalIgnoreCase))
-                    {
-                        list.Add(existing.Trim());
+                        foundIdx = i;
+                        break;
                     }
                 }
             }
 
-            slot.TriggerPhrases = list.ToArray();
+            if (foundIdx < 0)
+            {
+                foundIdx = Mathf.Clamp(_selectedMicIndex, 0, _availableMics.Length - 1);
+            }
+            _selectedMicIndex = foundIdx;
+            _activeMicDevice = _availableMics[_selectedMicIndex];
+        }
+
+        public void SelectMicrophone(int index)
+        {
+            RefreshMicrophoneList();
+            if (!_isMicAvailable)
+            {
+                _lastDiagnosticMessage = "Không tìm thấy thiết bị Micro nào trên Windows.";
+                OnVoiceStateChanged?.Invoke();
+                return;
+            }
+
+            int clamped = Mathf.Clamp(index, 0, _availableMics.Length - 1);
+            bool wasListening = _isListening;
+            if (wasListening) StopMicrophoneCapture();
+
+            _selectedMicIndex = clamped;
+            _activeMicDevice = _availableMics[clamped];
+            SaveProfileToDisk();
+
+            if (wasListening) StartMicrophoneCapture();
+
+            UpdateDiagnosticMessage();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void SetVoiceThreshold(float threshold01)
+        {
+            voiceThreshold01 = Mathf.Clamp(threshold01, 0.015f, 0.50f);
+            SaveProfileToDisk();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void CalibrateNoiseFloor()
+        {
+            RefreshMicrophoneList();
+            if (!_isMicAvailable)
+            {
+                _lastDiagnosticMessage = "Không thể đo tạp âm: chưa cắm Micro.";
+                OnVoiceStateChanged?.Invoke();
+                return;
+            }
+
+            if (!_isListening) StartListening();
+
+            _isRecordingSample = false;
+            _recordingActionId = string.Empty;
+            _utteranceActive = false;
+            _isCalibratingNoise = true;
+            _calibrationElapsed = 0f;
+            _calibrationRmsSum = 0f;
+            _calibrationFrameCount = 0;
+            _calibrationPeak = 0f;
+            _lastDiagnosticMessage = "Đang đo tạp âm nền (1.5s)... Hãy giữ im lặng!";
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void StartRecordVoicePrint(string actionId)
+        {
+            if (string.IsNullOrEmpty(actionId) || !_bindingById.TryGetValue(actionId, out var binding)) return;
+
+            RefreshMicrophoneList();
+            if (!_isMicAvailable)
+            {
+                _lastDiagnosticMessage = "Không phát hiện Micro! Kiểm tra quyền Micro Windows hoặc dùng nút ▶ Xem chiêu.";
+                OnVoiceStateChanged?.Invoke();
+                return;
+            }
+
+            if (!_isListening) StartListening();
+
+            _isCalibratingNoise = false;
+            _utteranceActive = false;
+            _utterancePcmCount = 0;
+            _isRecordingSample = true;
+            _recordingActionId = binding.ActionId;
+            _recordingElapsed = 0f;
+            _recordingSawSpeech = false;
+            _recordingSilenceTail = 0f;
+            _recordPcmCount = 0;
+
+            _lastDiagnosticMessage = $"● ĐANG GHI GIỌNG [{binding.DisplayNameVn}] — Hãy hô to khẩu lệnh ngay!";
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void CancelVoiceRecording()
+        {
+            if (!_isRecordingSample) return;
+            _isRecordingSample = false;
+            _recordingActionId = string.Empty;
+            _recordPcmCount = 0;
+            UpdateDiagnosticMessage();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void ClearVoicePrints(string actionId)
+        {
+            if (string.IsNullOrEmpty(actionId)) return;
+            _dtwMatcher.ClearSamples(actionId);
+            if (_bindingById.TryGetValue(actionId, out var b))
+            {
+                b.RecordedSampleCount = 0;
+                _lastDiagnosticMessage = $"Đã xóa toàn bộ mẫu giọng của [{b.DisplayNameVn}].";
+            }
+            SaveProfileToDisk();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void UpdateBindingPhrase(string actionId, string phrase)
+        {
+            if (string.IsNullOrEmpty(actionId) || string.IsNullOrWhiteSpace(phrase)) return;
+            if (!_bindingById.TryGetValue(actionId, out var b)) return;
+
+            string clean = phrase.Trim();
+            b.SpokenPhrase = clean;
             RebuildPhraseLookup();
+            SyncLegacySlotPhrase(actionId, clean);
+            SaveProfileToDisk();
 
             if (_isListening)
             {
@@ -401,91 +613,158 @@ namespace Steelbond.Voice
                 StartWindowsKeywordRecognizer();
             }
 
-            UpdateStatusText();
+            UpdateDiagnosticMessage();
             OnVoiceStateChanged?.Invoke();
+        }
+
+        public void UpdateComboSteps(string actionId, VoiceActionKind[] steps)
+        {
+            if (string.IsNullOrEmpty(actionId) || !_bindingById.TryGetValue(actionId, out var b)) return;
+            b.ComboSteps = steps != null ? (VoiceActionKind[])steps.Clone() : Array.Empty<VoiceActionKind>();
+            SaveProfileToDisk();
+            _lastDiagnosticMessage = $"Đã cập nhật chuỗi {b.ComboSteps.Length} đòn cho [{b.DisplayNameVn}].";
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void TriggerActionById(string actionId, bool isShowcase = false)
+        {
+            if (string.IsNullOrEmpty(actionId) || !_bindingById.TryGetValue(actionId, out var b)) return;
+            DispatchAction(b, 1.0f, isShowcase ? "Showcase Test" : "Manual Trigger", bypassCooldown: true, forceShowcase: isShowcase);
+        }
+
+        public void StartListening()
+        {
+            if (_isListening) return;
+
+            RefreshMicrophoneList();
+            _isListening = true;
+
+            StartMicrophoneCapture();
+            StartWindowsKeywordRecognizer();
+            UpdateDiagnosticMessage();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void StopListening()
+        {
+            _isListening = false;
+            _isRecordingSample = false;
+            _recordingActionId = string.Empty;
+            _isCalibratingNoise = false;
+            _utteranceActive = false;
+            _micLevel01 = 0f;
+            _smoothedMicLevel = 0f;
+            _micDb = -60f;
+
+            StopWindowsKeywordRecognizer();
+            StopMicrophoneCapture();
+            UpdateDiagnosticMessage();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void ToggleVoiceListening(bool enable)
+        {
+            if (enable) StartListening();
+            else StopListening();
+        }
+
+        public void SimulateCommandById(string commandId)
+        {
+            if (string.IsNullOrWhiteSpace(commandId)) return;
+            if (_bindingById.TryGetValue(commandId.Trim(), out var b))
+            {
+                DispatchAction(b, 1.0f, "Simulated", bypassCooldown: true, forceShowcase: ShowcaseModeActive);
+            }
+        }
+
+        public void SimulateCommandByPhrase(string phrase)
+        {
+            if (string.IsNullOrWhiteSpace(phrase)) return;
+            string trimmed = phrase.Trim();
+            if (_phraseToBinding.TryGetValue(trimmed, out var exact))
+            {
+                DispatchAction(exact, 1.0f, "Simulated Speech", bypassCooldown: true, forceShowcase: ShowcaseModeActive);
+                return;
+            }
+
+            string lower = trimmed.ToLowerInvariant();
+            for (int i = 0; i < _allBindings.Count; i++)
+            {
+                var b = _allBindings[i];
+                if (b == null) continue;
+                if ((!string.IsNullOrEmpty(b.SpokenPhrase) && lower.Contains(b.SpokenPhrase.ToLowerInvariant())) ||
+                    (!string.IsNullOrEmpty(b.DisplayNameEn) && lower.Contains(b.DisplayNameEn.ToLowerInvariant())) ||
+                    (!string.IsNullOrEmpty(b.DisplayNameVn) && lower.Contains(b.DisplayNameVn.ToLowerInvariant())))
+                {
+                    DispatchAction(b, 0.92f, "Simulated Speech", bypassCooldown: true, forceShowcase: ShowcaseModeActive);
+                    return;
+                }
+            }
+        }
+
+        // Legacy 5-slot helpers (keeps existing HUD Voice Deck & verifier scripts 100% intact)
+        public bool TriggerSlotManually(int slotIndex, bool bypassCooldown = false)
+        {
+            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return false;
+            string actionId = _slotStates[slotIndex].LinkedActionId;
+            if (!_bindingById.TryGetValue(actionId, out var b)) return false;
+            return DispatchAction(b, 1.0f, "Deck Hotkey", bypassCooldown, forceShowcase: ShowcaseModeActive);
+        }
+
+        public void UpdateSlotPhrase(int slotIndex, string newPhrase)
+        {
+            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return;
+            UpdateBindingPhrase(_slotStates[slotIndex].LinkedActionId, newPhrase);
         }
 
         public void StartVoiceRecordingForSlot(int slotIndex)
         {
             if (slotIndex < 0 || slotIndex >= _slotStates.Count) return;
-
-            DetectMicrophone();
-            if (!_isMicAvailable)
-            {
-                _speechEngineStatusText = "Không tìm thấy Micro — dùng Phím 6–0 hoặc Test";
-                OnVoiceStateChanged?.Invoke();
-                return;
-            }
-
-            if (!_isListening)
-            {
-                StartListening();
-            }
-
-            _isRecordingSlot = true;
-            _recordingSlotIndex = slotIndex;
-            _recordingElapsed = 0f;
-            _recordingRmsFrames.Clear();
-            _utteranceActive = false;
-            _speechEngineStatusText = $"Đang ghi khẩu lệnh [{_registeredCommands[slotIndex].DisplayLabel}]... Hãy nói ngay!";
-            OnVoiceStateChanged?.Invoke();
+            StartRecordVoicePrint(_slotStates[slotIndex].LinkedActionId);
         }
 
-        public void CancelVoiceRecording()
-        {
-            if (!_isRecordingSlot) return;
-            _isRecordingSlot = false;
-            _recordingSlotIndex = -1;
-            _recordingRmsFrames.Clear();
-            UpdateStatusText();
-            OnVoiceStateChanged?.Invoke();
-        }
+        public float GetSlotProficiency01(int slotIndex) =>
+            slotIndex >= 0 && slotIndex < _slotStates.Count ? _slotStates[slotIndex].Proficiency01 : 0f;
 
-        public float GetSlotProficiency01(int slotIndex)
-        {
-            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return 0f;
-            return _slotStates[slotIndex].Proficiency01;
-        }
+        public int GetSlotProficiencyPercent(int slotIndex) =>
+            slotIndex >= 0 && slotIndex < _slotStates.Count ? Mathf.RoundToInt(_slotStates[slotIndex].ProficiencyPercent) : 0;
 
-        public int GetSlotProficiencyPercent(int slotIndex)
-        {
-            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return 0;
-            return Mathf.RoundToInt(_slotStates[slotIndex].ProficiencyPercent);
-        }
-
-        public float GetSlotCooldownRemaining(int slotIndex)
-        {
-            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return 0f;
-            return _slotStates[slotIndex].CooldownRemaining;
-        }
-
-        public float GetSlotCooldownNormalized(int slotIndex)
-        {
-            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return 0f;
-            return _slotStates[slotIndex].CooldownNormalized;
-        }
+        public float GetSlotCooldownNormalized(int slotIndex) =>
+            slotIndex >= 0 && slotIndex < _slotStates.Count ? _slotStates[slotIndex].CooldownNormalized : 0f;
 
         public bool HasRecordedCue(int slotIndex)
         {
             if (slotIndex < 0 || slotIndex >= _slotStates.Count) return false;
-            return _slotStates[slotIndex].AcousticSignature != null && _slotStates[slotIndex].AcousticSignature.HasSample;
+            return _dtwMatcher.GetSampleCount(_slotStates[slotIndex].LinkedActionId) > 0;
         }
 
         public string GetSlotPrimaryPhrase(int slotIndex)
         {
-            if (slotIndex < 0 || slotIndex >= _registeredCommands.Count) return string.Empty;
-            var slot = _registeredCommands[slotIndex];
-            if (slot.TriggerPhrases != null && slot.TriggerPhrases.Length > 0 && !string.IsNullOrWhiteSpace(slot.TriggerPhrases[0]))
-            {
-                return slot.TriggerPhrases[0];
-            }
-            return slot.DisplayLabel;
+            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return string.Empty;
+            if (_bindingById.TryGetValue(_slotStates[slotIndex].LinkedActionId, out var b)) return b.SpokenPhrase;
+            return _slotStates[slotIndex].Slot?.DisplayLabel ?? string.Empty;
         }
 
-        public string GetSlotHotkeyLabel(int slotIndex)
+        public string GetSlotHotkeyLabel(int slotIndex) =>
+            slotIndex >= 0 && slotIndex < _slotStates.Count ? _slotStates[slotIndex].HotkeyLabel : string.Empty;
+
+        public VoiceActionBinding GetBindingById(string actionId)
         {
-            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return string.Empty;
-            return _slotStates[slotIndex].HotkeyLabel;
+            if (string.IsNullOrEmpty(actionId)) return null;
+            return _bindingById.TryGetValue(actionId, out var b) ? b : null;
+        }
+
+        public List<VoiceActionBinding> GetBindingsByCategory(VoiceCommandCategory category)
+        {
+            var list = new List<VoiceActionBinding>(8);
+            for (int i = 0; i < _allBindings.Count; i++)
+            {
+                if (_allBindings[i] != null && _allBindings[i].Category == category)
+                {
+                    list.Add(_allBindings[i]);
+                }
+            }
+            return list;
         }
 
         public static float GetBondLatencyReductionMs(int bondLevel)
@@ -494,52 +773,105 @@ namespace Steelbond.Voice
             return Mathf.Clamp(clamped * 2.4f, 2.4f, 120f);
         }
 
-        private bool ExecuteSlot(int slotIndex, string transcript, bool bypassCooldown, bool fromVoice)
+        // =====================================================================
+        // ACTION DISPATCH (SHOWCASE vs LIVE COMBAT + DUAL EVENT COMPATIBILITY)
+        // =====================================================================
+
+        private bool DispatchAction(
+            VoiceActionBinding binding,
+            float confidence01,
+            string engineSource,
+            bool bypassCooldown,
+            bool forceShowcase)
         {
-            if (slotIndex < 0 || slotIndex >= _slotStates.Count) return false;
+            if (binding == null || !binding.Enabled) return false;
 
-            var state = _slotStates[slotIndex];
-            if (!bypassCooldown && state.IsOnCooldown) return false;
+            bool fromVoice = engineSource.Contains("DTW") || engineSource.Contains("Speech");
+            if (fromVoice && Time.unscaledTime - _lastTriggerRealtime < 0.50f)
+            {
+                return false; // Prevent Engine 1 + Engine 2 double trigger on same utterance
+            }
 
-            // Debounce duplicate triggers from KeywordRecognizer + Acoustic Matcher within 0.45s
-            if (fromVoice && Time.unscaledTime - _lastTriggerRealtime < 0.45f) return false;
+            if (!bypassCooldown && !forceShowcase &&
+                _cooldownByActionId.TryGetValue(binding.ActionId, out float cdRem) && cdRem > 0.01f)
+            {
+                _lastHeardSummary = $"Đang hồi chiêu [{binding.DisplayNameVn}] ({cdRem:0.0}s)";
+                OnVoiceStateChanged?.Invoke();
+                return false;
+            }
 
-            state.CooldownRemaining = state.Slot.CooldownSeconds;
-            state.TimesExecuted++;
-            float xpGain = fromVoice ? 8.5f : 5.0f;
-            state.ProficiencyPercent = Mathf.Clamp(state.ProficiencyPercent + xpGain, 0f, 100f);
+            if (!forceShowcase)
+            {
+                _cooldownByActionId[binding.ActionId] = binding.CooldownSeconds;
+            }
 
-            state.Slot.Confidence = Mathf.Lerp(0.75f, 1.0f, state.Proficiency01);
-            _lastRecognizedText = string.IsNullOrWhiteSpace(transcript) ? state.Slot.DisplayLabel : transcript;
-            _lastTriggeredSlotIndex = slotIndex;
+            float xpGain = fromVoice ? 6.5f : 3.5f;
+            binding.Proficiency = Mathf.Clamp(binding.Proficiency + xpGain, 0f, 100f);
+
+            int slotIdx = FindComboSlotIndexByActionId(binding.ActionId);
+            if (slotIdx >= 0)
+            {
+                var st = _slotStates[slotIdx];
+                st.ProficiencyPercent = binding.Proficiency;
+                if (!forceShowcase) st.CooldownRemaining = binding.CooldownSeconds;
+                st.TimesExecuted++;
+                st.Slot.Confidence = Mathf.Clamp01(confidence01);
+                _lastTriggeredSlotIndex = slotIdx;
+            }
+
+            _lastRecognizedText = $"{binding.DisplayNameVn} ({binding.SpokenPhrase})";
             _lastTriggerRealtime = Time.unscaledTime;
+            int confPct = Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f);
+            _lastHeardSummary = $"✓ {binding.DisplayNameVn}  ({confPct}% • {engineSource})";
 
-            CombatEvents.RaiseVoiceCommandRecognized(state.Slot, _lastRecognizedText);
-            ServiceHub.CombatAudio?.PlayVoiceAck(state.Slot.CommandId);
-            OnSlotTriggeredLocal?.Invoke(slotIndex, state.Slot, _lastRecognizedText);
+            ServiceHub.CombatAudio?.PlayVoiceAck(binding.ActionId);
+
+            if (forceShowcase)
+            {
+                // Guaranteed Hangar 3D Move Showcase!
+                CombatEvents.RaiseShowcaseActionRequested(binding.Clone());
+            }
+            else
+            {
+                // Live Fight Execution (new categorized event + backwards-compatible combo event)
+                CombatEvents.RaiseVoiceActionRecognized(binding.Clone(), confidence01, engineSource);
+                if (slotIdx >= 0)
+                {
+                    CombatEvents.RaiseVoiceCommandRecognized(_slotStates[slotIdx].Slot, binding.SpokenPhrase);
+                }
+            }
+
+            OnActionTriggeredLocal?.Invoke(binding, confidence01, engineSource);
             OnVoiceStateChanged?.Invoke();
             return true;
         }
 
-        private void StartMicrophoneMonitor()
+        // =====================================================================
+        // REAL-TIME PCM AUDIO CAPTURE, VAD, NOISE CALIBRATION & DTW MATCHING
+        // =====================================================================
+
+        private void StartMicrophoneCapture()
         {
             if (!_isMicAvailable || string.IsNullOrEmpty(_activeMicDevice)) return;
 
             try
             {
-                if (!Microphone.IsRecording(_activeMicDevice))
+                if (Microphone.IsRecording(_activeMicDevice))
                 {
-                    _micClip = Microphone.Start(_activeMicDevice, true, 2, 16000);
+                    Microphone.End(_activeMicDevice);
                 }
+                _micClip = Microphone.Start(_activeMicDevice, true, MicClipSeconds, MicSampleRate);
+                _lastMicSamplePos = 0;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 _isMicAvailable = false;
                 _micClip = null;
+                _lastDiagnosticMessage = $"Lỗi mở Micro: {ex.Message}";
             }
         }
 
-        private void StopMicrophoneMonitor()
+        private void StopMicrophoneCapture()
         {
             try
             {
@@ -550,10 +882,249 @@ namespace Steelbond.Voice
             }
             catch (Exception)
             {
-                // Ignore platform audio shutdown quirks
+                // Safe teardown
             }
             _micClip = null;
+            _lastMicSamplePos = 0;
         }
+
+        private void ProcessIncomingMicrophoneAudio(float dt)
+        {
+            if (!_isListening || !_isMicAvailable || _micClip == null || string.IsNullOrEmpty(_activeMicDevice))
+            {
+                _smoothedMicLevel = Mathf.MoveTowards(_smoothedMicLevel, 0f, dt * 4f);
+                _micLevel01 = _smoothedMicLevel;
+                _micDb = -60f;
+                return;
+            }
+
+            int currentPos;
+            try
+            {
+                currentPos = Microphone.GetPosition(_activeMicDevice);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            if (currentPos <= 0 || currentPos == _lastMicSamplePos) return;
+
+            int clipLen = _micClip.samples;
+            if (clipLen <= 0) return;
+
+            int delta = currentPos - _lastMicSamplePos;
+            if (delta < 0) delta += clipLen;
+            if (delta <= 0) return;
+
+            // Clamp runaway delta if Editor paused
+            if (delta > _pcmChunkBuffer.Length)
+            {
+                _lastMicSamplePos = (currentPos - _pcmChunkBuffer.Length + clipLen) % clipLen;
+                delta = _pcmChunkBuffer.Length;
+            }
+
+            ReadCircularClipSamples(_micClip, _lastMicSamplePos, delta, _pcmChunkBuffer);
+            _lastMicSamplePos = currentPos;
+
+            double sumSq = 0.0;
+            for (int i = 0; i < delta; i++)
+            {
+                float s = _pcmChunkBuffer[i];
+                sumSq += s * s;
+            }
+            float rawRms = Mathf.Sqrt((float)(sumSq / delta));
+            float level01 = Mathf.Clamp01(rawRms * 5.2f);
+            _smoothedMicLevel = Mathf.Lerp(_smoothedMicLevel, level01, Mathf.Clamp01(dt * 20f));
+            _micLevel01 = _smoothedMicLevel;
+            _micDb = rawRms > 1e-5f ? Mathf.Clamp(20f * Mathf.Log10(rawRms), -60f, 0f) : -60f;
+
+            if (_isCalibratingNoise)
+            {
+                StepNoiseCalibration(level01, dt);
+                return;
+            }
+
+            if (_isRecordingSample)
+            {
+                StepVoicePrintRecording(_pcmChunkBuffer, delta, level01, dt);
+                return;
+            }
+
+            StepLiveDtwListening(_pcmChunkBuffer, delta, level01, dt);
+        }
+
+        private static void ReadCircularClipSamples(AudioClip clip, int startPos, int count, float[] dest)
+        {
+            int clipLen = clip.samples;
+            if (startPos + count <= clipLen)
+            {
+                float[] tmp = new float[count];
+                clip.GetData(tmp, startPos);
+                Array.Copy(tmp, 0, dest, 0, count);
+            }
+            else
+            {
+                int firstLen = clipLen - startPos;
+                int secondLen = count - firstLen;
+                float[] partA = new float[firstLen];
+                float[] partB = new float[secondLen];
+                clip.GetData(partA, startPos);
+                clip.GetData(partB, 0);
+                Array.Copy(partA, 0, dest, 0, firstLen);
+                Array.Copy(partB, 0, dest, firstLen, secondLen);
+            }
+        }
+
+        private void StepNoiseCalibration(float level01, float dt)
+        {
+            _calibrationElapsed += dt;
+            _calibrationRmsSum += level01;
+            _calibrationFrameCount++;
+            if (level01 > _calibrationPeak) _calibrationPeak = level01;
+
+            if (_calibrationElapsed >= 1.5f)
+            {
+                _isCalibratingNoise = false;
+                float avg = _calibrationFrameCount > 0 ? _calibrationRmsSum / _calibrationFrameCount : 0.015f;
+                _noiseFloor01 = Mathf.Clamp(avg, 0.004f, 0.25f);
+                voiceThreshold01 = Mathf.Clamp(Mathf.Max(avg * 2.4f + 0.024f, _calibrationPeak * 1.25f + 0.015f), 0.032f, 0.38f);
+                SaveProfileToDisk();
+                _lastDiagnosticMessage = $"Đã đo tạp âm nền ({avg * 100f:0}%) -> Ngưỡng giọng tự động: {voiceThreshold01 * 100f:0}%";
+                OnVoiceStateChanged?.Invoke();
+            }
+        }
+
+        private void StepVoicePrintRecording(float[] pcmChunk, int count, float level01, float dt)
+        {
+            _recordingElapsed += dt;
+
+            int copyLen = Mathf.Min(count, MaxUtteranceSamples - _recordPcmCount);
+            if (copyLen > 0)
+            {
+                Array.Copy(pcmChunk, 0, _recordPcmBuffer, _recordPcmCount, copyLen);
+                _recordPcmCount += copyLen;
+            }
+
+            if (level01 >= voiceThreshold01 * 0.85f)
+            {
+                _recordingSawSpeech = true;
+                _recordingSilenceTail = 0f;
+            }
+            else if (_recordingSawSpeech)
+            {
+                _recordingSilenceTail += dt;
+            }
+
+            bool enoughSilenceAfterSpeech = _recordingSawSpeech && _recordingElapsed >= 0.45f && _recordingSilenceTail >= 0.30f;
+            if (_recordingElapsed >= maxRecordDuration || _recordPcmCount >= MaxUtteranceSamples || enoughSilenceAfterSpeech)
+            {
+                FinalizeVoicePrintRecording();
+            }
+        }
+
+        private void FinalizeVoicePrintRecording()
+        {
+            string targetId = _recordingActionId;
+            _isRecordingSample = false;
+            _recordingActionId = string.Empty;
+
+            if (!string.IsNullOrEmpty(targetId) && _bindingById.TryGetValue(targetId, out var binding))
+            {
+                float noiseRms = Mathf.Max(0.003f, _noiseFloor01 / 5.2f);
+                var sample = _dtwMatcher.ExtractVoicePrint(_recordPcmBuffer, _recordPcmCount, noiseRms);
+                if (sample != null)
+                {
+                    int newCount = _dtwMatcher.AddSample(targetId, sample);
+                    binding.RecordedSampleCount = newCount;
+                    SaveProfileToDisk();
+                    _lastDiagnosticMessage = $"✓ Đã lưu mẫu giọng #{newCount}/3 cho [{binding.DisplayNameVn}] ({sample.DurationSeconds:0.00}s)!";
+                    _lastHeardSummary = $"Mẫu mới: {binding.DisplayNameVn} ({sample.FrameCount} khung Mel)";
+                    ServiceHub.CombatAudio?.PlayVoiceAck(targetId);
+                }
+                else
+                {
+                    _lastDiagnosticMessage = $"⚠ Chưa nghe rõ giọng khi ghi [{binding.DisplayNameVn}] — hãy nói to hơn hoặc hạ Ngưỡng Micro!";
+                }
+            }
+
+            _recordPcmCount = 0;
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        private void StepLiveDtwListening(float[] pcmChunk, int count, float level01, float dt)
+        {
+            if (_dtwMatcher.TotalSampleCount <= 0) return;
+
+            if (!_utteranceActive)
+            {
+                if (level01 >= voiceThreshold01)
+                {
+                    _utteranceActive = true;
+                    _utteranceElapsed = 0f;
+                    _utteranceSilenceTail = 0f;
+                    _utterancePcmCount = 0;
+                    AppendUtterancePcm(pcmChunk, count);
+                }
+            }
+            else
+            {
+                _utteranceElapsed += dt;
+                AppendUtterancePcm(pcmChunk, count);
+
+                if (level01 < voiceThreshold01 * 0.65f)
+                {
+                    _utteranceSilenceTail += dt;
+                }
+                else
+                {
+                    _utteranceSilenceTail = 0f;
+                }
+
+                if (_utteranceSilenceTail >= 0.24f || _utteranceElapsed >= 1.85f || _utterancePcmCount >= MaxUtteranceSamples)
+                {
+                    _utteranceActive = false;
+                    EvaluateLiveDtwUtterance();
+                    _utterancePcmCount = 0;
+                }
+            }
+        }
+
+        private void AppendUtterancePcm(float[] pcmChunk, int count)
+        {
+            int copyLen = Mathf.Min(count, MaxUtteranceSamples - _utterancePcmCount);
+            if (copyLen > 0)
+            {
+                Array.Copy(pcmChunk, 0, _utterancePcmBuffer, _utterancePcmCount, copyLen);
+                _utterancePcmCount += copyLen;
+            }
+        }
+
+        private void EvaluateLiveDtwUtterance()
+        {
+            if (_utterancePcmCount < VoicePrintDtwMatcher.FftSize * 3) return;
+            if (Time.unscaledTime - _lastTriggerRealtime < 0.45f) return;
+
+            float noiseRms = Mathf.Max(0.003f, _noiseFloor01 / 5.2f);
+            var liveSample = _dtwMatcher.ExtractVoicePrint(_utterancePcmBuffer, _utterancePcmCount, noiseRms);
+            if (liveSample == null) return;
+
+            var match = _dtwMatcher.MatchUtterance(liveSample, dtwMinConfidence01);
+            if (match.Matched && !string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var binding))
+            {
+                DispatchAction(binding, match.Confidence01, "DTW VoicePrint", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
+            }
+            else if (!string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var nearest))
+            {
+                int pct = Mathf.RoundToInt(match.Confidence01 * 100f);
+                _lastHeardSummary = $"Chưa đủ khớp ({pct}% < {Mathf.RoundToInt(dtwMinConfidence01 * 100f)}%) — gần nhất: {nearest.DisplayNameVn}";
+                OnVoiceStateChanged?.Invoke();
+            }
+        }
+
+        // =====================================================================
+        // ENGINE 2: WINDOWS OFFLINE KEYWORD RECOGNIZER
+        // =====================================================================
 
         private void StartWindowsKeywordRecognizer()
         {
@@ -562,12 +1133,9 @@ namespace Steelbond.Voice
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             try
             {
-                if (!PhraseRecognitionSystem.isSupported)
-                {
-                    return;
-                }
+                if (!PhraseRecognitionSystem.isSupported) return;
 
-                var keywords = new List<string>(_phraseToSlotIndex.Keys);
+                var keywords = new List<string>(_phraseToBinding.Keys);
                 if (keywords.Count == 0) return;
 
                 _keywordRecognizer = new KeywordRecognizer(keywords.ToArray(), ConfidenceLevel.Low);
@@ -577,7 +1145,6 @@ namespace Steelbond.Voice
             }
             catch (Exception)
             {
-                // Windows Speech language pack may not be installed/enabled on the machine; degrade gracefully.
                 StopWindowsKeywordRecognizer();
             }
 #endif
@@ -593,10 +1160,7 @@ namespace Steelbond.Voice
                 try
                 {
                     _keywordRecognizer.OnPhraseRecognized -= HandleWindowsPhraseRecognized;
-                    if (_keywordRecognizer.IsRunning)
-                    {
-                        _keywordRecognizer.Stop();
-                    }
+                    if (_keywordRecognizer.IsRunning) _keywordRecognizer.Stop();
                     _keywordRecognizer.Dispose();
                 }
                 catch (Exception)
@@ -611,267 +1175,157 @@ namespace Steelbond.Voice
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         private void HandleWindowsPhraseRecognized(PhraseRecognizedEventArgs args)
         {
-            if (!_isListening || _isRecordingSlot) return;
+            if (!_isListening || _isRecordingSample || _isCalibratingNoise) return;
             if (string.IsNullOrWhiteSpace(args.text)) return;
 
-            if (_phraseToSlotIndex.TryGetValue(args.text.Trim(), out int slotIndex))
+            if (_phraseToBinding.TryGetValue(args.text.Trim(), out var binding))
             {
-                ExecuteSlot(slotIndex, args.text, bypassCooldown: false, fromVoice: true);
+                float conf = args.confidence == ConfidenceLevel.High ? 0.96f
+                    : args.confidence == ConfidenceLevel.Medium ? 0.85f : 0.74f;
+                DispatchAction(binding, conf, "Windows Speech", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
             }
         }
 #endif
 
-        private void UpdateMicrophoneSampling(float dt)
+        // =====================================================================
+        // JSON PROFILE PERSISTENCE
+        // =====================================================================
+
+        private void SaveProfileToDisk()
         {
-            if (!_isListening || !_isMicAvailable || _micClip == null || string.IsNullOrEmpty(_activeMicDevice))
+            var data = new VoiceProfileDiskData
             {
-                _smoothedMicLevel = Mathf.MoveTowards(_smoothedMicLevel, 0f, dt * 4f);
-                _micLevel01 = _smoothedMicLevel;
-                return;
-            }
-
-            float rawRms = 0f;
-            try
-            {
-                int micPos = Microphone.GetPosition(_activeMicDevice);
-                if (micPos > 0 && _micClip.samples >= _micSampleBuffer.Length)
-                {
-                    int startPos = micPos - _micSampleBuffer.Length;
-                    if (startPos < 0) startPos += _micClip.samples;
-                    _micClip.GetData(_micSampleBuffer, startPos);
-
-                    double sumSq = 0.0;
-                    for (int i = 0; i < _micSampleBuffer.Length; i++)
-                    {
-                        float s = _micSampleBuffer[i];
-                        sumSq += s * s;
-                    }
-                    rawRms = Mathf.Sqrt((float)(sumSq / _micSampleBuffer.Length));
-                }
-            }
-            catch (Exception)
-            {
-                rawRms = 0f;
-            }
-
-            float normalizedLevel = Mathf.Clamp01(rawRms * 6.5f);
-            _smoothedMicLevel = Mathf.Lerp(_smoothedMicLevel, normalizedLevel, Mathf.Clamp01(dt * 18f));
-            _micLevel01 = _smoothedMicLevel;
-
-            if (_isRecordingSlot)
-            {
-                ProcessSlotRecording(normalizedLevel, dt);
-            }
-            else
-            {
-                ProcessAcousticCueDetection(normalizedLevel, dt);
-            }
-        }
-
-        private void ProcessSlotRecording(float level01, float dt)
-        {
-            _recordingElapsed += dt;
-            _recordingRmsFrames.Add(level01);
-
-            bool hasVoiceEnergy = false;
-            for (int i = 0; i < _recordingRmsFrames.Count; i++)
-            {
-                if (_recordingRmsFrames[i] >= micVoiceThreshold)
-                {
-                    hasVoiceEnergy = true;
-                    break;
-                }
-            }
-
-            bool quietTail = hasVoiceEnergy && _recordingElapsed > 0.65f && level01 < micVoiceThreshold * 0.55f;
-            if (_recordingElapsed >= maxRecordDuration || quietTail)
-            {
-                FinalizeSlotRecording();
-            }
-        }
-
-        private void FinalizeSlotRecording()
-        {
-            int idx = _recordingSlotIndex;
-            _isRecordingSlot = false;
-            _recordingSlotIndex = -1;
-
-            if (idx >= 0 && idx < _slotStates.Count)
-            {
-                var sig = BuildSignatureFromFrames(_recordingRmsFrames, _recordingElapsed);
-                if (sig != null && sig.HasSample)
-                {
-                    _slotStates[idx].AcousticSignature = sig;
-                    _speechEngineStatusText = $"Đã lưu mẫu giọng [{_registeredCommands[idx].DisplayLabel}] ({sig.DurationSeconds:0.0}s)";
-                }
-                else
-                {
-                    _speechEngineStatusText = "Chưa nghe rõ giọng nói — thử nói to hơn hoặc dùng Phím 6–0";
-                }
-            }
-
-            _recordingRmsFrames.Clear();
-            OnVoiceStateChanged?.Invoke();
-        }
-
-        private void ProcessAcousticCueDetection(float level01, float dt)
-        {
-            bool anyRecorded = false;
-            for (int i = 0; i < _slotStates.Count; i++)
-            {
-                if (_slotStates[i].AcousticSignature != null && _slotStates[i].AcousticSignature.HasSample)
-                {
-                    anyRecorded = true;
-                    break;
-                }
-            }
-            if (!anyRecorded) return;
-
-            if (!_utteranceActive)
-            {
-                if (level01 >= micVoiceThreshold)
-                {
-                    _utteranceActive = true;
-                    _utteranceElapsed = 0f;
-                    _utteranceSilenceTimer = 0f;
-                    _liveUtteranceFrames.Clear();
-                    _liveUtteranceFrames.Add(level01);
-                }
-            }
-            else
-            {
-                _utteranceElapsed += dt;
-                _liveUtteranceFrames.Add(level01);
-
-                if (level01 < micVoiceThreshold * 0.6f)
-                {
-                    _utteranceSilenceTimer += dt;
-                }
-                else
-                {
-                    _utteranceSilenceTimer = 0f;
-                }
-
-                if (_utteranceSilenceTimer >= 0.24f || _utteranceElapsed >= 1.65f)
-                {
-                    _utteranceActive = false;
-                    if (_utteranceElapsed >= 0.16f && Time.unscaledTime - _lastTriggerRealtime > 0.6f)
-                    {
-                        var liveSig = BuildSignatureFromFrames(_liveUtteranceFrames, _utteranceElapsed);
-                        TryMatchAcousticCue(liveSig);
-                    }
-                    _liveUtteranceFrames.Clear();
-                }
-            }
-        }
-
-        private VoiceAcousticSignature BuildSignatureFromFrames(List<float> frames, float totalDuration)
-        {
-            if (frames == null || frames.Count < 4) return null;
-
-            int first = -1;
-            int last = -1;
-            float peak = 0f;
-            float threshold = micVoiceThreshold * 0.65f;
-
-            for (int i = 0; i < frames.Count; i++)
-            {
-                if (frames[i] > peak) peak = frames[i];
-                if (frames[i] >= threshold)
-                {
-                    if (first < 0) first = i;
-                    last = i;
-                }
-            }
-
-            if (first < 0 || peak < micVoiceThreshold)
-            {
-                return new VoiceAcousticSignature { HasSample = false };
-            }
-
-            int activeCount = Mathf.Max(1, last - first + 1);
-            float activeDuration = totalDuration * (activeCount / (float)frames.Count);
-            if (activeDuration < 0.12f)
-            {
-                return new VoiceAcousticSignature { HasSample = false };
-            }
-
-            var sig = new VoiceAcousticSignature
-            {
-                HasSample = true,
-                DurationSeconds = activeDuration,
-                PeakRms = peak,
-                EnergyEnvelope = new float[8]
+                PreferredMicName = _activeMicDevice ?? string.Empty,
+                VoiceThreshold01 = voiceThreshold01,
+                NoiseFloor01 = _noiseFloor01
             };
 
-            float totalSum = 0f;
-            for (int b = 0; b < 8; b++)
+            for (int i = 0; i < _allBindings.Count; i++)
             {
-                int bStart = first + Mathf.FloorToInt(b * (activeCount / 8f));
-                int bEnd = first + Mathf.FloorToInt((b + 1) * (activeCount / 8f));
-                if (bEnd <= bStart) bEnd = bStart + 1;
-                bEnd = Mathf.Min(bEnd, frames.Count);
+                var b = _allBindings[i];
+                if (b == null) continue;
 
-                float sum = 0f;
-                int cnt = 0;
-                for (int k = bStart; k < bEnd; k++)
+                int[] stepsInt = null;
+                if (b.ComboSteps != null && b.ComboSteps.Length > 0)
                 {
-                    sum += frames[k];
-                    cnt++;
+                    stepsInt = new int[b.ComboSteps.Length];
+                    for (int s = 0; s < b.ComboSteps.Length; s++) stepsInt[s] = (int)b.ComboSteps[s];
                 }
 
-                float avg = cnt > 0 ? sum / cnt : 0f;
-                sig.EnergyEnvelope[b] = avg / Mathf.Max(0.001f, peak);
-                totalSum += avg;
+                var rec = new SavedVoiceActionRecord
+                {
+                    ActionId = b.ActionId,
+                    SpokenPhrase = b.SpokenPhrase,
+                    ComboSteps = stepsInt,
+                    Samples = _dtwMatcher.GetSamples(b.ActionId) ?? new List<VoicePrintSample>()
+                };
+                data.Actions.Add(rec);
             }
 
-            sig.AverageRms = totalSum / 8f;
-            return sig;
+            VoicePrintDtwMatcher.SaveProfileToDisk(data, out _);
         }
 
-        private void TryMatchAcousticCue(VoiceAcousticSignature liveSig)
+        private void LoadProfileFromDisk()
         {
-            if (liveSig == null || !liveSig.HasSample) return;
+            var data = VoicePrintDtwMatcher.LoadProfileFromDisk();
+            if (data == null) return;
 
-            int bestSlot = -1;
-            float bestScore = 0f;
+            if (!string.IsNullOrEmpty(data.PreferredMicName))
+            {
+                _activeMicDevice = data.PreferredMicName;
+            }
+            voiceThreshold01 = Mathf.Clamp(data.VoiceThreshold01, 0.015f, 0.50f);
+            _noiseFloor01 = Mathf.Clamp(data.NoiseFloor01, 0.004f, 0.25f);
+
+            if (data.Actions == null) return;
+            for (int i = 0; i < data.Actions.Count; i++)
+            {
+                var rec = data.Actions[i];
+                if (rec == null || string.IsNullOrEmpty(rec.ActionId)) continue;
+                if (!_bindingById.TryGetValue(rec.ActionId, out var b)) continue;
+
+                if (!string.IsNullOrWhiteSpace(rec.SpokenPhrase))
+                {
+                    b.SpokenPhrase = rec.SpokenPhrase.Trim();
+                }
+
+                if (b.Category == VoiceCommandCategory.Combo && rec.ComboSteps != null && rec.ComboSteps.Length > 0)
+                {
+                    var steps = new VoiceActionKind[rec.ComboSteps.Length];
+                    for (int s = 0; s < rec.ComboSteps.Length; s++)
+                    {
+                        steps[s] = (VoiceActionKind)rec.ComboSteps[s];
+                    }
+                    b.ComboSteps = steps;
+                }
+
+                if (rec.Samples != null && rec.Samples.Count > 0)
+                {
+                    _dtwMatcher.SetSamples(b.ActionId, rec.Samples);
+                    b.RecordedSampleCount = _dtwMatcher.GetSampleCount(b.ActionId);
+                }
+            }
+        }
+
+        // =====================================================================
+        // HELPERS & HOTKEYS
+        // =====================================================================
+
+        private bool UpdateCooldowns(float dt)
+        {
+            bool changed = false;
+            for (int i = 0; i < _allBindings.Count; i++)
+            {
+                string id = _allBindings[i].ActionId;
+                if (_cooldownByActionId.TryGetValue(id, out float rem) && rem > 0f)
+                {
+                    _cooldownByActionId[id] = Mathf.Max(0f, rem - dt);
+                    changed = true;
+                }
+            }
 
             for (int i = 0; i < _slotStates.Count; i++)
             {
-                var refSig = _slotStates[i].AcousticSignature;
-                if (refSig == null || !refSig.HasSample) continue;
-
-                float durRatio = Mathf.Min(liveSig.DurationSeconds, refSig.DurationSeconds) /
-                                 Mathf.Max(0.05f, Mathf.Max(liveSig.DurationSeconds, refSig.DurationSeconds));
-                if (durRatio < 0.48f) continue;
-
-                float dot = 0f;
-                float magA = 0f;
-                float magB = 0f;
-                for (int b = 0; b < 8; b++)
+                if (_slotStates[i].CooldownRemaining > 0f)
                 {
-                    float a = liveSig.EnergyEnvelope[b];
-                    float c = refSig.EnergyEnvelope[b];
-                    dot += a * c;
-                    magA += a * a;
-                    magB += c * c;
-                }
-
-                float cosine = (magA > 1e-4f && magB > 1e-4f) ? dot / Mathf.Sqrt(magA * magB) : 0f;
-                float score = cosine * 0.72f + durRatio * 0.28f;
-
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestSlot = i;
+                    _slotStates[i].CooldownRemaining = Mathf.Max(0f, _slotStates[i].CooldownRemaining - dt);
+                    changed = true;
                 }
             }
+            return changed;
+        }
 
-            if (bestSlot >= 0 && bestScore >= acousticMatchThreshold)
+        private int FindComboSlotIndexByActionId(string actionId)
+        {
+            if (string.IsNullOrEmpty(actionId)) return -1;
+            for (int i = 0; i < _slotStates.Count; i++)
             {
-                string label = GetSlotPrimaryPhrase(bestSlot) + " (Mẫu Giọng)";
-                ExecuteSlot(bestSlot, label, bypassCooldown: false, fromVoice: true);
+                if (string.Equals(_slotStates[i].LinkedActionId, actionId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
             }
+            return -1;
+        }
+
+        private void SyncLegacySlotPhrase(string actionId, string cleanPhrase)
+        {
+            int idx = FindComboSlotIndexByActionId(actionId);
+            if (idx < 0) return;
+            var slot = _slotStates[idx].Slot;
+            var list = new List<string> { cleanPhrase };
+            if (slot.TriggerPhrases != null)
+            {
+                for (int i = 0; i < slot.TriggerPhrases.Length; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(slot.TriggerPhrases[i]) &&
+                        !string.Equals(slot.TriggerPhrases[i].Trim(), cleanPhrase, StringComparison.OrdinalIgnoreCase))
+                    {
+                        list.Add(slot.TriggerPhrases[i].Trim());
+                    }
+                }
+            }
+            slot.TriggerPhrases = list.ToArray();
         }
 
         private void HandleHotkeys()
@@ -903,36 +1357,35 @@ namespace Steelbond.Voice
         private static bool WasKeyPressed(KeyCode legacyKey, UnityEngine.InputSystem.Key inputSystemKey)
         {
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb != null)
-            {
-                return kb[inputSystemKey].wasPressedThisFrame;
-            }
+            if (kb != null) return kb[inputSystemKey].wasPressedThisFrame;
             return Input.GetKeyDown(legacyKey);
         }
 
-        private void UpdateStatusText()
+        private void UpdateDiagnosticMessage()
         {
             if (!_isListening)
             {
-                _speechEngineStatusText = "Micro TẮT — Bấm [V] để bật hoặc dùng Phím 6–0";
+                _lastDiagnosticMessage = "Micro TẮT — Nhấn [V] để bật nghe hoặc bấm ▶ Xem chiêu";
                 return;
             }
 
-            if (_keywordEngineActive && _isMicAvailable)
+            int totalPrints = _dtwMatcher.TotalSampleCount;
+            string micName = string.IsNullOrEmpty(_activeMicDevice) ? "Không có Micro" : _activeMicDevice;
+            if (micName.Length > 26) micName = micName.Substring(0, 26) + "...";
+
+            if (_isMicAvailable && _keywordEngineActive)
             {
-                _speechEngineStatusText = "Windows Speech Offline + Micro SẴN SÀNG";
-            }
-            else if (_keywordEngineActive)
-            {
-                _speechEngineStatusText = "Windows Speech Offline SẴN SÀNG";
+                _lastDiagnosticMessage = $"SẴN SÀNG (DTW {totalPrints} mẫu + WinSpeech) • {micName}";
             }
             else if (_isMicAvailable)
             {
-                _speechEngineStatusText = "Micro SẴN SÀNG (Ghi mẫu giọng hoặc Phím 6–0)";
+                _lastDiagnosticMessage = totalPrints > 0
+                    ? $"DTW Tiếng Việt SẴN SÀNG ({totalPrints} mẫu) • {micName}"
+                    : $"Micro SẴN SÀNG ({micName}) — Bấm [Ghi giọng] để dạy Tiếng Việt!";
             }
             else
             {
-                _speechEngineStatusText = "Chế độ Phím Tắt 6–0 (Không phát hiện Micro)";
+                _lastDiagnosticMessage = "Không phát hiện Micro — Dùng Phím 6–0 hoặc bấm ▶ Xem chiêu";
             }
         }
     }

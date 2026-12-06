@@ -44,8 +44,8 @@ namespace Steelbond.RobotArt
         public float OverheatTurbineDegPerSec = 740f;
         public Color CoolCoreLightColor = new Color(0.10f, 0.88f, 1.0f);
         public Color OverheatCoreLightColor = new Color(1.0f, 0.30f, 0.08f);
-        public float BaseCoreLightIntensity = 2.4f;
-        public float BaseVisorLightIntensity = 0.85f;
+        public float BaseCoreLightIntensity = 0.42f;
+        public float BaseVisorLightIntensity = 0.16f;
 
         [Header("Telescoping Hydraulic Actuators")]
         public List<HydraulicPistonLink> PistonLinks = new List<HydraulicPistonLink>();
@@ -219,7 +219,7 @@ namespace Steelbond.RobotArt
             if (CorePointLight != null)
             {
                 CorePointLight.color = Color.Lerp(CoolCoreLightColor, OverheatCoreLightColor, heat);
-                CorePointLight.intensity = BaseCoreLightIntensity * (1f + heat * 0.85f) * pulse;
+                CorePointLight.intensity = Mathf.Min(0.75f, BaseCoreLightIntensity * (1f + heat * 0.45f) * pulse);
             }
 
             // Head visor subtle breathing pulse + damaged glitch flicker

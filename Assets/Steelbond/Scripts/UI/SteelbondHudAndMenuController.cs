@@ -44,15 +44,6 @@ namespace Steelbond.UI
             public UnityEngine.UI.Image CooldownOverlay;
         }
 
-        private class VoiceTrainerRowWidgets
-        {
-            public UnityEngine.UI.Text HeaderText;
-            public UnityEngine.UI.Text CueBadgeText;
-            public UnityEngine.UI.InputField PhraseInput;
-            public UnityEngine.UI.Image RecordBtnBg;
-            public UnityEngine.UI.Text RecordBtnText;
-        }
-
         private class PitStopPartCardWidgets
         {
             public BodyPartId Part;
@@ -71,6 +62,7 @@ namespace Steelbond.UI
         public event Action<string> OnCameraInspectPresetSelected;
         public event Action<bool> OnDualCompareToggled;
         public event Action OnHangarShowcaseFlexClicked;
+        public event Action<bool> OnVoiceStudioToggled;
         public event Action<ArenaHazardMode> OnHazardModeSelected;
         public event Action<bool> OnDummyModeToggled;
         public event Action OnStartFightClicked;
@@ -98,7 +90,7 @@ namespace Steelbond.UI
 
         // Top-level layer roots
         private GameObject _hangarRoot;
-        private GameObject _voiceTrainerDrawer;
+        private SteelbondVoiceStudioPanel _voiceStudioPanel;
         private GameObject _fightHudRoot;
         private GameObject _roundIntroRoot;
         private GameObject _cockpitOverlayRoot;
@@ -123,10 +115,6 @@ namespace Steelbond.UI
         private UnityEngine.UI.Text _hangarVoiceStatusText;
         private UnityEngine.UI.Image _hangarMicFill;
         private UnityEngine.UI.Text _voiceTrainerToggleText;
-        private UnityEngine.UI.Text _drawerStatusText;
-        private UnityEngine.UI.Image _drawerMicFill;
-        private UnityEngine.UI.Text _drawerListenBtnText;
-        private readonly VoiceTrainerRowWidgets[] _trainerRows = new VoiceTrainerRowWidgets[VoiceCommandManager.SlotCount];
 
         // Fight HUD widgets
         private FighterHudWidgets _playerHud;
@@ -229,6 +217,7 @@ namespace Steelbond.UI
         public GameMatchPhase CurrentPhase => _currentPhase;
         public CameraMode CurrentCameraMode => _currentCameraMode;
         public bool IsVoiceTrainerOpen => _voiceTrainerOpen;
+        public SteelbondVoiceStudioPanel VoiceStudioPanel => _voiceStudioPanel;
 
         private void Awake()
         {
@@ -369,6 +358,7 @@ namespace Steelbond.UI
             {
                 _voiceManager.OnVoiceStateChanged += RefreshVoiceWidgets;
             }
+            _voiceStudioPanel?.BindVoiceManager(_voiceManager);
             RefreshVoiceWidgets();
         }
 
@@ -416,18 +406,22 @@ namespace Steelbond.UI
 
         public void SetVoiceTrainerOpen(bool open)
         {
+            bool changed = _voiceTrainerOpen != open;
             _voiceTrainerOpen = open;
-            if (_voiceTrainerDrawer != null)
-            {
-                _voiceTrainerDrawer.SetActive(open && _currentPhase == GameMatchPhase.HangarInspect);
-            }
+            _voiceStudioPanel?.SetOpen(open && _currentPhase == GameMatchPhase.HangarInspect);
             if (_voiceTrainerToggleText != null)
             {
                 _voiceTrainerToggleText.text = open
-                    ? "ĐÓNG HUẤN LUYỆN THOẠI  ◂"
-                    : "HUẤN LUYỆN LỆNH THOẠI (5 SLOT)  ▸";
+                    ? "ĐÓNG PHÒNG GIỌNG NÓI  ◂"
+                    : "PHÒNG HUẤN LUYỆN GIỌNG NÓI (24 LỆNH)  ▸";
             }
             if (open) RefreshVoiceWidgets();
+            if (changed) OnVoiceStudioToggled?.Invoke(open);
+        }
+
+        public void SelectVoiceStudioTab(VoiceCommandCategory category)
+        {
+            _voiceStudioPanel?.SelectTab(category);
         }
 
         public void SetCockpitCrackLevel(float damage01)
@@ -831,6 +825,8 @@ namespace Steelbond.UI
             CombatEvents.OnCameraModeChanged += HandleCameraModeChanged;
             CombatEvents.OnArenaHazardChanged += HandleHazardChanged;
             CombatEvents.OnVoiceCommandRecognized += HandleVoiceCommandRecognized;
+            CombatEvents.OnVoiceActionRecognized += HandleVoiceActionRecognized;
+            CombatEvents.OnShowcaseActionRequested += HandleShowcaseActionRequested;
             CombatEvents.OnHitLanded += HandleHitLanded;
             CombatEvents.OnSlowMoReplayStarted += HandleSlowMoReplayStarted;
             CombatEvents.OnMatchEnded += HandleMatchEnded;
@@ -843,6 +839,8 @@ namespace Steelbond.UI
             CombatEvents.OnCameraModeChanged -= HandleCameraModeChanged;
             CombatEvents.OnArenaHazardChanged -= HandleHazardChanged;
             CombatEvents.OnVoiceCommandRecognized -= HandleVoiceCommandRecognized;
+            CombatEvents.OnVoiceActionRecognized -= HandleVoiceActionRecognized;
+            CombatEvents.OnShowcaseActionRequested -= HandleShowcaseActionRequested;
             CombatEvents.OnHitLanded -= HandleHitLanded;
             CombatEvents.OnSlowMoReplayStarted -= HandleSlowMoReplayStarted;
             CombatEvents.OnMatchEnded -= HandleMatchEnded;
@@ -894,6 +892,19 @@ namespace Steelbond.UI
             RefreshVoiceWidgets();
         }
 
+        private void HandleVoiceActionRecognized(VoiceActionBinding binding, float confidence01, string engineSource)
+        {
+            if (binding == null) return;
+            int pct = Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f);
+            ShowVoiceToast($"» LỆNH THOẠI: {binding.DisplayNameVn.ToUpperInvariant()}  ({pct}% • {engineSource})");
+            RefreshVoiceWidgets();
+        }
+
+        private void HandleShowcaseActionRequested(VoiceActionBinding binding)
+        {
+            RefreshVoiceWidgets();
+        }
+
         private void HandleHitLanded(AttackHitInfo hit)
         {
             if (hit.DefenderIndex == 0 && hit.TargetPart == BodyPartId.Head)
@@ -931,7 +942,7 @@ namespace Steelbond.UI
             bool isResult = phase == GameMatchPhase.MatchResult;
 
             if (_hangarRoot != null) _hangarRoot.SetActive(isHangar);
-            if (_voiceTrainerDrawer != null) _voiceTrainerDrawer.SetActive(isHangar && _voiceTrainerOpen);
+            _voiceStudioPanel?.SetOpen(isHangar && _voiceTrainerOpen);
             if (_fightHudRoot != null) _fightHudRoot.SetActive(isFightHud);
             if (_roundIntroRoot != null) _roundIntroRoot.SetActive(isIntro);
             if (_knockdownRoot != null) _knockdownRoot.SetActive(isKd);
@@ -963,8 +974,8 @@ namespace Steelbond.UI
         {
             float mic = _voiceManager != null ? _voiceManager.MicLevel01 : 0f;
             if (_hangarMicFill != null) _hangarMicFill.rectTransform.anchorMax = new Vector2(mic, 1f);
-            if (_drawerMicFill != null) _drawerMicFill.rectTransform.anchorMax = new Vector2(mic, 1f);
             if (_hudMicFill != null) _hudMicFill.rectTransform.anchorMax = new Vector2(mic, 1f);
+            _voiceStudioPanel?.UpdateLiveMeters();
 
             if (_voiceManager != null)
             {
@@ -1188,11 +1199,9 @@ namespace Steelbond.UI
 
             string status = _voiceManager.SpeechEngineStatusText;
             if (_hangarVoiceStatusText != null) _hangarVoiceStatusText.text = status;
-            if (_drawerStatusText != null) _drawerStatusText.text = status;
 
             string micLabel = _voiceManager.IsListening ? "[V] Micro: BẬT" : "[V] Micro: TẮT";
             if (_hudMicToggleText != null) _hudMicToggleText.text = micLabel;
-            if (_drawerListenBtnText != null) _drawerListenBtnText.text = _voiceManager.IsListening ? "MICRO ĐANG BẬT" : "MICRO ĐANG TẮT";
 
             var cmds = _voiceManager.RegisteredCommands;
             for (int i = 0; i < VoiceCommandManager.SlotCount && i < cmds.Count; i++)
@@ -1201,8 +1210,6 @@ namespace Steelbond.UI
                 int prof = _voiceManager.GetSlotProficiencyPercent(i);
                 string phrase = _voiceManager.GetSlotPrimaryPhrase(i);
                 string key = _voiceManager.GetSlotHotkeyLabel(i);
-                bool hasCue = _voiceManager.HasRecordedCue(i);
-                bool recordingThis = _voiceManager.IsRecordingSlot && _voiceManager.RecordingSlotIndex == i;
 
                 if (_voiceDeckSlots[i] != null)
                 {
@@ -1211,33 +1218,9 @@ namespace Steelbond.UI
                     _voiceDeckSlots[i].ProfText.text = $"{prof}%";
                     _voiceDeckSlots[i].ProfFill.rectTransform.anchorMax = new Vector2(prof / 100f, 1f);
                 }
-
-                if (_trainerRows[i] != null)
-                {
-                    _trainerRows[i].HeaderText.text = $"[{key}] {slot.DisplayLabel}   •   Thuần thục {prof}%";
-                    _trainerRows[i].CueBadgeText.text = recordingThis
-                        ? "● ĐANG GHI..."
-                        : hasCue ? "✓ ĐÃ LƯU MẪU" : "CHƯA GHI MẪU";
-                    _trainerRows[i].CueBadgeText.color = recordingThis
-                        ? SteelbondUiTheme.AccentCrimson
-                        : hasCue ? SteelbondUiTheme.StatusHealthy : SteelbondUiTheme.TextMuted;
-
-                    if (_trainerRows[i].PhraseInput != null && !_trainerRows[i].PhraseInput.isFocused)
-                    {
-                        _trainerRows[i].PhraseInput.SetTextWithoutNotify(phrase);
-                    }
-                    if (_trainerRows[i].RecordBtnBg != null)
-                    {
-                        _trainerRows[i].RecordBtnBg.color = recordingThis
-                            ? SteelbondUiTheme.AccentCrimson
-                            : SteelbondUiTheme.BgButton;
-                    }
-                    if (_trainerRows[i].RecordBtnText != null)
-                    {
-                        _trainerRows[i].RecordBtnText.text = recordingThis ? "Đang nghe..." : "Ghi Âm";
-                    }
-                }
             }
+
+            _voiceStudioPanel?.RefreshState();
         }
 
         private static void UpdateLimbBar(LimbBarWidgets w, PartDurabilityState state)
@@ -1481,7 +1464,7 @@ namespace Steelbond.UI
 
             var openBtn = SteelbondUiPrimitives.CreateButton(
                 "ToggleVoiceTrainerBtn", voiceBox.rectTransform,
-                "HUẤN LUYỆN LỆNH THOẠI (5 SLOT)  ▸", 14,
+                "PHÒNG HUẤN LUYỆN GIỌNG NÓI (24 LỆNH)  ▸", 13,
                 SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentCyan,
                 () => SetVoiceTrainerOpen(!_voiceTrainerOpen),
                 out _, out _voiceTrainerToggleText);
@@ -1515,92 +1498,12 @@ namespace Steelbond.UI
 
         private void BuildVoiceTrainerDrawer()
         {
-            var drawerImg = SteelbondUiPrimitives.CreatePanel(
-                "VoiceTrainerDrawer", _canvasRoot,
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f),
-                new Vector2(-28f, -22f), new Vector2(446f, 840f),
-                SteelbondUiTheme.BgGlassStrong, true, true);
-            _voiceTrainerDrawer = drawerImg.gameObject;
-
-            var hdrRt = SteelbondUiPrimitives.CreateRect("Header", drawerImg.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -12f), new Vector2(-28f, 36f));
-            SteelbondUiPrimitives.CreateText("Title", hdrRt, "HUẤN LUYỆN LỆNH THOẠI (5 SLOT)", 18, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleLeft, FontStyle.Bold, true);
-
-            var closeBtn = SteelbondUiPrimitives.CreateButton("CloseBtn", hdrRt, "✕", 16, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, () => SetVoiceTrainerOpen(false), out _, out _);
-            var closeRt = closeBtn.GetComponent<RectTransform>();
-            closeRt.anchorMin = new Vector2(1f, 0.5f);
-            closeRt.anchorMax = new Vector2(1f, 0.5f);
-            closeRt.pivot = new Vector2(1f, 0.5f);
-            closeRt.anchoredPosition = Vector2.zero;
-            closeRt.sizeDelta = new Vector2(36f, 32f);
-
-            // Mic Status & Listen Toggle
-            var topInfo = SteelbondUiPrimitives.CreatePanel("MicInfo", drawerImg.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -56f), new Vector2(-28f, 88f), SteelbondUiTheme.BgCard, true, false);
-            var stRt = SteelbondUiPrimitives.CreateRect("Status", topInfo.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(-20f, 24f));
-            _drawerStatusText = SteelbondUiPrimitives.CreateText("StatusTxt", stRt, "Micro sẵn sàng", 13, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleLeft, FontStyle.Normal, false);
-
-            var micTrack = SteelbondUiPrimitives.CreatePanel("MicTrack", topInfo.rectTransform, new Vector2(0f, 1f), new Vector2(0.58f, 1f), new Vector2(0f, 1f), new Vector2(10f, -44f), new Vector2(-10f, 26f), SteelbondUiTheme.BgTrack, false, false);
-            _drawerMicFill = CreateFillBar("Fill", micTrack.rectTransform, SteelbondUiTheme.StatusHealthy);
-            SteelbondUiPrimitives.CreateText("MicLbl", micTrack.rectTransform, "  ÂM LƯỢNG MICRO", 12, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold, true);
-
-            var listenBtn = SteelbondUiPrimitives.CreateButton("ListenToggle", topInfo.rectTransform, "MICRO ĐANG BẬT", 13, SteelbondUiTheme.BgButtonActive, Color.white, () =>
+            _voiceStudioPanel = new SteelbondVoiceStudioPanel(_canvasRoot);
+            _voiceStudioPanel.OnCloseRequested += () => SetVoiceTrainerOpen(false);
+            if (_voiceManager != null)
             {
-                if (_voiceManager != null) _voiceManager.ToggleVoiceListening(!_voiceManager.IsListening);
-            }, out _, out _drawerListenBtnText);
-            var lRt = listenBtn.GetComponent<RectTransform>();
-            lRt.anchorMin = new Vector2(0.61f, 1f);
-            lRt.anchorMax = new Vector2(1f, 1f);
-            lRt.pivot = new Vector2(1f, 1f);
-            lRt.anchoredPosition = new Vector2(-10f, -40f);
-            lRt.sizeDelta = new Vector2(-12f, 34f);
-
-            // 5 Editable Voice Command Rows
-            float rowY = -156f;
-            for (int i = 0; i < VoiceCommandManager.SlotCount; i++)
-            {
-                int slotIdx = i;
-                var row = SteelbondUiPrimitives.CreatePanel($"VoiceSlotRow_{i}", drawerImg.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, rowY), new Vector2(-28f, 126f), SteelbondUiTheme.BgCard, true, false);
-                var w = new VoiceTrainerRowWidgets();
-
-                var rHdr = SteelbondUiPrimitives.CreateRect("Hdr", row.rectTransform, new Vector2(0f, 1f), new Vector2(0.66f, 1f), new Vector2(0f, 1f), new Vector2(12f, -8f), new Vector2(-12f, 24f));
-                w.HeaderText = SteelbondUiPrimitives.CreateText("HdrTxt", rHdr, $"Slot {i}", 14, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleLeft, FontStyle.Bold, false);
-
-                var rBadge = SteelbondUiPrimitives.CreateRect("Badge", row.rectTransform, new Vector2(0.66f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12f, -8f), new Vector2(-12f, 24f));
-                w.CueBadgeText = SteelbondUiPrimitives.CreateText("BadgeTxt", rBadge, "CHƯA GHI", 12, SteelbondUiTheme.TextMuted, TextAnchor.MiddleRight, FontStyle.Bold, false);
-
-                // Editable phrase InputField
-                w.PhraseInput = CreatePhraseInputField(row.rectTransform, new Vector2(12f, -38f), new Vector2(-24f, 34f), newText =>
-                {
-                    _voiceManager?.UpdateSlotPhrase(slotIdx, newText);
-                });
-
-                // Ghi Âm + Test buttons
-                var recBtn = SteelbondUiPrimitives.CreateButton("RecordBtn", row.rectTransform, "Ghi Âm", 13, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, () =>
-                {
-                    _voiceManager?.StartVoiceRecordingForSlot(slotIdx);
-                }, out w.RecordBtnBg, out w.RecordBtnText);
-                var recRt = recBtn.GetComponent<RectTransform>();
-                recRt.anchorMin = new Vector2(0f, 0f);
-                recRt.anchorMax = new Vector2(0.54f, 0f);
-                recRt.pivot = new Vector2(0f, 0f);
-                recRt.anchoredPosition = new Vector2(12f, 10f);
-                recRt.sizeDelta = new Vector2(-16f, 36f);
-
-                var testBtn = SteelbondUiPrimitives.CreateButton("TestBtn", row.rectTransform, "▶ Test Chiêu", 13, SteelbondUiTheme.AccentCobalt, Color.white, () =>
-                {
-                    _voiceManager?.TriggerSlotManually(slotIdx, true);
-                }, out _, out _);
-                var testRt = testBtn.GetComponent<RectTransform>();
-                testRt.anchorMin = new Vector2(0.56f, 0f);
-                testRt.anchorMax = new Vector2(1f, 0f);
-                testRt.pivot = new Vector2(1f, 0f);
-                testRt.anchoredPosition = new Vector2(-12f, 10f);
-                testRt.sizeDelta = new Vector2(-16f, 36f);
-
-                _trainerRows[i] = w;
-                rowY -= 134f;
+                _voiceStudioPanel.BindVoiceManager(_voiceManager);
             }
-
-            _voiceTrainerDrawer.SetActive(false);
         }
 
         private void BuildFightHud()
@@ -1854,8 +1757,8 @@ namespace Steelbond.UI
             _controlsLegendPanel = legend.gameObject;
             var lTxt = SteelbondUiPrimitives.CreateText(
                 "LegendText", legend.rectTransform,
-                "<color=#18E0FF>ĐIỀU KHIỂN [H Ẩn/Hiện]:</color>  <b>WASD</b> Di chuyển  •  <b>J/K/U/I/O/L</b> Đấm  •  <b>Space</b> Overdrive\n" +
-                "<b>Shift / Ctrl</b> Thủ Cao/Thấp  •  <b>Z / X</b> Né  •  <b>6–0 / Mic</b> Lệnh Thoại  •  <b>1–5</b> Đổi Camera",
+                "<color=#18E0FF>ĐIỀU KHIỂN [H Ẩn/Hiện]:</color>  <b>WASD</b> Di chuyển  •  <b>J/K/U/I/O/L</b> Đấm  •  <b>M/N/B/C</b> Đá\n" +
+                "<b>Space</b> Overdrive  •  <b>Shift/Ctrl</b> Thủ  •  <b>Z/X</b> Né  •  <b>6–0/Mic</b> Lệnh Thoại  •  <b>1–5</b> Camera",
                 12, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleLeft, FontStyle.Normal, false);
             lTxt.rectTransform.offsetMin = new Vector2(12f, 6f);
             lTxt.rectTransform.offsetMax = new Vector2(-12f, -6f);

@@ -19,7 +19,8 @@ namespace Steelbond.RobotArt
         EndoCopperCoil = 7,
         EndoBraidedHose = 8,
         IroncladDecal04 = 9,
-        ObsidianDecalIX = 10
+        ObsidianDecalIX = 10,
+        IroncladFaceMesh = 11
     }
 
     public struct BakedPbrTextureSet
@@ -55,6 +56,7 @@ namespace Steelbond.RobotArt
                 case PbrTextureSetId.EndoBraidedHose:  return "Tex_Endo_BraidedHose";
                 case PbrTextureSetId.IroncladDecal04:  return "Tex_Ironclad_Decal04";
                 case PbrTextureSetId.ObsidianDecalIX:  return "Tex_Obsidian_DecalIX";
+                case PbrTextureSetId.IroncladFaceMesh: return "Tex_Ironclad_FaceMesh";
                 default: return "Tex_Endo_Titanium";
             }
         }
@@ -230,6 +232,10 @@ namespace Steelbond.RobotArt
                     GenerateObsidianDecalIX(size, albedo, mask, height);
                     normalStrength = 3.8f;
                     break;
+                case PbrTextureSetId.IroncladFaceMesh:
+                    GeneratePerforatedFaceMesh(size, albedo, mask, height);
+                    normalStrength = 5.5f;
+                    break;
             }
 
             normal = HeightToNormal(height, size, normalStrength);
@@ -237,11 +243,11 @@ namespace Steelbond.RobotArt
 
         private static void GenerateIroncladPlate(int size, Color32[] albedo, Color32[] mask, float[] height, bool isCobalt)
         {
-            // Base palette matched to ROBOT_DESIGN_BIBLE.md (multiplied with material _BaseColor so keep rich neutral-tinted value)
-            Color baseCol = isCobalt ? new Color(0.56f, 0.72f, 0.88f) : new Color(0.76f, 0.79f, 0.83f);
-            Color bareSteel = new Color(0.88f, 0.91f, 0.95f);
-            Color grimeCol = new Color(0.22f, 0.21f, 0.20f);
-            Color stencilCol = new Color(0.92f, 0.94f, 0.96f);
+            // Atom-inspired weathered raw brushed silver-titanium (primary) & warm burnished bronze-steel (arms/gauntlets/brow)!
+            Color baseCol = isCobalt ? new Color(0.84f, 0.72f, 0.60f) : new Color(0.84f, 0.86f, 0.89f);
+            Color bareSteel = new Color(0.92f, 0.94f, 0.97f);
+            Color grimeCol = new Color(0.20f, 0.19f, 0.18f);
+            Color stencilCol = new Color(0.86f, 0.88f, 0.90f);
 
             float invSize = 1f / size;
 
@@ -641,12 +647,12 @@ namespace Steelbond.RobotArt
 
         private static void GenerateIroncladDecal04(int size, Color32[] albedo, Color32[] mask, float[] height)
         {
-            // Dedicated 1:1 UV riveted cobalt-steel plate with bold stenciled "04" + hazard chevron bottom band!
-            Color cobalt = new Color(0.24f, 0.45f, 0.65f);
-            Color stencilWhite = new Color(0.92f, 0.94f, 0.96f);
-            Color hazardYellow = new Color(0.95f, 0.68f, 0.10f);
+            // Dedicated 1:1 UV riveted weathered silver-titanium plate with crisp dark stenciled "04" + industrial caution band!
+            Color plateSteel = new Color(0.56f, 0.60f, 0.65f);
+            Color stencilCharcoal = new Color(0.14f, 0.16f, 0.19f);
+            Color hazardYellow = new Color(0.82f, 0.56f, 0.14f);
             Color hazardBlack = new Color(0.09f, 0.10f, 0.12f);
-            Color bareSteel = new Color(0.76f, 0.80f, 0.86f);
+            Color bareSteel = new Color(0.82f, 0.86f, 0.90f);
             float invSize = 1f / size;
 
             for (int y = 0; y < size; y++)
@@ -664,14 +670,12 @@ namespace Steelbond.RobotArt
                     float brush = ValueNoise(u * 14f, v * 160f) * 0.6f + ValueNoise(u * 40f, v * 300f) * 0.4f;
                     float wear = Fbm(u * 10f, v * 10f);
 
-                    // Corner hex bolts
                     float bx = Mathf.Min(Mathf.Abs(u - 0.09f), Mathf.Abs(u - 0.91f));
                     float by = Mathf.Min(Mathf.Abs(v - 0.09f), Mathf.Abs(v - 0.91f));
                     float bDist = Mathf.Sqrt(bx * bx + by * by);
                     float bolt = Smoothstep(0.034f, 0.022f, bDist);
 
-                    // Bottom yellow/black caution chevron stripe (v in 0.08..0.22)
-                    bool inHazard = v > 0.08f && v < 0.22f && u > 0.07f && u < 0.93f;
+                    bool inHazard = v > 0.08f && v < 0.20f && u > 0.08f && u < 0.92f;
                     float hazBand = 0f;
                     if (inHazard)
                     {
@@ -679,31 +683,28 @@ namespace Steelbond.RobotArt
                         hazBand = Smoothstep(0.46f, 0.50f, diag) * (1f - Smoothstep(0.96f, 1.0f, diag));
                     }
 
-                    // Bold industrial stenciled "04" centered in upper plate (v in 0.32..0.82)
                     float dZero = SdfStencilZero(u, v, 0.31f, 0.58f, 0.135f, 0.21f);
                     float dFour = SdfStencilFour(u, v, 0.69f, 0.58f, 0.135f, 0.21f);
                     float glyphDist = Mathf.Min(dZero, dFour);
-                    // Stencil break bridges (authentic military/shipyard stencil cutouts)
                     bool stencilGap = (Mathf.Abs(v - 0.58f) < 0.011f && Mathf.Abs(u - 0.31f) < 0.16f)
                                    || (Mathf.Abs(u - 0.69f) < 0.010f && v > 0.50f && v < 0.57f);
                     float glyphMask = stencilGap ? 0f : (1f - Smoothstep(-0.004f, 0.006f, glyphDist));
-                    glyphMask *= Mathf.Clamp01(1.12f - wear * 0.32f);
+                    glyphMask *= Mathf.Clamp01(1.10f - wear * 0.36f);
 
-                    // Thin horizontal technical framing line above hazard bar
-                    float ruleLine = (Mathf.Abs(v - 0.275f) < 0.010f && u > 0.10f && u < 0.90f) ? 1f : 0f;
+                    float ruleLine = (Mathf.Abs(v - 0.265f) < 0.010f && u > 0.10f && u < 0.90f) ? 1f : 0f;
 
-                    Color c = cobalt * (0.90f + brush * 0.16f);
+                    Color c = plateSteel * (0.88f + brush * 0.18f);
                     if (inHazard) c = Color.Lerp(hazardBlack, hazardYellow, hazBand);
-                    c = Color.Lerp(c, stencilWhite, Mathf.Clamp01(glyphMask + ruleLine * 0.80f));
+                    c = Color.Lerp(c, stencilCharcoal, Mathf.Clamp01(glyphMask + ruleLine * 0.80f));
                     c = Color.Lerp(c, bareSteel, Mathf.Clamp01(bevelEdge * 0.45f + bolt * 0.55f));
                     c *= (1f - borderGroove * 0.55f);
 
-                    height[idx] = Mathf.Clamp01(0.54f - borderGroove * 0.40f + bolt * 0.36f + glyphMask * 0.05f + (brush - 0.5f) * 0.04f);
+                    height[idx] = Mathf.Clamp01(0.54f - borderGroove * 0.40f + bolt * 0.36f - glyphMask * 0.04f + (brush - 0.5f) * 0.04f);
 
-                    float met = inHazard ? 0.28f : Mathf.Lerp(0.80f, 0.22f, glyphMask);
+                    float met = inHazard ? 0.32f : Mathf.Lerp(0.84f, 0.24f, glyphMask);
                     float ao = Mathf.Clamp01(1f - borderGroove * 0.62f - (bDist < 0.040f && bDist > 0.026f ? 0.20f : 0f));
-                    float edge = Mathf.Clamp01(bevelEdge * 0.72f + bolt * 0.60f);
-                    float smooth = Mathf.Clamp01(0.56f + (brush - 0.5f) * 0.12f - glyphMask * 0.14f - borderGroove * 0.30f);
+                    float edge = Mathf.Clamp01(bevelEdge * 0.65f + bolt * 0.55f);
+                    float smooth = Mathf.Clamp01(0.54f + (brush - 0.5f) * 0.12f - glyphMask * 0.14f - borderGroove * 0.30f);
 
                     albedo[idx] = ToColor32(c);
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
@@ -713,11 +714,11 @@ namespace Steelbond.RobotArt
 
         private static void GenerateObsidianDecalIX(int size, Color32[] albedo, Color32[] mask, float[] height)
         {
-            // Dedicated 1:1 UV stealth carbon-weave emblem plate with metallic anodized gold "IX" + twin V-chevrons!
-            Color carbonDark = new Color(0.14f, 0.16f, 0.20f);
-            Color carbonLight = new Color(0.24f, 0.27f, 0.33f);
-            Color goldMetal = new Color(0.92f, 0.68f, 0.18f);
-            Color crimsonEdge = new Color(0.75f, 0.12f, 0.16f);
+            // Dedicated 1:1 UV monolithic jet-black carbon weave plate with brushed smoked-silver "IX" & subtle emerald-crimson champion trim (zero bright yellow glare!)
+            Color carbonDark = new Color(0.08f, 0.09f, 0.11f);
+            Color carbonLight = new Color(0.16f, 0.18f, 0.22f);
+            Color silverTrim = new Color(0.58f, 0.62f, 0.68f);
+            Color emeraldBar = new Color(0.14f, 0.62f, 0.38f);
             float invSize = 1f / size;
 
             for (int y = 0; y < size; y++)
@@ -728,7 +729,6 @@ namespace Steelbond.RobotArt
                     float u = x * invSize;
                     int idx = y * size + x;
 
-                    // 2x2 diagonal twill carbon weave
                     int wx = (int)(u * 96f);
                     int wy = (int)(v * 96f);
                     bool warpOver = ((wx + wy) & 3) < 2;
@@ -740,7 +740,6 @@ namespace Steelbond.RobotArt
                     float borderGroove = 1f - Smoothstep(0.014f, 0.028f, borderDist);
                     float bevelEdge = Smoothstep(0.020f, 0.036f, borderDist) * (1f - Smoothstep(0.036f, 0.060f, borderDist));
 
-                    // Metallic Gold Roman "IX" championship emblem centered in plate
                     float dI = SdfBox(u - 0.34f, v - 0.56f, 0.042f, 0.22f);
                     float dITop = SdfBox(u - 0.34f, v - 0.76f, 0.095f, 0.030f);
                     float dIBot = SdfBox(u - 0.34f, v - 0.36f, 0.095f, 0.030f);
@@ -748,26 +747,71 @@ namespace Steelbond.RobotArt
                     float dX2 = SdfSegment(new Vector2(u, v), new Vector2(0.49f, 0.76f), new Vector2(0.76f, 0.36f)) - 0.040f;
                     float dIX = Mathf.Min(Mathf.Min(dI, Mathf.Min(dITop, dIBot)), Mathf.Min(dX1, dX2));
 
-                    // Twin sharp gold V-chevrons underneath "IX"
                     float cX = Mathf.Abs(u - 0.50f);
                     float chev1 = Mathf.Abs((v - 0.16f) - cX * 0.42f);
                     float chev2 = Mathf.Abs((v - 0.23f) - cX * 0.42f);
                     float dChev = (cX < 0.36f) ? (Mathf.Min(chev1, chev2) - 0.016f) : 1f;
 
-                    float goldMask = 1f - Smoothstep(-0.004f, 0.005f, Mathf.Min(dIX, dChev));
-                    float crimsonAccent = (v > 0.85f && v < 0.89f && cX < 0.34f) ? 1f : 0f;
+                    float trimMask = 1f - Smoothstep(-0.004f, 0.005f, Mathf.Min(dIX, dChev));
+                    float emAccent = (v > 0.85f && v < 0.885f && cX < 0.34f) ? 1f : 0f;
 
                     Color c = Color.Lerp(carbonDark, carbonLight, weave * (warpOver ? 0.9f : 0.55f));
-                    c = Color.Lerp(c, goldMetal, goldMask);
-                    c = Color.Lerp(c, crimsonEdge, crimsonAccent * 0.90f);
+                    c = Color.Lerp(c, silverTrim, trimMask);
+                    c = Color.Lerp(c, emeraldBar, emAccent * 0.85f);
                     c *= (1f - borderGroove * 0.65f);
 
-                    height[idx] = Mathf.Clamp01(0.50f + (weave - 0.5f) * 0.07f - borderGroove * 0.40f + goldMask * 0.24f);
+                    height[idx] = Mathf.Clamp01(0.50f + (weave - 0.5f) * 0.07f - borderGroove * 0.40f + trimMask * 0.22f);
 
-                    float met = Mathf.Lerp(0.68f, 0.96f, goldMask);
+                    float met = Mathf.Lerp(0.74f, 0.92f, trimMask);
                     float ao = Mathf.Clamp01(1f - borderGroove * 0.68f - (1f - weave) * 0.12f);
-                    float edge = Mathf.Clamp01(bevelEdge * 0.82f + goldMask * 0.35f);
-                    float smooth = Mathf.Lerp(warpOver ? 0.64f : 0.44f, 0.82f, goldMask);
+                    float edge = Mathf.Clamp01(bevelEdge * 0.72f + trimMask * 0.30f);
+                    float smooth = Mathf.Lerp(warpOver ? 0.64f : 0.44f, 0.68f, trimMask);
+
+                    albedo[idx] = ToColor32(c);
+                    mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
+                }
+            }
+        }
+
+        private static void GeneratePerforatedFaceMesh(int size, Color32[] albedo, Color32[] mask, float[] height)
+        {
+            // Atom-inspired dark perforated brushed-steel face grille (staggered circular acoustic/sensor holes with crisp metallic bevels!)
+            Color meshMetal = new Color(0.26f, 0.29f, 0.33f);
+            Color meshRim = new Color(0.42f, 0.46f, 0.52f);
+            Color holeDark = new Color(0.03f, 0.045f, 0.06f);
+            float invSize = 1f / size;
+            float cells = 28f;
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = y * invSize;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x * invSize;
+                    int idx = y * size + x;
+
+                    // Staggered hexagonal-grid circular perforations
+                    float gy = v * cells;
+                    int row = Mathf.FloorToInt(gy);
+                    float gx = u * cells + ((row & 1) == 1 ? 0.5f : 0f);
+
+                    float fx = (gx % 1f) - 0.5f;
+                    float fy = (gy % 1f) - 0.5f;
+                    float dist = Mathf.Sqrt(fx * fx + fy * fy);
+
+                    float inHole = 1f - Smoothstep(0.28f, 0.35f, dist);
+                    float holeRim = Smoothstep(0.32f, 0.38f, dist) * (1f - Smoothstep(0.38f, 0.46f, dist));
+                    float grain = ValueNoise(u * 30f, v * 180f);
+
+                    height[idx] = Mathf.Clamp01(0.72f - inHole * 0.68f + holeRim * 0.14f + (grain - 0.5f) * 0.03f);
+
+                    Color c = Color.Lerp(meshMetal * (0.90f + grain * 0.18f), meshRim, holeRim * 0.65f);
+                    c = Color.Lerp(c, holeDark, inHole);
+
+                    float met = Mathf.Lerp(0.86f, 0.08f, inHole);
+                    float ao = Mathf.Lerp(0.95f, 0.10f, inHole);
+                    float edge = Mathf.Clamp01(holeRim * 0.70f);
+                    float smooth = Mathf.Lerp(0.56f, 0.14f, inHole);
 
                     albedo[idx] = ToColor32(c);
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
