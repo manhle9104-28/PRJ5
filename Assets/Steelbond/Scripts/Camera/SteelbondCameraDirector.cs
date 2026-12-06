@@ -1,0 +1,1058 @@
+using System;
+using Steelbond.Core;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+namespace Steelbond.Cameras
+{
+    /// <summary>
+    /// 5-mode cinematic 3D Camera Controller for STEELBOND operating on Camera.main.
+    /// Modes: CockpitFirstPerson (1), ThirdPersonFighter (2), OverheadTactical (3),
+    /// BroadcastTV (4), GarageInspect (5, default in Hangar).
+    /// Also manages impact screen shake, replay camera override, and dynamic URP 17.6
+    /// Global Volume Chromatic Aberration / Vignette / Bloom punch spikes.
+    /// </summary>
+    [DisallowMultipleComponent]
+    public class SteelbondCameraDirector : MonoBehaviour, ICameraDirector
+    {
+        [Header("Camera Target & Defaults")]
+        public Camera TargetCamera;
+        public CameraMode DefaultMode = CameraMode.GarageInspect;
+        public bool EnableKeyboardHotkeys = true;
+
+        [Header("Cockpit Mode Settings")]
+        public float CockpitNearClip = 0.06f;
+        public float DefaultNearClip = 0.15f;
+        public float CockpitForwardOffset = 0.06f;
+        public float CockpitFov = 72f;
+
+        [Header("Third Person Fighter Settings")]
+        public float ThirdPersonFov = 48f;
+        public float ThirdPersonMinDist = 3.6f;
+        public float ThirdPersonMaxDist = 6.2f;
+        public float ThirdPersonHeight = 2.15f;
+        public float ThirdPersonLateralLead = 1.65f;
+
+        [Header("Overhead Tactical Settings")]
+        public float OverheadHeight = 9.2f;
+        public float OverheadBackOffset = -3.8f;
+        public float OverheadFov = 50f;
+
+        [Header("Broadcast TV Settings")]
+        public float BroadcastSideDistance = 5.75f;
+        public float BroadcastHeight = 3.05f;
+        public float BroadcastBaseFov = 42f;
+        public float BroadcastZoomFov = 33f;
+
+        [Header("Garage Inspect Settings")]
+        public bool TurntableAutoOrbit = true;
+        public float TurntableSpeedDegPerSec = 4.0f;
+        public float HangarEntryTurntableDelay = 4.0f;
+        public float OrbitSensitivity = 0.34f;
+        public float ZoomSensitivity = 0.55f;
+        public float MinInspectDistance = 0.95f;
+        public float MaxInspectDistance = 7.2f;
+        public float GarageInspectFov = 42f;
+
+        public CameraMode CurrentMode { get; private set; } = CameraMode.GarageInspect;
+        public float CockpitCrackLevel01 { get; private set; }
+        public bool IsReplayOverrideActive => _replayOverrideActive;
+        public bool IsDualCompareActive => _dualCompareInspectActive;
+
+        private RobotRigRefs _playerRig;
+        private RobotRigRefs _opponentRig;
+        private RobotRigRefs _inspectTargetRig;
+
+        // Smooth camera pose state
+        private Vector3 _smoothedPos;
+        private Quaternion _smoothedRot = Quaternion.identity;
+        private float _smoothedFov = 45f;
+        private bool _poseInitialized;
+
+        // Garage inspect orbit state
+        private float _inspectYawOffset = 26f;
+        private float _inspectPitch = 6f;
+        private float _inspectDistance = 3.95f;
+        private float _targetInspectYawOffset = 26f;
+        private float _targetInspectPitch = 6f;
+        private float _targetInspectDistance = 3.95f;
+        private Vector3 _inspectLocalFocusOffset = new Vector3(0f, 1.28f, 0f);
+        private Vector3 _targetInspectLocalFocusOffset = new Vector3(0f, 1.28f, 0f);
+        private Transform _inspectFocusJoint;
+        private float _manualOrbitPauseTimer = 4.0f;
+        private bool _dualCompareInspectActive;
+
+        // Broadcast exchange zoom
+        private float _broadcastZoomPulse;
+
+        // Cockpit punch bob & hit recoil
+        private Vector3 _cockpitRecoilOffset;
+        private Vector3 _cockpitRecoilEuler;
+
+        // Screen shake
+        private float _shakeAmplitude;
+        private float _shakeDuration;
+        private float _shakeTimer;
+        private float _shakeSeed;
+
+        // Replay camera override
+        private bool _replayOverrideActive;
+        private Vector3 _replayFocusPoint;
+        private float _replayProgress01;
+        private float _replayStartYawDeg;
+
+        // URP Post-Processing Volume state
+        private Volume _globalVolume;
+        private ChromaticAberration _chromaticAberration;
+        private Vignette _vignette;
+        private Bloom _bloom;
+        private float _baseVignetteIntensity = 0.28f;
+        private float _baseBloomIntensity = 0.34f;
+        private float _caSpike;
+        private float _vignetteSpike;
+        private float _bloomSpike;
+        private float _hitTintRed;
+
+        private CameraMode _lastCombatMode = CameraMode.ThirdPersonFighter;
+
+        private void Awake()
+        {
+            CurrentMode = DefaultMode;
+            _shakeSeed = UnityEngine.Random.Range(0f, 100f);
+            // Upgrade any previously scene-serialized defaults cleanly
+            if (Mathf.Approximately(TurntableSpeedDegPerSec, 7.5f))
+                TurntableSpeedDegPerSec = 4.0f;
+            if (Mathf.Approximately(BroadcastHeight, 2.15f))
+                BroadcastHeight = 3.05f;
+            if (Mathf.Approximately(BroadcastSideDistance, 6.35f))
+                BroadcastSideDistance = 5.75f;
+            if (Mathf.Approximately(MaxInspectDistance, 6.2f))
+                MaxInspectDistance = 7.2f;
+            _manualOrbitPauseTimer = HangarEntryTurntableDelay;
+            ServiceHub.Register<ICameraDirector>(this);
+        }
+
+        private void OnEnable()
+        {
+            ServiceHub.Register<ICameraDirector>(this);
+            CombatEvents.OnHitLanded += HandleHitLanded;
+            CombatEvents.OnArmorDetached += HandleArmorDetached;
+            CombatEvents.OnKnockdownStarted += HandleKnockdownStarted;
+            CombatEvents.OnLimbDamageUpdated += HandleLimbDamageUpdated;
+            CombatEvents.OnVitalsUpdated += HandleVitalsUpdated;
+            CombatEvents.OnGamePhaseChanged += HandleGamePhaseChanged;
+        }
+
+        private void OnDisable()
+        {
+            CombatEvents.OnHitLanded -= HandleHitLanded;
+            CombatEvents.OnArmorDetached -= HandleArmorDetached;
+            CombatEvents.OnKnockdownStarted -= HandleKnockdownStarted;
+            CombatEvents.OnLimbDamageUpdated -= HandleLimbDamageUpdated;
+            CombatEvents.OnVitalsUpdated -= HandleVitalsUpdated;
+            CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
+        }
+
+        private void Start()
+        {
+            EnsureCameraAndPostProcessing();
+            _manualOrbitPauseTimer = HangarEntryTurntableDelay;
+            SetCameraMode(CurrentMode, instant: true);
+        }
+
+        private void OnDestroy()
+        {
+            ServiceHub.Unregister<ICameraDirector>(this);
+        }
+
+        /// <summary>
+        /// Binds Player (fighter 0) and Opponent (fighter 1) rigs to the camera director.
+        /// </summary>
+        public void BindFighters(RobotRigRefs playerRig, RobotRigRefs opponentRig)
+        {
+            _playerRig = playerRig;
+            _opponentRig = opponentRig;
+            if (_inspectTargetRig == null || (_playerRig != null && CurrentMode == CameraMode.GarageInspect))
+            {
+                _inspectTargetRig = _playerRig != null ? _playerRig : _opponentRig;
+                _inspectFocusJoint = null;
+            }
+        }
+
+        /// <summary>
+        /// Convenience alias matching brief signature.
+        /// </summary>
+        public void SetFighters(RobotRigRefs player, RobotRigRefs opponent)
+        {
+            BindFighters(player, opponent);
+        }
+
+        public void SetCameraMode(CameraMode mode, bool instant = false)
+        {
+            CurrentMode = mode;
+            if (mode != CameraMode.GarageInspect)
+            {
+                _lastCombatMode = mode;
+            }
+            else if (_inspectTargetRig == null)
+            {
+                _inspectTargetRig = _playerRig != null ? _playerRig : _opponentRig;
+            }
+
+            if (TargetCamera == null) EnsureCameraAndPostProcessing();
+            if (TargetCamera != null)
+            {
+                TargetCamera.nearClipPlane = mode == CameraMode.CockpitFirstPerson ? CockpitNearClip : DefaultNearClip;
+            }
+
+            if (instant)
+            {
+                _poseInitialized = false;
+            }
+
+            CombatEvents.RaiseCameraModeChanged(mode);
+        }
+
+        public void CycleCameraMode()
+        {
+            int next = ((int)CurrentMode + 1) % 5;
+            SetCameraMode((CameraMode)next, instant: false);
+        }
+
+        public void FocusOnGarageInspect(RobotRigRefs targetRig, bool active)
+        {
+            if (targetRig != null)
+            {
+                _inspectTargetRig = targetRig;
+                _inspectFocusJoint = null;
+            }
+
+            if (active)
+            {
+                FocusInspectPreset("Full");
+                SetCameraMode(CameraMode.GarageInspect, instant: false);
+            }
+            else if (CurrentMode == CameraMode.GarageInspect)
+            {
+                SetCameraMode(_lastCombatMode, instant: false);
+            }
+        }
+
+        /// <summary>
+        /// Smoothly frames a specific area of the robot in GarageInspect mode:
+        /// "Full", "Head", "Core", "Arm", "Legs", or "DualCompare" (both robots side-by-side).
+        /// </summary>
+        public void FocusInspectPreset(string preset)
+        {
+            if (string.IsNullOrEmpty(preset)) preset = "Full";
+            string key = preset.Trim().ToLowerInvariant();
+            _inspectFocusJoint = null;
+            _dualCompareInspectActive = false;
+            _manualOrbitPauseTimer = HangarEntryTurntableDelay;
+
+            var rig = _inspectTargetRig != null ? _inspectTargetRig : _playerRig;
+
+            if (key.Contains("dual") || key.Contains("compare") || key.Contains("so sánh") || key.Contains("2 mẫu"))
+            {
+                _dualCompareInspectActive = true;
+                _manualOrbitPauseTimer = HangarEntryTurntableDelay + 2.0f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 1.32f, 0f);
+                _targetInspectDistance = 4.95f;
+                _targetInspectPitch = 12f;
+                _targetInspectYawOffset = 6f;
+            }
+            else if (key.Contains("head") || key.Contains("đầu") || key.Contains("kính"))
+            {
+                _inspectFocusJoint = rig != null ? (rig.Head != null ? rig.Head : rig.Neck) : null;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 2.15f, 0.04f);
+                _targetInspectDistance = 1.32f;
+                _targetInspectPitch = 4f;
+                _targetInspectYawOffset = 22f;
+            }
+            else if (key.Contains("core") || key.Contains("torso") || key.Contains("lõi") || key.Contains("ngực"))
+            {
+                _inspectFocusJoint = rig != null ? (rig.ChestCore != null ? rig.ChestCore : rig.Spine) : null;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 1.66f, 0.06f);
+                _targetInspectDistance = 1.52f;
+                _targetInspectPitch = 5f;
+                _targetInspectYawOffset = 18f;
+            }
+            else if (key.Contains("arm") || key.Contains("tay") || key.Contains("vai"))
+            {
+                _inspectFocusJoint = rig != null ? (rig.LeftUpperArm != null ? rig.LeftUpperArm : rig.LeftShoulder) : null;
+                _targetInspectLocalFocusOffset = new Vector3(-0.46f, 1.56f, 0.08f);
+                _targetInspectDistance = 1.80f;
+                _targetInspectPitch = 8f;
+                _targetInspectYawOffset = -44f;
+            }
+            else if (key.Contains("leg") || key.Contains("chân") || key.Contains("gối"))
+            {
+                _inspectFocusJoint = rig != null ? (rig.LeftKnee != null ? rig.LeftKnee : rig.Pelvis) : null;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 0.72f, 0.04f);
+                _targetInspectDistance = 2.20f;
+                _targetInspectPitch = 12f;
+                _targetInspectYawOffset = 32f;
+            }
+            else
+            {
+                // Default "Full" hero 3/4 view framing the entire 2.35m-2.63m silhouette with generous headroom
+                _inspectFocusJoint = null;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 1.28f, 0f);
+                _targetInspectDistance = 3.95f;
+                _targetInspectPitch = 6f;
+                _targetInspectYawOffset = 26f;
+            }
+
+            if (CurrentMode != CameraMode.GarageInspect)
+            {
+                _inspectYawOffset = _targetInspectYawOffset;
+                _inspectPitch = _targetInspectPitch;
+                _inspectDistance = _targetInspectDistance;
+                _inspectLocalFocusOffset = _targetInspectLocalFocusOffset;
+                SetCameraMode(CameraMode.GarageInspect, instant: false);
+            }
+            else
+            {
+                // Ensure shortest angular transition without spinning multiple revolutions
+                _inspectYawOffset = _targetInspectYawOffset - Mathf.DeltaAngle(_inspectYawOffset, _targetInspectYawOffset);
+            }
+        }
+
+        public void SetDualCompareFocus(bool active)
+        {
+            FocusInspectPreset(active ? "DualCompare" : "Full");
+        }
+
+        public void SetTurntableAutoOrbit(bool enabled)
+        {
+            TurntableAutoOrbit = enabled;
+        }
+
+        public void ToggleTurntableAutoOrbit()
+        {
+            TurntableAutoOrbit = !TurntableAutoOrbit;
+        }
+
+        /// <summary>
+        /// Overrides the camera during Slow-Mo Knockdown Replay, sweeping a tight dramatic arc around focusPoint.
+        /// </summary>
+        public void SetReplayCameraOverride(bool active, Vector3 focusPoint, float progress01)
+        {
+            if (active && !_replayOverrideActive)
+            {
+                Vector3 camOffset = (TargetCamera != null ? TargetCamera.transform.position : transform.position) - focusPoint;
+                camOffset.y = 0f;
+                _replayStartYawDeg = camOffset.sqrMagnitude > 0.01f
+                    ? Mathf.Atan2(camOffset.x, camOffset.z) * Mathf.Rad2Deg
+                    : 35f;
+            }
+
+            _replayOverrideActive = active;
+            _replayFocusPoint = focusPoint;
+            _replayProgress01 = Mathf.Clamp01(progress01);
+
+            if (TargetCamera != null)
+            {
+                TargetCamera.nearClipPlane = (!active && CurrentMode == CameraMode.CockpitFirstPerson)
+                    ? CockpitNearClip
+                    : DefaultNearClip;
+            }
+        }
+
+        public void TriggerCameraShake(float amplitude, float duration)
+        {
+            float amp = Mathf.Clamp(amplitude, 0.01f, 0.85f);
+            float dur = Mathf.Clamp(duration, 0.05f, 1.2f);
+            if (amp >= _shakeAmplitude * 0.7f || _shakeTimer <= 0f)
+            {
+                _shakeAmplitude = Mathf.Max(_shakeAmplitude, amp);
+                _shakeDuration = Mathf.Max(_shakeDuration, dur);
+                _shakeTimer = Mathf.Max(_shakeTimer, dur);
+            }
+        }
+
+        /// <summary>
+        /// Convenience impact shake + URP Chromatic Aberration / Vignette punch feedback.
+        /// </summary>
+        public void TriggerImpactShake(float intensity)
+        {
+            float clamped = Mathf.Clamp01(intensity);
+            TriggerCameraShake(Mathf.Lerp(0.05f, 0.34f, clamped), Mathf.Lerp(0.12f, 0.36f, clamped));
+            PulsePostProcessingImpact(clamped, isPlayerHit: false);
+        }
+
+        public void PulsePostProcessingImpact(float intensity01, bool isPlayerHit)
+        {
+            float t = Mathf.Clamp01(intensity01);
+            _caSpike = Mathf.Max(_caSpike, Mathf.Lerp(0.22f, 0.65f, t));
+            _vignetteSpike = Mathf.Max(_vignetteSpike, Mathf.Lerp(0.08f, 0.24f, t));
+            _bloomSpike = Mathf.Max(_bloomSpike, Mathf.Lerp(0.10f, 0.32f, t));
+            if (isPlayerHit)
+            {
+                _hitTintRed = Mathf.Max(_hitTintRed, Mathf.Lerp(0.35f, 0.85f, t));
+            }
+        }
+
+        /// <summary>
+        /// Single-argument SendMessage-compatible hook: positive = neutral/opponent impact, negative = player hit red tint.
+        /// </summary>
+        public void ApplyPostProcessPulse(float signedIntensity)
+        {
+            PulsePostProcessingImpact(Mathf.Abs(signedIntensity), signedIntensity < 0f);
+        }
+
+        public void SetCockpitCrackLevel(float damage01)
+        {
+            CockpitCrackLevel01 = Mathf.Clamp01(damage01);
+        }
+
+        private void Update()
+        {
+            if (TargetCamera == null) EnsureCameraAndPostProcessing();
+            if (EnableKeyboardHotkeys && !_replayOverrideActive)
+            {
+                PollHotkeys();
+            }
+
+            if (CurrentMode == CameraMode.GarageInspect && !_replayOverrideActive)
+            {
+                PollGarageOrbitInput(Time.unscaledDeltaTime);
+            }
+
+            UpdatePostProcessingDecay(Time.unscaledDeltaTime);
+        }
+
+        private void LateUpdate()
+        {
+            if (TargetCamera == null) return;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+
+            // Decay cockpit recoil and broadcast zoom pulse
+            _cockpitRecoilOffset = Vector3.Lerp(_cockpitRecoilOffset, Vector3.zero, 1f - Mathf.Exp(-12f * dt));
+            _cockpitRecoilEuler = Vector3.Lerp(_cockpitRecoilEuler, Vector3.zero, 1f - Mathf.Exp(-11f * dt));
+            _broadcastZoomPulse = Mathf.MoveTowards(_broadcastZoomPulse, 0f, dt * 1.4f);
+
+            Vector3 desiredPos;
+            Quaternion desiredRot;
+            float desiredFov;
+            float smoothRate;
+
+            if (_replayOverrideActive)
+            {
+                ComputeReplayPose(out desiredPos, out desiredRot, out desiredFov);
+                smoothRate = 14f;
+            }
+            else
+            {
+                switch (CurrentMode)
+                {
+                    case CameraMode.CockpitFirstPerson:
+                        ComputeCockpitPose(out desiredPos, out desiredRot, out desiredFov);
+                        smoothRate = 24f;
+                        break;
+                    case CameraMode.ThirdPersonFighter:
+                        ComputeThirdPersonPose(out desiredPos, out desiredRot, out desiredFov);
+                        smoothRate = 8.5f;
+                        break;
+                    case CameraMode.OverheadTactical:
+                        ComputeOverheadPose(out desiredPos, out desiredRot, out desiredFov);
+                        smoothRate = 7.5f;
+                        break;
+                    case CameraMode.BroadcastTV:
+                        ComputeBroadcastPose(out desiredPos, out desiredRot, out desiredFov);
+                        smoothRate = 6.5f;
+                        break;
+                    case CameraMode.GarageInspect:
+                    default:
+                        ComputeGarageInspectPose(dt, out desiredPos, out desiredRot, out desiredFov);
+                        smoothRate = 12f;
+                        break;
+                }
+            }
+
+            if (!_poseInitialized)
+            {
+                _smoothedPos = desiredPos;
+                _smoothedRot = desiredRot;
+                _smoothedFov = desiredFov;
+                _poseInitialized = true;
+            }
+            else
+            {
+                float alpha = 1f - Mathf.Exp(-smoothRate * dt);
+                _smoothedPos = Vector3.Lerp(_smoothedPos, desiredPos, alpha);
+                _smoothedRot = Quaternion.Slerp(_smoothedRot, desiredRot, alpha);
+                _smoothedFov = Mathf.Lerp(_smoothedFov, desiredFov, alpha);
+            }
+
+            Vector3 shakeOffset = EvaluateScreenShake(dt, out Vector3 shakeEuler);
+            TargetCamera.transform.SetPositionAndRotation(
+                _smoothedPos + shakeOffset,
+                _smoothedRot * Quaternion.Euler(shakeEuler));
+            TargetCamera.fieldOfView = _smoothedFov;
+        }
+
+        private void ComputeCockpitPose(out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            fov = CockpitFov;
+            Transform anchor = null;
+            if (_playerRig != null)
+            {
+                anchor = _playerRig.CockpitCameraAnchor != null
+                    ? _playerRig.CockpitCameraAnchor
+                    : _playerRig.Head;
+            }
+
+            if (anchor == null)
+            {
+                pos = new Vector3(0f, 2.12f, -1.4f);
+                rot = Quaternion.LookRotation(Vector3.forward, Vector3.up);
+                return;
+            }
+
+            pos = anchor.position + anchor.forward * CockpitForwardOffset + anchor.TransformDirection(_cockpitRecoilOffset);
+            Quaternion baseRot = anchor.rotation;
+
+            // Gentle look-at bias toward opponent upper torso/head so the opponent stays readable inside visor
+            if (_opponentRig != null)
+            {
+                Vector3 oppTarget = GetFighterFocusPoint(_opponentRig, 1.65f);
+                Vector3 toOpp = oppTarget - pos;
+                if (toOpp.sqrMagnitude > 0.09f)
+                {
+                    Quaternion lookOpp = Quaternion.LookRotation(toOpp.normalized, Vector3.up);
+                    baseRot = Quaternion.Slerp(baseRot, lookOpp, 0.58f);
+                }
+            }
+
+            // Subtle breathing visor bob
+            float bob = Mathf.Sin(Time.time * 3.2f) * 0.012f;
+            pos.y += bob;
+            rot = baseRot * Quaternion.Euler(_cockpitRecoilEuler);
+        }
+
+        private void ComputeThirdPersonPose(out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            Vector3 pPos = GetFighterRootPosition(_playerRig, new Vector3(0f, 0f, -1.6f));
+            Vector3 oPos = GetFighterRootPosition(_opponentRig, new Vector3(0f, 0f, 1.6f));
+
+            Vector3 axis = oPos - pPos;
+            axis.y = 0f;
+            float dist = axis.magnitude;
+            Vector3 fwd = dist > 0.05f ? axis / dist : Vector3.forward;
+            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+
+            Vector3 midpoint = Vector3.Lerp(pPos, oPos, 0.48f);
+            float t = Mathf.InverseLerp(1.3f, 6.0f, dist);
+            float camDist = Mathf.Lerp(ThirdPersonMinDist, ThirdPersonMaxDist, t);
+            float lateral = Mathf.Lerp(ThirdPersonLateralLead, ThirdPersonLateralLead * 1.45f, t);
+
+            // Over-the-right-shoulder cinematic boxing angle framing both fighters
+            pos = midpoint - fwd * (camDist * 0.72f) + right * lateral + Vector3.up * (ThirdPersonHeight + t * 0.45f);
+
+            // Keep inside outer stadium walls & clear of corner stanchions
+            pos.x = Mathf.Clamp(pos.x, -6.9f, 6.9f);
+            pos.z = Mathf.Clamp(pos.z, -6.9f, 6.9f);
+            pos.y = Mathf.Clamp(pos.y, 1.55f, 4.2f);
+
+            Vector3 lookTarget = midpoint + Vector3.up * 1.32f;
+            rot = Quaternion.LookRotation((lookTarget - pos).normalized, Vector3.up);
+            fov = Mathf.Lerp(ThirdPersonFov, ThirdPersonFov + 7f, t);
+        }
+
+        private void ComputeOverheadPose(out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            Vector3 pPos = GetFighterRootPosition(_playerRig, new Vector3(0f, 0f, -1.5f));
+            Vector3 oPos = GetFighterRootPosition(_opponentRig, new Vector3(0f, 0f, 1.5f));
+            Vector3 midpoint = (pPos + oPos) * 0.5f;
+
+            pos = new Vector3(
+                Mathf.Clamp(midpoint.x * 0.45f, -1.8f, 1.8f),
+                OverheadHeight,
+                Mathf.Clamp(midpoint.z * 0.45f, -1.8f, 1.8f) + OverheadBackOffset);
+
+            Vector3 lookTarget = new Vector3(midpoint.x * 0.6f, 0.65f, midpoint.z * 0.6f);
+            rot = Quaternion.LookRotation((lookTarget - pos).normalized, Vector3.up);
+            fov = OverheadFov;
+        }
+
+        private void ComputeBroadcastPose(out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            Vector3 pPos = GetFighterRootPosition(_playerRig, new Vector3(0f, 0f, -1.6f));
+            Vector3 oPos = GetFighterRootPosition(_opponentRig, new Vector3(0f, 0f, 1.6f));
+            Vector3 midpoint = (pPos + oPos) * 0.5f;
+
+            Vector3 line = oPos - pPos;
+            line.y = 0f;
+            float separation = line.magnitude;
+            Vector3 fwd = separation > 0.05f ? line / separation : Vector3.forward;
+            Vector3 side = Vector3.Cross(Vector3.up, fwd).normalized;
+
+            // Keep broadcast side consistently oriented toward +X ringside corridor when axis is near Z
+            if (side.x < -0.25f) side = -side;
+
+            float distFactor = Mathf.InverseLerp(1.4f, 6.2f, separation);
+            float camSideDist = Mathf.Lerp(BroadcastSideDistance - 0.35f, BroadcastSideDistance + 0.95f, distFactor);
+
+            // Elevated ringside crane vantage cleanly clears the Y=1.75m top ring cable across all exchanges
+            pos = new Vector3(
+                midpoint.x * 0.38f + side.x * camSideDist,
+                BroadcastHeight + distFactor * 0.32f,
+                midpoint.z * 0.45f + side.z * camSideDist);
+
+            Vector3 lookTarget = midpoint + Vector3.up * 1.18f;
+            rot = Quaternion.LookRotation((lookTarget - pos).normalized, Vector3.up);
+            float baseFov = Mathf.Lerp(BroadcastBaseFov - 2f, BroadcastBaseFov + 5f, distFactor);
+            fov = Mathf.Lerp(baseFov, BroadcastZoomFov, _broadcastZoomPulse);
+        }
+
+        private void ComputeGarageInspectPose(float dt, out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            if (_manualOrbitPauseTimer > 0f)
+            {
+                _manualOrbitPauseTimer -= dt;
+            }
+            else if (TurntableAutoOrbit)
+            {
+                _targetInspectYawOffset += TurntableSpeedDegPerSec * dt;
+            }
+
+            float damp = 1f - Mathf.Exp(-10f * dt);
+            _inspectYawOffset = Mathf.Lerp(_inspectYawOffset, _targetInspectYawOffset, damp);
+            _inspectPitch = Mathf.Lerp(_inspectPitch, _targetInspectPitch, damp);
+            _inspectDistance = Mathf.Lerp(_inspectDistance, _targetInspectDistance, damp);
+            _inspectLocalFocusOffset = Vector3.Lerp(_inspectLocalFocusOffset, _targetInspectLocalFocusOffset, damp);
+
+            bool dualReady = _dualCompareInspectActive
+                && _playerRig != null && _opponentRig != null
+                && _playerRig.gameObject.activeInHierarchy && _opponentRig.gameObject.activeInHierarchy;
+
+            Vector3 focusWorld;
+            Vector3 frontDir;
+            float effectiveDist = _inspectDistance;
+
+            if (dualReady)
+            {
+                Vector3 pPos = _playerRig.transform.position;
+                Vector3 oPos = _opponentRig.transform.position;
+                Vector3 midpoint = (pPos + oPos) * 0.5f;
+                float sep = Vector3.Distance(pPos, oPos);
+
+                Vector3 avgFwd = _playerRig.transform.forward + _opponentRig.transform.forward;
+                avgFwd.y = 0f;
+                if (avgFwd.sqrMagnitude > 0.12f)
+                {
+                    frontDir = avgFwd.normalized;
+                }
+                else
+                {
+                    // Fallback when facing each other: frame perpendicular side-by-side
+                    Vector3 span = oPos - pPos;
+                    span.y = 0f;
+                    frontDir = span.sqrMagnitude > 0.01f
+                        ? Vector3.Cross(Vector3.up, span.normalized).normalized
+                        : Vector3.forward;
+                    if (frontDir.z < 0f && Mathf.Abs(frontDir.z) > 0.25f) frontDir = -frontDir;
+                }
+
+                effectiveDist = Mathf.Clamp(Mathf.Max(_inspectDistance, sep * 1.42f + 2.55f), MinInspectDistance, MaxInspectDistance);
+
+                // Subtle stage framing shift so the pair centers cleanly in the unobstructed right 80% beside the Hangar dock
+                Vector3 camRight = Vector3.Cross(Vector3.up, -frontDir).normalized;
+                focusWorld = midpoint + Vector3.up * _inspectLocalFocusOffset.y - camRight * 0.34f;
+            }
+            else
+            {
+                var rig = _inspectTargetRig != null ? _inspectTargetRig : _playerRig;
+                Vector3 basePos = rig != null ? rig.transform.position : Vector3.zero;
+                frontDir = rig != null ? rig.transform.forward : Vector3.forward;
+                frontDir.y = 0f;
+                if (frontDir.sqrMagnitude < 0.001f) frontDir = Vector3.forward;
+                frontDir.Normalize();
+
+                focusWorld = _inspectFocusJoint != null
+                    ? _inspectFocusJoint.position
+                    : (rig != null ? rig.transform.TransformPoint(_inspectLocalFocusOffset) : basePos + _inspectLocalFocusOffset);
+            }
+
+            // Base yaw looks directly at the robots' FRONT (+frontDir). Negate pitch so positive pitch elevates camera.
+            float frontYaw = Mathf.Atan2(frontDir.x, frontDir.z) * Mathf.Rad2Deg;
+            Quaternion orbitRot = Quaternion.Euler(-_inspectPitch, frontYaw + _inspectYawOffset, 0f);
+            Vector3 offset = orbitRot * (Vector3.forward * effectiveDist);
+
+            pos = focusWorld + offset;
+            pos.y = Mathf.Max(0.38f, pos.y);
+            rot = Quaternion.LookRotation((focusWorld - pos).normalized, Vector3.up);
+            fov = GarageInspectFov;
+        }
+
+        private void ComputeReplayPose(out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            // Dramatic sweeping slow-mo hero arc around the knockdown impact (negated pitch keeps camera elevated)
+            float sweepYaw = _replayStartYawDeg + Mathf.Lerp(-32f, 82f, Mathf.SmoothStep(0f, 1f, _replayProgress01));
+            float pitch = Mathf.Lerp(8f, 18f, _replayProgress01);
+            float dist = Mathf.Lerp(2.45f, 3.15f, _replayProgress01);
+
+            Quaternion arc = Quaternion.Euler(-pitch, sweepYaw, 0f);
+            Vector3 target = _replayFocusPoint;
+            target.y = Mathf.Clamp(target.y, 0.75f, 2.0f);
+
+            pos = target + arc * (Vector3.forward * dist);
+            pos.y = Mathf.Max(0.85f, pos.y);
+            float dutchRoll = Mathf.Sin(_replayProgress01 * Mathf.PI) * 4.5f;
+            rot = Quaternion.LookRotation((target - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, dutchRoll);
+            fov = Mathf.Lerp(35f, 41f, _replayProgress01);
+        }
+
+        private void PollHotkeys()
+        {
+            if (IsTypingInUiInputField()) return;
+
+#if ENABLE_INPUT_SYSTEM
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.digit1Key.wasPressedThisFrame) SetCameraMode(CameraMode.CockpitFirstPerson);
+                else if (kb.digit2Key.wasPressedThisFrame) SetCameraMode(CameraMode.ThirdPersonFighter);
+                else if (kb.digit3Key.wasPressedThisFrame) SetCameraMode(CameraMode.OverheadTactical);
+                else if (kb.digit4Key.wasPressedThisFrame) SetCameraMode(CameraMode.BroadcastTV);
+                else if (kb.digit5Key.wasPressedThisFrame) SetCameraMode(CameraMode.GarageInspect);
+                else if (kb.cKey.wasPressedThisFrame) CycleCameraMode();
+                return;
+            }
+#endif
+            if (Input.GetKeyDown(KeyCode.Alpha1)) SetCameraMode(CameraMode.CockpitFirstPerson);
+            else if (Input.GetKeyDown(KeyCode.Alpha2)) SetCameraMode(CameraMode.ThirdPersonFighter);
+            else if (Input.GetKeyDown(KeyCode.Alpha3)) SetCameraMode(CameraMode.OverheadTactical);
+            else if (Input.GetKeyDown(KeyCode.Alpha4)) SetCameraMode(CameraMode.BroadcastTV);
+            else if (Input.GetKeyDown(KeyCode.Alpha5)) SetCameraMode(CameraMode.GarageInspect);
+            else if (Input.GetKeyDown(KeyCode.C)) CycleCameraMode();
+        }
+
+        private void PollGarageOrbitInput(float dt)
+        {
+            bool pointerOverUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (pointerOverUi) return;
+
+#if ENABLE_INPUT_SYSTEM
+            var mouse = Mouse.current;
+            if (mouse != null)
+            {
+                bool dragging = mouse.rightButton.isPressed || mouse.leftButton.isPressed;
+                if (dragging)
+                {
+                    Vector2 delta = mouse.delta.ReadValue();
+                    if (delta.sqrMagnitude > 0.001f)
+                    {
+                        _targetInspectYawOffset += delta.x * OrbitSensitivity;
+                        _targetInspectPitch = Mathf.Clamp(_targetInspectPitch - delta.y * OrbitSensitivity * 0.75f, -12f, 58f);
+                        _manualOrbitPauseTimer = 4.0f;
+                    }
+                }
+
+                float scrollY = mouse.scroll.ReadValue().y;
+                if (Mathf.Abs(scrollY) > 0.01f)
+                {
+                    // New Input System scroll is typically +/-120 per wheel notch
+                    float wheelNotch = Mathf.Clamp(scrollY / 120f, -3f, 3f);
+                    _targetInspectDistance = Mathf.Clamp(_targetInspectDistance - wheelNotch * ZoomSensitivity, MinInspectDistance, MaxInspectDistance);
+                    _manualOrbitPauseTimer = 2.5f;
+                }
+                return;
+            }
+#endif
+            if (Input.GetMouseButton(0) || Input.GetMouseButton(1))
+            {
+                float dx = Input.GetAxis("Mouse X") * 12f;
+                float dy = Input.GetAxis("Mouse Y") * 12f;
+                _targetInspectYawOffset += dx * OrbitSensitivity;
+                _targetInspectPitch = Mathf.Clamp(_targetInspectPitch - dy * OrbitSensitivity * 0.75f, -12f, 58f);
+                _manualOrbitPauseTimer = 4.0f;
+            }
+            float legacyScroll = Input.GetAxis("Mouse ScrollWheel");
+            if (Mathf.Abs(legacyScroll) > 0.001f)
+            {
+                _targetInspectDistance = Mathf.Clamp(_targetInspectDistance - legacyScroll * ZoomSensitivity * 3f, MinInspectDistance, MaxInspectDistance);
+                _manualOrbitPauseTimer = 2.5f;
+            }
+        }
+
+        private Vector3 EvaluateScreenShake(float dt, out Vector3 eulerOffset)
+        {
+            eulerOffset = Vector3.zero;
+            if (_shakeTimer <= 0f || _shakeDuration <= 0.001f)
+            {
+                _shakeAmplitude = 0f;
+                return Vector3.zero;
+            }
+
+            _shakeTimer = Mathf.Max(0f, _shakeTimer - dt);
+            float norm = _shakeTimer / _shakeDuration;
+            float falloff = norm * norm;
+            float t = Time.unscaledTime * 36f + _shakeSeed;
+
+            float nx = (Mathf.PerlinNoise(t, 0.37f) - 0.5f) * 2f;
+            float ny = (Mathf.PerlinNoise(0.71f, t) - 0.5f) * 2f;
+            float nz = (Mathf.PerlinNoise(t * 0.8f, t * 0.5f) - 0.5f) * 2f;
+
+            float amp = _shakeAmplitude * falloff;
+            eulerOffset = new Vector3(ny * amp * 12f, nx * amp * 10f, nz * amp * 16f);
+            return new Vector3(nx * amp, ny * amp, nz * amp * 0.45f);
+        }
+
+        private void EnsureCameraAndPostProcessing()
+        {
+            if (TargetCamera == null) TargetCamera = Camera.main;
+            if (TargetCamera == null)
+            {
+                var cams = UnityEngine.Object.FindObjectsByType<Camera>();
+                if (cams.Length > 0) TargetCamera = cams[0];
+            }
+
+            if (TargetCamera != null)
+            {
+                TargetCamera.allowHDR = true;
+                TargetCamera.nearClipPlane = CurrentMode == CameraMode.CockpitFirstPerson ? CockpitNearClip : DefaultNearClip;
+                TargetCamera.farClipPlane = 120f;
+                TargetCamera.backgroundColor = new Color(0.03f, 0.04f, 0.06f, 1f);
+                TargetCamera.clearFlags = CameraClearFlags.SolidColor;
+
+                var camData = TargetCamera.GetComponent<UniversalAdditionalCameraData>();
+                if (camData == null) camData = TargetCamera.gameObject.AddComponent<UniversalAdditionalCameraData>();
+                camData.renderPostProcessing = true;
+                camData.volumeLayerMask = ~0;
+            }
+
+            // Locate or create the Global URP Volume and ensure all overrides exist with overrideState = true
+            var volumes = UnityEngine.Object.FindObjectsByType<Volume>();
+            for (int i = 0; i < volumes.Length; i++)
+            {
+                if (volumes[i] != null && volumes[i].isGlobal)
+                {
+                    _globalVolume = volumes[i];
+                    break;
+                }
+            }
+
+            if (_globalVolume == null)
+            {
+                var volGo = new GameObject("SteelbondGlobalVolume");
+                _globalVolume = volGo.AddComponent<Volume>();
+                _globalVolume.isGlobal = true;
+                _globalVolume.priority = 10f;
+            }
+
+            _globalVolume.enabled = true;
+            _globalVolume.isGlobal = true;
+
+            // Use runtime instantiated profile (never modifies disk asset directly)
+            VolumeProfile profile = _globalVolume.profile;
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                _globalVolume.profile = profile;
+            }
+
+            // Remove any broken null entries if scene asset had missing subassets
+            profile.components.RemoveAll(c => c == null);
+
+            if (!profile.TryGet<Tonemapping>(out var tonemapping))
+            {
+                tonemapping = profile.Add<Tonemapping>(true);
+                tonemapping.mode.overrideState = true;
+                tonemapping.mode.value = TonemappingMode.ACES;
+            }
+
+            if (!profile.TryGet<ColorAdjustments>(out var colorAdj))
+            {
+                colorAdj = profile.Add<ColorAdjustments>(true);
+                colorAdj.postExposure.overrideState = true;
+                colorAdj.postExposure.value = 0.14f;
+                colorAdj.contrast.overrideState = true;
+                colorAdj.contrast.value = 12f;
+                colorAdj.saturation.overrideState = true;
+                colorAdj.saturation.value = -4f;
+                colorAdj.colorFilter.overrideState = true;
+                colorAdj.colorFilter.value = new Color(0.965f, 0.976f, 1.0f, 1f);
+            }
+
+            if (!profile.TryGet<Bloom>(out _bloom))
+            {
+                _bloom = profile.Add<Bloom>(true);
+            }
+            _bloom.threshold.overrideState = true;
+            _bloom.threshold.value = 1.12f;
+            _bloom.intensity.overrideState = true;
+            _bloom.intensity.value = 0.34f;
+            _bloom.scatter.overrideState = true;
+            _bloom.scatter.value = 0.62f;
+            _bloom.highQualityFiltering.overrideState = true;
+            _bloom.highQualityFiltering.value = true;
+            _baseBloomIntensity = 0.34f;
+
+            if (!profile.TryGet<Vignette>(out _vignette))
+            {
+                _vignette = profile.Add<Vignette>(true);
+                _vignette.intensity.overrideState = true;
+                _vignette.intensity.value = 0.28f;
+                _vignette.smoothness.overrideState = true;
+                _vignette.smoothness.value = 0.42f;
+                _vignette.color.overrideState = true;
+                _vignette.color.value = Color.black;
+            }
+            _vignette.intensity.overrideState = true;
+            _vignette.color.overrideState = true;
+            _baseVignetteIntensity = Mathf.Clamp(_vignette.intensity.value, 0.15f, 0.40f);
+
+            if (!profile.TryGet<ChromaticAberration>(out _chromaticAberration))
+            {
+                _chromaticAberration = profile.Add<ChromaticAberration>(true);
+                _chromaticAberration.intensity.overrideState = true;
+                _chromaticAberration.intensity.value = 0f;
+            }
+            _chromaticAberration.intensity.overrideState = true;
+        }
+
+        private void UpdatePostProcessingDecay(float dt)
+        {
+            _caSpike = Mathf.MoveTowards(_caSpike, 0f, dt * 1.95f);
+            _vignetteSpike = Mathf.MoveTowards(_vignetteSpike, 0f, dt * 0.90f);
+            _bloomSpike = Mathf.MoveTowards(_bloomSpike, 0f, dt * 1.40f);
+            _hitTintRed = Mathf.MoveTowards(_hitTintRed, 0f, dt * 2.20f);
+
+            float replayCa = _replayOverrideActive ? 0.20f : 0f;
+            float replayVig = _replayOverrideActive ? 0.14f : 0f;
+
+            if (_chromaticAberration != null)
+            {
+                _chromaticAberration.intensity.overrideState = true;
+                _chromaticAberration.intensity.value = Mathf.Clamp01(Mathf.Max(_caSpike, replayCa));
+            }
+
+            if (_vignette != null)
+            {
+                _vignette.intensity.overrideState = true;
+                _vignette.intensity.value = Mathf.Clamp(_baseVignetteIntensity + _vignetteSpike + replayVig, 0f, 0.72f);
+                _vignette.color.overrideState = true;
+                _vignette.color.value = Color.Lerp(Color.black, new Color(0.45f, 0.04f, 0.03f, 1f), _hitTintRed);
+            }
+
+            if (_bloom != null)
+            {
+                _bloom.intensity.overrideState = true;
+                _bloom.intensity.value = _baseBloomIntensity + _bloomSpike;
+            }
+        }
+
+        private void HandleHitLanded(AttackHitInfo hit)
+        {
+            float energy = Mathf.Clamp01(hit.FinalDamage / 24f);
+            if (hit.WasCritical || hit.Attack == AttackType.OverdriveHaymaker || hit.CausedKnockdown)
+                energy = Mathf.Max(energy, 0.92f);
+            else if (hit.WasBlocked)
+                energy *= 0.45f;
+
+            bool isPlayerDefending = hit.DefenderIndex == 0;
+            bool isPlayerAttacking = hit.AttackerIndex == 0;
+
+            // Screen shake + post-processing punch spike
+            if (energy > 0.12f)
+            {
+                TriggerCameraShake(Mathf.Lerp(0.035f, 0.28f, energy), Mathf.Lerp(0.09f, 0.30f, energy));
+                if (energy > 0.32f || hit.TargetPart == BodyPartId.Head || hit.CausedArmorDetach)
+                {
+                    PulsePostProcessingImpact(energy, isPlayerDefending && !hit.WasBlocked);
+                }
+            }
+
+            // Broadcast TV subtle zoom-in during active exchanges
+            _broadcastZoomPulse = Mathf.Clamp01(_broadcastZoomPulse + 0.42f * energy);
+
+            // Cockpit punch bob & recoil jolt
+            if (CurrentMode == CameraMode.CockpitFirstPerson)
+            {
+                if (isPlayerDefending)
+                {
+                    float jolt = hit.WasBlocked ? 0.35f : 1.0f;
+                    _cockpitRecoilOffset += new Vector3(UnityEngine.Random.Range(-0.04f, 0.04f), -0.025f, -0.09f) * (energy * jolt);
+                    _cockpitRecoilEuler += new Vector3(-7.5f * energy * jolt, UnityEngine.Random.Range(-6f, 6f) * energy * jolt, UnityEngine.Random.Range(-5f, 5f) * energy * jolt);
+                }
+                else if (isPlayerAttacking)
+                {
+                    _cockpitRecoilOffset += new Vector3(0f, -0.015f, 0.055f) * energy;
+                    _cockpitRecoilEuler += new Vector3(2.2f * energy, 0f, 0f);
+                }
+            }
+        }
+
+        private void HandleArmorDetached(int fighterIndex, BodyPartId part, Transform plate, Vector3 impulse)
+        {
+            TriggerCameraShake(0.24f, 0.28f);
+            PulsePostProcessingImpact(0.75f, fighterIndex == 0);
+        }
+
+        private void HandleKnockdownStarted(int fighterIndex, BodyPartId causePart, KnockdownRecoveryStyle style)
+        {
+            TriggerCameraShake(0.36f, 0.45f);
+            PulsePostProcessingImpact(1.0f, fighterIndex == 0);
+        }
+
+        private void HandleLimbDamageUpdated(int fighterIndex, PartDurabilityState state)
+        {
+            if (fighterIndex == 0 && state.Part == BodyPartId.Head)
+            {
+                SetCockpitCrackLevel(state.Damage01);
+            }
+        }
+
+        private void HandleVitalsUpdated(RobotVitalsSnapshot snapshot)
+        {
+            if (snapshot != null && snapshot.FighterIndex == 0)
+            {
+                SetCockpitCrackLevel(snapshot.Head.Damage01);
+            }
+        }
+
+        private void HandleGamePhaseChanged(GameMatchPhase previousPhase, GameMatchPhase newPhase)
+        {
+            if (newPhase == GameMatchPhase.HangarInspect)
+            {
+                SetReplayCameraOverride(false, Vector3.zero, 0f);
+                FocusInspectPreset("Full");
+                SetCameraMode(CameraMode.GarageInspect, instant: false);
+            }
+            else if ((newPhase == GameMatchPhase.RoundIntro || newPhase == GameMatchPhase.Fighting)
+                     && CurrentMode == CameraMode.GarageInspect)
+            {
+                SetCameraMode(_lastCombatMode, instant: false);
+            }
+        }
+
+        private static Vector3 GetFighterRootPosition(RobotRigRefs rig, Vector3 fallback)
+        {
+            if (rig == null) return fallback;
+            return rig.Root != null ? rig.Root.position : rig.transform.position;
+        }
+
+        private static Vector3 GetFighterFocusPoint(RobotRigRefs rig, float fallbackHeight)
+        {
+            if (rig == null) return new Vector3(0f, fallbackHeight, 0f);
+            if (rig.ChestCore != null) return rig.ChestCore.position;
+            if (rig.Head != null) return rig.Head.position;
+            return rig.transform.position + Vector3.up * fallbackHeight;
+        }
+
+        private static bool IsTypingInUiInputField()
+        {
+            var es = EventSystem.current;
+            if (es == null || es.currentSelectedGameObject == null) return false;
+            return es.currentSelectedGameObject.GetComponent<InputField>() != null;
+        }
+    }
+}

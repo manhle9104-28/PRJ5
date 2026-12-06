@@ -1,0 +1,1108 @@
+using System;
+using System.Collections;
+using Steelbond.AI;
+using Steelbond.Arena;
+using Steelbond.Audio;
+using Steelbond.Cameras;
+using Steelbond.Combat;
+using Steelbond.Core;
+using Steelbond.RobotArt;
+using Steelbond.UI;
+using Steelbond.VFX;
+using Steelbond.Voice;
+using UnityEngine;
+
+namespace Steelbond.GameFlow
+{
+    [DisallowMultipleComponent]
+    public class SteelbondMatchDirector : MonoBehaviour
+    {
+        public static SteelbondMatchDirector Instance { get; private set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ClearStaticInstance()
+        {
+            Instance = null;
+        }
+
+        [Header("Core System References (Auto-Resolved If Empty)")]
+        public ArenaEnvironmentBuilder ArenaBuilder;
+        public SteelbondRobotFactory RobotFactory;
+        public SteelbondCameraDirector CameraDirector;
+        public KnockdownReplayRecorder ReplayRecorder;
+        public CombatVfxManager VfxManager;
+        public ProceduralCombatAudio CombatAudio;
+        public VoiceCommandManager VoiceManager;
+        public KnockdownRecoveryController KnockdownController;
+        public PitStopRepairController PitStopController;
+        public SteelbondHudAndMenuController HudController;
+
+        [Header("Match Configuration")]
+        public int MaxRounds = 3;
+        public float RoundDurationSeconds = 120f;
+        public float PitStopDurationSeconds = 60f;
+        public float RoundIntroDurationSeconds = 1.6f;
+
+        [Header("Live State")]
+        [SerializeField] private MatchScoreboardState scoreboard = new MatchScoreboardState();
+        [SerializeField] private RobotModelId playerModelId = RobotModelId.IroncladMkIV;
+        [SerializeField] private RobotModelId opponentModelId = RobotModelId.ObsidianRex;
+        [SerializeField] private ArmorInspectMode currentInspectMode = ArmorInspectMode.FullArmor;
+        [SerializeField] private ArenaHazardMode currentHazardMode = ArenaHazardMode.Dry;
+        [SerializeField] private bool isDummyOpponent;
+
+        public RobotRigRefs PlayerRig { get; private set; }
+        public RobotRigRefs OpponentRig { get; private set; }
+        public FighterController PlayerFighter { get; private set; }
+        public FighterController OpponentFighter { get; private set; }
+        public OpponentBoxerAI OpponentAI { get; private set; }
+
+        public MatchScoreboardState Scoreboard => scoreboard;
+        public GameMatchPhase CurrentPhase => scoreboard != null ? scoreboard.Phase : GameMatchPhase.HangarInspect;
+        public RobotModelId PlayerModelId => playerModelId;
+        public RobotModelId OpponentModelId => opponentModelId;
+        public ArmorInspectMode CurrentInspectMode => currentInspectMode;
+        public ArenaHazardMode CurrentHazardMode => currentHazardMode;
+        public bool IsDummyOpponent => isDummyOpponent;
+
+        private Transform _fightersContainer;
+        private Coroutine _phaseCoroutine;
+        private bool _pitStopTriggeredByQuickTest;
+        private bool _matchEnded;
+        private bool _isDualCompareActive;
+        private readonly string[] _hotSwapLabelCache = new string[4];
+
+        public bool IsDualCompareActive => _isDualCompareActive;
+
+        private void Awake()
+        {
+            Instance = this;
+            ResolveAllSystems();
+        }
+
+        private void OnEnable()
+        {
+            ResolveAllSystems();
+            WireHudEvents(true);
+            WireCombatSystemEvents(true);
+        }
+
+        private void OnDisable()
+        {
+            WireHudEvents(false);
+            WireCombatSystemEvents(false);
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        private void Start()
+        {
+            ResolveAllSystems();
+
+            if (ArenaBuilder != null && ArenaBuilder.GeneratedRoot == null)
+            {
+                ArenaBuilder.BuildArena();
+            }
+
+            if (ReplayRecorder != null)
+            {
+                // MatchDirector orchestrates Knockdown -> SlowMoReplay -> KnockdownCount cleanly without double triggers
+                ReplayRecorder.AutoTriggerOnKnockdownEvent = false;
+            }
+
+            EnsureFightersSpawned();
+
+            if (HudController != null)
+            {
+                HudController.BuildUiIfNeeded();
+                HudController.BindVoiceManager(VoiceManager);
+                HudController.SetSelectedPlayerModel(playerModelId);
+                HudController.SetSelectedInspectMode(currentInspectMode);
+                HudController.SetSelectedHazardMode(currentHazardMode);
+                HudController.SetDummyOpponentState(isDummyOpponent);
+            }
+
+            SetHazardMode(currentHazardMode);
+            EnterHangarInspect();
+        }
+
+        private void Update()
+        {
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
+
+            switch (CurrentPhase)
+            {
+                case GameMatchPhase.Fighting:
+                    UpdateFightingRoundClock(dt);
+                    break;
+
+                case GameMatchPhase.KnockdownCount:
+                    PushKnockdownStateToHud();
+                    break;
+
+                case GameMatchPhase.PitStopRepair:
+                    PushPitStopStateToHud();
+                    break;
+            }
+        }
+
+        // =====================================================================
+        // PUBLIC FLOW & QA CONTROL API
+        // =====================================================================
+
+        public void EnterHangarInspect()
+        {
+            CancelPhaseCoroutine();
+            _matchEnded = false;
+            _pitStopTriggeredByQuickTest = false;
+            _isDualCompareActive = false;
+
+            KnockdownController?.CancelKnockdown();
+            if (PitStopController != null && PitStopController.IsActive)
+            {
+                PitStopController.FinishEarly();
+            }
+            ReplayRecorder?.CancelReplay();
+            ReplayRecorder?.StopRecording();
+            VfxManager?.ClearAllPersistentEffects();
+
+            EnsureFightersSpawned();
+
+            // Place Player showcase robot dead-center under hero spotlights; hide Opponent in Hangar
+            if (PlayerRig != null)
+            {
+                PlayerRig.gameObject.SetActive(true);
+                PlayerRig.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                PlayerRig.transform.localScale = Vector3.one;
+                PlayerRig.ResetAllArmorAndVisuals();
+                PlayerRig.SetArmorInspectMode(currentInspectMode);
+            }
+
+            if (PlayerFighter != null)
+            {
+                PlayerFighter.ResetForNewRound(fullReset: true);
+                PlayerFighter.BoxingAnimator?.ResetPoseImmediate();
+                PlayerFighter.IsEnabled = false;
+            }
+
+            if (OpponentFighter != null)
+            {
+                OpponentFighter.ResetForNewRound(fullReset: true);
+                OpponentFighter.BoxingAnimator?.ResetPoseImmediate();
+                OpponentFighter.IsEnabled = false;
+            }
+
+            if (OpponentRig != null)
+            {
+                OpponentRig.ResetAllArmorAndVisuals();
+                OpponentRig.gameObject.SetActive(false);
+            }
+
+            TransitionPhase(GameMatchPhase.HangarInspect);
+
+            if (CameraDirector != null && PlayerRig != null)
+            {
+                CameraDirector.BindFighters(PlayerRig, OpponentRig);
+                CameraDirector.FocusOnGarageInspect(PlayerRig, true);
+                CameraDirector.SetCameraMode(CameraMode.GarageInspect, instant: true);
+            }
+
+            if (HudController != null)
+            {
+                HudController.SetSelectedPlayerModel(playerModelId);
+                HudController.SetSelectedInspectMode(currentInspectMode);
+                HudController.SetSelectedHazardMode(currentHazardMode);
+                HudController.SetDummyOpponentState(isDummyOpponent);
+                HudController.SetDualCompareActive(false);
+            }
+        }
+
+        public void EnterFight()
+        {
+            CancelPhaseCoroutine();
+            _matchEnded = false;
+            _pitStopTriggeredByQuickTest = false;
+            _isDualCompareActive = false;
+            HudController?.SetDualCompareActive(false);
+
+            KnockdownController?.CancelKnockdown();
+            ReplayRecorder?.CancelReplay();
+            VfxManager?.ClearAllPersistentEffects();
+
+            EnsureFightersSpawned();
+
+            // Guarantee rival model on opponent
+            RobotModelId desiredOpp = playerModelId == RobotModelId.IroncladMkIV
+                ? RobotModelId.ObsidianRex
+                : RobotModelId.IroncladMkIV;
+            if (OpponentRig != null && OpponentRig.ModelId != desiredOpp)
+            {
+                opponentModelId = desiredOpp;
+                RebuildFighterModel(OpponentRig, OpponentFighter, desiredOpp, isPlayer: false);
+            }
+
+            // Reset armor inspect mode to full combat armor for both fighters
+            currentInspectMode = ArmorInspectMode.FullArmor;
+            if (PlayerRig != null)
+            {
+                PlayerRig.gameObject.SetActive(true);
+                PlayerRig.ResetAllArmorAndVisuals();
+                PlayerRig.SetArmorInspectMode(ArmorInspectMode.FullArmor);
+            }
+            if (OpponentRig != null)
+            {
+                OpponentRig.gameObject.SetActive(true);
+                OpponentRig.ResetAllArmorAndVisuals();
+                OpponentRig.SetArmorInspectMode(ArmorInspectMode.FullArmor);
+            }
+
+            PositionFightersForRoundStart();
+
+            if (PlayerFighter != null)
+            {
+                PlayerFighter.Initialize(0, PlayerRig, OpponentRig != null ? OpponentRig.transform : null, isPlayerControlled: true);
+                PlayerFighter.ResetForNewRound(fullReset: true);
+                PlayerFighter.IsEnabled = true;
+            }
+            if (OpponentFighter != null)
+            {
+                OpponentFighter.Initialize(1, OpponentRig, PlayerRig != null ? PlayerRig.transform : null, isPlayerControlled: false);
+                OpponentFighter.ResetForNewRound(fullReset: true);
+                OpponentFighter.IsEnabled = true;
+            }
+
+            if (OpponentAI != null)
+            {
+                OpponentAI.Bind(OpponentFighter, PlayerFighter);
+                OpponentAI.SetTrainingDummy(isDummyOpponent);
+            }
+
+            RebindSupportSystems();
+
+            scoreboard = new MatchScoreboardState
+            {
+                CurrentRound = 1,
+                MaxRounds = Mathf.Max(1, MaxRounds),
+                RoundDurationSeconds = RoundDurationSeconds,
+                RoundTimeRemaining = RoundDurationSeconds,
+                Phase = GameMatchPhase.RoundIntro,
+                HazardMode = currentHazardMode,
+                StoppageReason = FightStoppageReason.None,
+                WinnerIndex = -1,
+                StoppageSummary = string.Empty
+            };
+
+            HudController?.UpdateScoreboard(scoreboard);
+            CombatEvents.RaiseRoundChanged(scoreboard.CurrentRound, scoreboard.MaxRounds);
+            CombatEvents.RaiseArenaHazardChanged(currentHazardMode);
+
+            if (CameraDirector != null)
+            {
+                CameraDirector.SetCameraMode(CameraMode.ThirdPersonFighter, instant: false);
+            }
+
+            ReplayRecorder?.BeginRecording(PlayerRig, OpponentRig);
+            _phaseCoroutine = StartCoroutine(RoundIntroSequenceCoroutine(scoreboard.CurrentRound));
+        }
+
+        public void Rematch()
+        {
+            EnterFight();
+        }
+
+        public void SelectPlayerModel(RobotModelId modelId)
+        {
+            playerModelId = modelId;
+            opponentModelId = modelId == RobotModelId.IroncladMkIV
+                ? RobotModelId.ObsidianRex
+                : RobotModelId.IroncladMkIV;
+
+            EnsureFightersSpawned();
+
+            if (PlayerRig != null && PlayerRig.ModelId != playerModelId)
+            {
+                RebuildFighterModel(PlayerRig, PlayerFighter, playerModelId, isPlayer: true);
+                PlayerRig.SetArmorInspectMode(currentInspectMode);
+            }
+
+            if (OpponentRig != null && OpponentRig.ModelId != opponentModelId)
+            {
+                bool wasActive = OpponentRig.gameObject.activeSelf;
+                OpponentRig.gameObject.SetActive(true);
+                RebuildFighterModel(OpponentRig, OpponentFighter, opponentModelId, isPlayer: false);
+                if (!wasActive && CurrentPhase == GameMatchPhase.HangarInspect)
+                {
+                    OpponentRig.gameObject.SetActive(false);
+                }
+            }
+
+            RebindSupportSystems();
+            if (CurrentPhase == GameMatchPhase.HangarInspect)
+            {
+                if (_isDualCompareActive)
+                {
+                    SetDualCompareMode(true);
+                }
+                else if (CameraDirector != null && PlayerRig != null)
+                {
+                    CameraDirector.FocusOnGarageInspect(PlayerRig, true);
+                }
+            }
+
+            HudController?.SetSelectedPlayerModel(playerModelId);
+        }
+
+        public void SetInspectMode(ArmorInspectMode mode)
+        {
+            currentInspectMode = mode;
+            if (PlayerRig != null)
+            {
+                if (RobotFactory != null) RobotFactory.ApplyInspectMode(PlayerRig, mode);
+                else PlayerRig.SetArmorInspectMode(mode);
+            }
+            if (_isDualCompareActive && OpponentRig != null)
+            {
+                if (RobotFactory != null) RobotFactory.ApplyInspectMode(OpponentRig, mode);
+                else OpponentRig.SetArmorInspectMode(mode);
+            }
+            HudController?.SetSelectedInspectMode(mode);
+        }
+
+        public void FocusInspectPreset(string preset)
+        {
+            bool wantsDual = !string.IsNullOrEmpty(preset) &&
+                             preset.IndexOf("dual", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (wantsDual)
+            {
+                SetDualCompareMode(true);
+                return;
+            }
+
+            if (_isDualCompareActive)
+            {
+                SetDualCompareMode(false);
+            }
+            CameraDirector?.FocusInspectPreset(preset);
+        }
+
+        public void SetDualCompareMode(bool active)
+        {
+            if (CurrentPhase != GameMatchPhase.HangarInspect)
+            {
+                EnterHangarInspect();
+            }
+
+            _isDualCompareActive = active;
+            EnsureFightersSpawned();
+
+            if (active)
+            {
+                RobotModelId desiredOpp = playerModelId == RobotModelId.IroncladMkIV
+                    ? RobotModelId.ObsidianRex
+                    : RobotModelId.IroncladMkIV;
+                if (OpponentRig != null && OpponentRig.ModelId != desiredOpp)
+                {
+                    opponentModelId = desiredOpp;
+                    OpponentRig.gameObject.SetActive(true);
+                    RebuildFighterModel(OpponentRig, OpponentFighter, desiredOpp, isPlayer: false);
+                }
+
+                if (PlayerRig != null)
+                {
+                    PlayerRig.gameObject.SetActive(true);
+                    PlayerRig.transform.SetPositionAndRotation(new Vector3(-1.05f, 0f, 0f), Quaternion.Euler(0f, 12f, 0f));
+                    PlayerRig.SetArmorInspectMode(currentInspectMode);
+                }
+                if (OpponentRig != null)
+                {
+                    OpponentRig.gameObject.SetActive(true);
+                    OpponentRig.transform.SetPositionAndRotation(new Vector3(1.05f, 0f, 0f), Quaternion.Euler(0f, -12f, 0f));
+                    OpponentRig.ResetAllArmorAndVisuals();
+                    OpponentRig.SetArmorInspectMode(currentInspectMode);
+                }
+                PlayerFighter?.BoxingAnimator?.ResetPoseImmediate();
+                OpponentFighter?.BoxingAnimator?.ResetPoseImmediate();
+
+                RebindSupportSystems();
+                CameraDirector?.FocusInspectPreset("DualCompare");
+            }
+            else
+            {
+                if (PlayerRig != null)
+                {
+                    PlayerRig.gameObject.SetActive(true);
+                    PlayerRig.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    PlayerRig.SetArmorInspectMode(currentInspectMode);
+                }
+                if (OpponentRig != null)
+                {
+                    OpponentRig.gameObject.SetActive(false);
+                }
+                if (CameraDirector != null && PlayerRig != null)
+                {
+                    CameraDirector.SetDualCompareFocus(false);
+                    CameraDirector.FocusOnGarageInspect(PlayerRig, true);
+                    CameraDirector.FocusInspectPreset("Full");
+                }
+            }
+
+            HudController?.SetDualCompareActive(_isDualCompareActive);
+        }
+
+        public void TriggerHangarShowcaseFlex()
+        {
+            if (CurrentPhase != GameMatchPhase.HangarInspect) return;
+
+            if (PlayerRig != null && PlayerRig.gameObject.activeInHierarchy)
+            {
+                PlayerFighter?.BoxingAnimator?.TriggerHangarShowcaseFlex();
+            }
+
+            if (_isDualCompareActive && OpponentRig != null && OpponentRig.gameObject.activeInHierarchy)
+            {
+                OpponentFighter?.BoxingAnimator?.TriggerHangarShowcaseFlex();
+            }
+        }
+
+        public void SetHazardMode(ArenaHazardMode mode)
+        {
+            currentHazardMode = mode;
+            if (scoreboard != null) scoreboard.HazardMode = mode;
+            ArenaBuilder?.SetHazardMode(mode);
+            VfxManager?.SetArenaHazardVfx(mode);
+            CombatAudio?.SetArenaAmbience(mode);
+            CombatEvents.RaiseArenaHazardChanged(mode);
+            HudController?.SetSelectedHazardMode(mode);
+        }
+
+        public void SetDummyOpponent(bool dummyMode)
+        {
+            isDummyOpponent = dummyMode;
+            if (OpponentAI != null) OpponentAI.SetTrainingDummy(dummyMode);
+            HudController?.SetDummyOpponentState(dummyMode);
+        }
+
+        public void SetCameraMode(CameraMode mode)
+        {
+            CameraDirector?.SetCameraMode(mode, instant: false);
+        }
+
+        public void TriggerTestPitStop()
+        {
+            if (CurrentPhase != GameMatchPhase.Fighting && CurrentPhase != GameMatchPhase.RoundIntro)
+            {
+                return;
+            }
+
+            // Ensure realistic sample limb wear if player triggers F6 before taking hits
+            if (PlayerFighter != null && PlayerFighter.LimbDamage != null && PlayerFighter.CurrentVitals != null)
+            {
+                if (PlayerFighter.CurrentVitals.GetAverageIntegrity01() > 0.92f)
+                {
+                    PlayerFighter.ApplyTestDamage(BodyPartId.LeftArm, 46f);
+                    PlayerFighter.ApplyTestDamage(BodyPartId.TorsoCore, 34f);
+                    PlayerFighter.ApplyTestDamage(BodyPartId.Head, 26f);
+                }
+            }
+
+            _pitStopTriggeredByQuickTest = true;
+            BeginPitStopPhase();
+        }
+
+        public void TriggerTestKnockdown(int targetFighterIndex = 1)
+        {
+            if (CurrentPhase != GameMatchPhase.Fighting) return;
+            FighterController target = targetFighterIndex == 0 ? PlayerFighter : OpponentFighter;
+            target?.ForceTestKnockdown(BodyPartId.Head);
+        }
+
+        public void TriggerTestHeadDamageForCockpit(float damage = 65f)
+        {
+            if (PlayerFighter == null) return;
+            PlayerFighter.ApplyTestDamage(BodyPartId.Head, damage);
+            HudController?.SetCockpitCrackLevel(PlayerFighter.CurrentVitals != null ? PlayerFighter.CurrentVitals.Head.Damage01 : damage / 100f);
+        }
+
+        // =====================================================================
+        // INTERNAL LIFECYCLE & PHASE TRANSITIONS
+        // =====================================================================
+
+        private void TransitionPhase(GameMatchPhase next)
+        {
+            GameMatchPhase prev = scoreboard.Phase;
+            scoreboard.Phase = next;
+
+            PlayerFighter?.SetMatchPhase(next);
+            OpponentFighter?.SetMatchPhase(next);
+            HudController?.SetPhase(next);
+            CombatEvents.RaiseGamePhaseChanged(prev, next);
+        }
+
+        private IEnumerator RoundIntroSequenceCoroutine(int roundNum)
+        {
+            TransitionPhase(GameMatchPhase.RoundIntro);
+            HudController?.ShowRoundIntroBanner(roundNum, scoreboard.MaxRounds, "CHUẨN BỊ CHIẾN ĐẤU!");
+            CombatAudio?.PlayBell(isMatchEnd: false);
+
+            yield return new WaitForSeconds(RoundIntroDurationSeconds * 0.65f);
+            HudController?.ShowRoundIntroBanner(roundNum, scoreboard.MaxRounds, "BẮT ĐẦU!  (FIGHT!)");
+            yield return new WaitForSeconds(RoundIntroDurationSeconds * 0.35f);
+
+            _phaseCoroutine = null;
+            if (!_matchEnded)
+            {
+                TransitionPhase(GameMatchPhase.Fighting);
+            }
+        }
+
+        private void UpdateFightingRoundClock(float dt)
+        {
+            if (_matchEnded) return;
+
+            scoreboard.RoundTimeRemaining = Mathf.Max(0f, scoreboard.RoundTimeRemaining - dt);
+            HudController?.UpdateScoreboard(scoreboard);
+
+            if (scoreboard.RoundTimeRemaining <= 0f)
+            {
+                HandleRoundTimeExpired();
+            }
+        }
+
+        private void HandleRoundTimeExpired()
+        {
+            CombatAudio?.PlayBell(isMatchEnd: false);
+            PlayerFighter?.LimbDamage?.AwardBondXp(35);
+
+            if (scoreboard.CurrentRound < scoreboard.MaxRounds)
+            {
+                _pitStopTriggeredByQuickTest = false;
+                BeginPitStopPhase();
+            }
+            else
+            {
+                int winnerIdx = 0;
+                int pScore = 30;
+                int oScore = 27;
+                string summary = "Hết thời gian thi đấu — Thắng bằng tính điểm giám khảo.";
+
+                if (PlayerFighter != null && OpponentFighter != null)
+                {
+                    LimbDamageController.EvaluateDecisionPoints(
+                        PlayerFighter.LimbDamage,
+                        OpponentFighter.LimbDamage,
+                        out winnerIdx,
+                        out pScore,
+                        out oScore,
+                        out summary);
+                }
+
+                scoreboard.PlayerScore = pScore;
+                scoreboard.OpponentScore = oScore;
+                EndMatch(winnerIdx, FightStoppageReason.DecisionPoints, summary);
+            }
+        }
+
+        private void BeginPitStopPhase()
+        {
+            CancelPhaseCoroutine();
+            KnockdownController?.CancelKnockdown();
+            ReplayRecorder?.CancelReplay();
+            ReplayRecorder?.StopRecording();
+
+            TransitionPhase(GameMatchPhase.PitStopRepair);
+
+            if (CameraDirector != null && PlayerRig != null)
+            {
+                CameraDirector.FocusOnGarageInspect(PlayerRig, true);
+            }
+
+            if (PitStopController != null && PlayerFighter != null)
+            {
+                PitStopController.BeginPitStop(PlayerFighter.LimbDamage, scoreboard.CurrentRound, PitStopDurationSeconds, spareHotSwapParts: 2);
+                PushPitStopStateToHud();
+            }
+        }
+
+        private void HandlePitStopFinished(RepairSessionState completedSession)
+        {
+            if (_matchEnded || CurrentPhase != GameMatchPhase.PitStopRepair) return;
+
+            // Give opponent realistic corner repair between real rounds (within its degraded UFC-5 MaxHealCap)
+            if (!_pitStopTriggeredByQuickTest && OpponentFighter != null && OpponentFighter.LimbDamage != null)
+            {
+                OpponentFighter.LimbDamage.CoolCore(45f);
+                OpponentFighter.LimbDamage.RestorePartIntegrity(BodyPartId.Head, 16f, true);
+                OpponentFighter.LimbDamage.RestorePartIntegrity(BodyPartId.TorsoCore, 18f, true);
+                OpponentFighter.LimbDamage.RestorePartIntegrity(BodyPartId.LeftArm, 15f, true);
+                OpponentFighter.LimbDamage.RestorePartIntegrity(BodyPartId.RightArm, 15f, true);
+                OpponentFighter.LimbDamage.RestorePartIntegrity(BodyPartId.Legs, 15f, true);
+            }
+
+            if (!_pitStopTriggeredByQuickTest)
+            {
+                scoreboard.CurrentRound = Mathf.Min(scoreboard.MaxRounds, scoreboard.CurrentRound + 1);
+                scoreboard.RoundTimeRemaining = scoreboard.RoundDurationSeconds;
+                CombatEvents.RaiseRoundChanged(scoreboard.CurrentRound, scoreboard.MaxRounds);
+            }
+            _pitStopTriggeredByQuickTest = false;
+
+            PositionFightersForRoundStart();
+            PlayerFighter?.ResetForNewRound(fullReset: false);
+            OpponentFighter?.ResetForNewRound(fullReset: false);
+            OpponentAI?.ResetTransientAIState();
+
+            if (CameraDirector != null)
+            {
+                CameraDirector.SetCameraMode(CameraMode.ThirdPersonFighter, instant: false);
+            }
+
+            ReplayRecorder?.BeginRecording(PlayerRig, OpponentRig);
+            HudController?.UpdateScoreboard(scoreboard);
+            _phaseCoroutine = StartCoroutine(RoundIntroSequenceCoroutine(scoreboard.CurrentRound));
+        }
+
+        private void HandleFighterKnockdown(FighterController knockedFighter, BodyPartId causePart, AttackHitInfo hitInfo)
+        {
+            if (_matchEnded || knockedFighter == null) return;
+
+            if (knockedFighter.FighterIndex == 0) scoreboard.PlayerKnockdowns++;
+            else scoreboard.OpponentKnockdowns++;
+
+            VfxManager?.SpawnKnockdownShockwave(knockedFighter.transform.position);
+            CombatAudio?.PlayKnockdownThud(knockedFighter.transform.position);
+
+            if (KnockdownController != null)
+            {
+                KnockdownController.BeginKnockdownSequence(knockedFighter, causePart, hitInfo);
+                // If 4th knockdown immediately caused TKO, match is already ended
+                if (_matchEnded) return;
+            }
+
+            CancelPhaseCoroutine();
+            _phaseCoroutine = StartCoroutine(LaunchKnockdownReplayCoroutine(hitInfo));
+        }
+
+        private IEnumerator LaunchKnockdownReplayCoroutine(AttackHitInfo hitInfo)
+        {
+            // Brief 0.25s fall moment so knockdown motion enters ring buffer cleanly
+            yield return new WaitForSeconds(0.25f);
+            _phaseCoroutine = null;
+
+            if (_matchEnded) yield break;
+
+            if (ReplayRecorder != null && ReplayRecorder.IsRecording)
+            {
+                TransitionPhase(GameMatchPhase.SlowMoReplay);
+                ReplayRecorder.PlayKnockdownReplay(hitInfo, 3.0f, 0.28f, HandleReplayCompleted);
+            }
+            else
+            {
+                HandleReplayCompleted();
+            }
+        }
+
+        private void HandleReplayCompleted()
+        {
+            if (_matchEnded) return;
+
+            if (KnockdownController != null && KnockdownController.IsActive)
+            {
+                TransitionPhase(GameMatchPhase.KnockdownCount);
+                PushKnockdownStateToHud();
+            }
+            else
+            {
+                TransitionPhase(GameMatchPhase.Fighting);
+            }
+        }
+
+        private void HandleKnockdownRecovered(int recoveredFighterIndex, KnockdownRecoveryStyle style)
+        {
+            if (_matchEnded) return;
+
+            // Ensure clean boxing separation on wakeup so robots don't clip into each other
+            if (PlayerRig != null && OpponentRig != null)
+            {
+                Vector3 delta = OpponentRig.transform.position - PlayerRig.transform.position;
+                delta.y = 0f;
+                if (delta.magnitude < 2.1f)
+                {
+                    Vector3 dir = delta.sqrMagnitude > 0.01f ? delta.normalized : Vector3.forward;
+                    Vector3 mid = (PlayerRig.transform.position + OpponentRig.transform.position) * 0.5f;
+                    PlayerRig.transform.position = ClampToRing(mid - dir * 1.15f);
+                    OpponentRig.transform.position = ClampToRing(mid + dir * 1.15f);
+                }
+            }
+
+            TransitionPhase(GameMatchPhase.Fighting);
+        }
+
+        private void HandleFighterStoppage(int loserFighterIndex, FightStoppageReason reason)
+        {
+            if (_matchEnded) return;
+            int winnerIdx = loserFighterIndex == 0 ? 1 : 0;
+            EndMatch(winnerIdx, reason, BuildStoppageSummary(loserFighterIndex, reason));
+        }
+
+        private void EndMatch(int winnerIndex, FightStoppageReason reason, string summary)
+        {
+            if (_matchEnded) return;
+            _matchEnded = true;
+
+            CancelPhaseCoroutine();
+            KnockdownController?.CancelKnockdown();
+            ReplayRecorder?.CancelReplay();
+            ReplayRecorder?.StopRecording();
+
+            scoreboard.WinnerIndex = winnerIndex;
+            scoreboard.StoppageReason = reason;
+            scoreboard.StoppageSummary = summary;
+
+            if (winnerIndex == 0)
+            {
+                PlayerFighter?.LimbDamage?.AwardBondXp(40);
+            }
+
+            CombatAudio?.PlayBell(isMatchEnd: true);
+            CameraDirector?.SetCameraMode(CameraMode.BroadcastTV, instant: false);
+
+            TransitionPhase(GameMatchPhase.MatchResult);
+            CombatEvents.RaiseMatchEnded(winnerIndex, reason, scoreboard.Clone());
+        }
+
+        private void HandleHitLandedForStats(AttackHitInfo hit)
+        {
+            if (hit.WasBlocked) return;
+            if (hit.AttackerIndex == 0) scoreboard.PlayerCleanHits++;
+            else if (hit.AttackerIndex == 1) scoreboard.OpponentCleanHits++;
+        }
+
+        // =====================================================================
+        // HUD TELEMETRY PUSHERS
+        // =====================================================================
+
+        private void PushKnockdownStateToHud()
+        {
+            if (HudController == null || KnockdownController == null) return;
+            HudController.UpdateKnockdownHud(
+                KnockdownController.IsActive,
+                KnockdownController.TargetFighterIndex,
+                Mathf.Max(1, KnockdownController.CurrentCount),
+                KnockdownController.ActiveStyle,
+                KnockdownController.CursorPos01,
+                KnockdownController.SweetSpotMin01,
+                KnockdownController.SweetSpotMax01,
+                KnockdownController.TapsCompleted,
+                KnockdownController.TapsRequired);
+        }
+
+        private void PushPitStopStateToHud()
+        {
+            if (HudController == null || PitStopController == null) return;
+
+            int[] seq = PitStopController.JointSwapSequence;
+            if (seq != null && seq.Length == 4)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    _hotSwapLabelCache[i] = $"{i + 1}. {DirectionToLabel(seq[i])}";
+                }
+            }
+
+            HudController.UpdatePitStopHud(
+                PitStopController.CurrentSession,
+                PlayerFighter != null ? PlayerFighter.CurrentVitals : null,
+                PitStopController.GaugeValue01,
+                PitStopController.TargetBandMin01,
+                PitStopController.TargetBandMax01,
+                PitStopController.StatusHintText,
+                PitStopController.JointSwapStepIndex,
+                _hotSwapLabelCache);
+        }
+
+        private static string DirectionToLabel(int dir)
+        {
+            switch (dir)
+            {
+                case PitStopRepairController.DirUp: return "[W] ▲";
+                case PitStopRepairController.DirRight: return "[D] ▶";
+                case PitStopRepairController.DirDown: return "[S] ▼";
+                case PitStopRepairController.DirLeft: return "[A] ◀";
+                default: return "[W] ▲";
+            }
+        }
+
+        // =====================================================================
+        // FIGHTER SPAWNING & WIRING
+        // =====================================================================
+
+        private void EnsureFightersSpawned()
+        {
+            if (_fightersContainer == null)
+            {
+                var existing = GameObject.Find("SteelbondFighters");
+                _fightersContainer = existing != null ? existing.transform : new GameObject("SteelbondFighters").transform;
+            }
+
+            if (PlayerRig == null)
+            {
+                var existingRigs = FindObjectsByType<RobotRigRefs>();
+                for (int i = 0; i < existingRigs.Length; i++)
+                {
+                    if (existingRigs[i] == null) continue;
+                    if (existingRigs[i].FighterIndex == 0 && PlayerRig == null) PlayerRig = existingRigs[i];
+                    else if (existingRigs[i].FighterIndex == 1 && OpponentRig == null) OpponentRig = existingRigs[i];
+                }
+            }
+
+            IRobotFactory factory = RobotFactory != null ? RobotFactory : ServiceHub.RobotFactory;
+            if (factory == null)
+            {
+                Debug.LogError("[SteelbondMatchDirector] No IRobotFactory found in scene!");
+                return;
+            }
+
+            if (PlayerRig == null)
+            {
+                PlayerRig = factory.BuildRobot(playerModelId, 0, Vector3.zero, Quaternion.identity, _fightersContainer);
+            }
+
+            if (OpponentRig == null)
+            {
+                OpponentRig = factory.BuildRobot(opponentModelId, 1, new Vector3(0f, 0f, 2.0f), Quaternion.Euler(0f, 180f, 0f), _fightersContainer);
+            }
+
+            PlayerFighter = EnsureFighterComponents(PlayerRig, isPlayer: true);
+            OpponentFighter = EnsureFighterComponents(OpponentRig, isPlayer: false);
+
+            OpponentAI = OpponentRig.GetComponent<OpponentBoxerAI>();
+            if (OpponentAI == null) OpponentAI = OpponentRig.gameObject.AddComponent<OpponentBoxerAI>();
+
+            PlayerFighter.Initialize(0, PlayerRig, OpponentRig.transform, isPlayerControlled: true);
+            OpponentFighter.Initialize(1, OpponentRig, PlayerRig.transform, isPlayerControlled: false);
+            OpponentAI.Bind(OpponentFighter, PlayerFighter);
+            OpponentAI.SetTrainingDummy(isDummyOpponent);
+
+            WireFighterEvents(PlayerFighter, true);
+            WireFighterEvents(OpponentFighter, true);
+            RebindSupportSystems();
+        }
+
+        private FighterController EnsureFighterComponents(RobotRigRefs rig, bool isPlayer)
+        {
+            var fc = rig.GetComponent<FighterController>();
+            if (fc == null) fc = rig.gameObject.AddComponent<FighterController>();
+            fc.IsPlayerControlled = isPlayer;
+            return fc;
+        }
+
+        private void RebuildFighterModel(RobotRigRefs rig, FighterController fighter, RobotModelId newModel, bool isPlayer)
+        {
+            IRobotFactory factory = RobotFactory != null ? RobotFactory : ServiceHub.RobotFactory;
+            if (factory == null || rig == null) return;
+
+            factory.RebuildRobotModel(rig, newModel);
+            if (fighter != null)
+            {
+                Transform oppTr = isPlayer
+                    ? (OpponentRig != null ? OpponentRig.transform : null)
+                    : (PlayerRig != null ? PlayerRig.transform : null);
+                fighter.Initialize(isPlayer ? 0 : 1, rig, oppTr, isPlayer);
+            }
+        }
+
+        private void PositionFightersForRoundStart()
+        {
+            if (PlayerRig != null)
+            {
+                PlayerRig.transform.SetPositionAndRotation(new Vector3(0f, 0f, -1.75f), Quaternion.identity);
+            }
+            if (OpponentRig != null)
+            {
+                OpponentRig.transform.SetPositionAndRotation(new Vector3(0f, 0f, 1.75f), Quaternion.Euler(0f, 180f, 0f));
+            }
+        }
+
+        private void RebindSupportSystems()
+        {
+            CameraDirector?.BindFighters(PlayerRig, OpponentRig);
+            VfxManager?.BindFighters(PlayerRig, OpponentRig);
+        }
+
+        private void ResolveAllSystems()
+        {
+            if (ArenaBuilder == null) ArenaBuilder = FindSingle<ArenaEnvironmentBuilder>();
+            if (RobotFactory == null) RobotFactory = FindSingle<SteelbondRobotFactory>();
+            if (CameraDirector == null) CameraDirector = FindSingle<SteelbondCameraDirector>();
+            if (ReplayRecorder == null) ReplayRecorder = FindSingle<KnockdownReplayRecorder>();
+            if (VfxManager == null) VfxManager = FindSingle<CombatVfxManager>();
+            if (CombatAudio == null) CombatAudio = FindSingle<ProceduralCombatAudio>();
+            if (VoiceManager == null) VoiceManager = FindSingle<VoiceCommandManager>();
+            if (KnockdownController == null) KnockdownController = FindSingle<KnockdownRecoveryController>();
+            if (PitStopController == null) PitStopController = FindSingle<PitStopRepairController>();
+            if (HudController == null) HudController = FindSingle<SteelbondHudAndMenuController>();
+        }
+
+        private static T FindSingle<T>() where T : UnityEngine.Object
+        {
+            var list = FindObjectsByType<T>();
+            return (list != null && list.Length > 0) ? list[0] : null;
+        }
+
+        private void WireFighterEvents(FighterController fighter, bool subscribe)
+        {
+            if (fighter == null) return;
+            fighter.OnKnockdownTriggered -= HandleFighterKnockdown;
+            fighter.OnStoppageTriggered -= HandleFighterStoppage;
+            if (subscribe)
+            {
+                fighter.OnKnockdownTriggered += HandleFighterKnockdown;
+                fighter.OnStoppageTriggered += HandleFighterStoppage;
+            }
+        }
+
+        private void WireCombatSystemEvents(bool subscribe)
+        {
+            CombatEvents.OnHitLanded -= HandleHitLandedForStats;
+            if (subscribe) CombatEvents.OnHitLanded += HandleHitLandedForStats;
+
+            if (KnockdownController != null)
+            {
+                KnockdownController.OnRecoverySucceeded -= HandleKnockdownRecovered;
+                KnockdownController.OnRecoveryFailedStoppage -= HandleFighterStoppage;
+                if (subscribe)
+                {
+                    KnockdownController.OnRecoverySucceeded += HandleKnockdownRecovered;
+                    KnockdownController.OnRecoveryFailedStoppage += HandleFighterStoppage;
+                }
+            }
+
+            if (PitStopController != null)
+            {
+                PitStopController.OnSessionFinished -= HandlePitStopFinished;
+                if (subscribe)
+                {
+                    PitStopController.OnSessionFinished += HandlePitStopFinished;
+                }
+            }
+        }
+
+        private void WireHudEvents(bool subscribe)
+        {
+            if (HudController == null) return;
+
+            HudController.OnPlayerModelSelected -= SelectPlayerModel;
+            HudController.OnInspectModeSelected -= SetInspectMode;
+            HudController.OnCameraInspectPresetSelected -= FocusInspectPreset;
+            HudController.OnDualCompareToggled -= SetDualCompareMode;
+            HudController.OnHangarShowcaseFlexClicked -= TriggerHangarShowcaseFlex;
+            HudController.OnHazardModeSelected -= SetHazardMode;
+            HudController.OnDummyModeToggled -= SetDummyOpponent;
+            HudController.OnStartFightClicked -= EnterFight;
+            HudController.OnCameraModeSelected -= SetCameraMode;
+            HudController.OnSkipReplayClicked -= HandleUiSkipReplay;
+            HudController.OnKnockdownTapClicked -= HandleUiKnockdownTap;
+            HudController.OnPitStopPartSelected -= HandleUiPitStopPartSelected;
+            HudController.OnPitStopStartMinigameClicked -= HandleUiPitStopStartMinigame;
+            HudController.OnPitStopMinigameHoldChanged -= HandleUiPitStopHoldChanged;
+            HudController.OnPitStopMinigamePulseClicked -= HandleUiPitStopPulse;
+            HudController.OnPitStopHotSwapDirClicked -= HandleUiPitStopHotSwapSlotClicked;
+            HudController.OnPitStopCalibrationClicked -= HandleUiPitStopCalibration;
+            HudController.OnPitStopQuickCoolClicked -= HandleUiPitStopQuickCool;
+            HudController.OnPitStopFinishEarlyClicked -= HandleUiPitStopFinishEarly;
+            HudController.OnRematchClicked -= Rematch;
+            HudController.OnReturnToHangarClicked -= EnterHangarInspect;
+            HudController.OnQuickTestPitStopClicked -= TriggerTestPitStop;
+            HudController.OnQuickTestKnockdownClicked -= HandleUiQuickKnockdown;
+
+            if (!subscribe) return;
+
+            HudController.OnPlayerModelSelected += SelectPlayerModel;
+            HudController.OnInspectModeSelected += SetInspectMode;
+            HudController.OnCameraInspectPresetSelected += FocusInspectPreset;
+            HudController.OnDualCompareToggled += SetDualCompareMode;
+            HudController.OnHangarShowcaseFlexClicked += TriggerHangarShowcaseFlex;
+            HudController.OnHazardModeSelected += SetHazardMode;
+            HudController.OnDummyModeToggled += SetDummyOpponent;
+            HudController.OnStartFightClicked += EnterFight;
+            HudController.OnCameraModeSelected += SetCameraMode;
+            HudController.OnSkipReplayClicked += HandleUiSkipReplay;
+            HudController.OnKnockdownTapClicked += HandleUiKnockdownTap;
+            HudController.OnPitStopPartSelected += HandleUiPitStopPartSelected;
+            HudController.OnPitStopStartMinigameClicked += HandleUiPitStopStartMinigame;
+            HudController.OnPitStopMinigameHoldChanged += HandleUiPitStopHoldChanged;
+            HudController.OnPitStopMinigamePulseClicked += HandleUiPitStopPulse;
+            HudController.OnPitStopHotSwapDirClicked += HandleUiPitStopHotSwapSlotClicked;
+            HudController.OnPitStopCalibrationClicked += HandleUiPitStopCalibration;
+            HudController.OnPitStopQuickCoolClicked += HandleUiPitStopQuickCool;
+            HudController.OnPitStopFinishEarlyClicked += HandleUiPitStopFinishEarly;
+            HudController.OnRematchClicked += Rematch;
+            HudController.OnReturnToHangarClicked += EnterHangarInspect;
+            HudController.OnQuickTestPitStopClicked += TriggerTestPitStop;
+            HudController.OnQuickTestKnockdownClicked += HandleUiQuickKnockdown;
+        }
+
+        private void HandleUiSkipReplay() => ReplayRecorder?.SkipReplay();
+        private void HandleUiKnockdownTap() => KnockdownController?.SubmitRecoveryTap();
+        private void HandleUiPitStopPartSelected(BodyPartId part) => PitStopController?.SelectPart(part, false);
+        private void HandleUiPitStopStartMinigame() => PitStopController?.StartMinigameForSelectedPart();
+        private void HandleUiPitStopHoldChanged(bool held) => PitStopController?.SetMinigameHoldInput(held);
+        private void HandleUiPitStopPulse() => PitStopController?.SubmitMinigameAction();
+        private void HandleUiPitStopCalibration() => PitStopController?.SubmitCalibrationPulse();
+        private void HandleUiPitStopQuickCool() => PitStopController?.TriggerQuickCool();
+        private void HandleUiPitStopFinishEarly() => PitStopController?.FinishEarly();
+        private void HandleUiQuickKnockdown() => TriggerTestKnockdown(1);
+
+        private void HandleUiPitStopHotSwapSlotClicked(int slotIdx)
+        {
+            if (PitStopController == null) return;
+            int[] seq = PitStopController.JointSwapSequence;
+            if (seq != null && slotIdx >= 0 && slotIdx < seq.Length)
+            {
+                PitStopController.SubmitDirectionalInput(seq[slotIdx]);
+            }
+        }
+
+        private void CancelPhaseCoroutine()
+        {
+            if (_phaseCoroutine != null)
+            {
+                StopCoroutine(_phaseCoroutine);
+                _phaseCoroutine = null;
+            }
+        }
+
+        private static Vector3 ClampToRing(Vector3 pos)
+        {
+            pos.x = Mathf.Clamp(pos.x, -3.65f, 3.65f);
+            pos.z = Mathf.Clamp(pos.z, -3.65f, 3.65f);
+            pos.y = 0f;
+            return pos;
+        }
+
+        private string BuildStoppageSummary(int loserFighterIndex, FightStoppageReason reason)
+        {
+            string loserName = loserFighterIndex == 0
+                ? (PlayerRig != null ? PlayerRig.DisplayName : "IRONCLAD MK-IV")
+                : (OpponentRig != null ? OpponentRig.DisplayName : "OBSIDIAN REX");
+
+            switch (reason)
+            {
+                case FightStoppageReason.CoreOverheatKO:
+                    return $"Lò phản ứng của {loserName} quá nhiệt 100% — Ngắt khẩn cấp (Thermal Shutdown)!";
+                case FightStoppageReason.HeadOverloadKO:
+                    return $"Cảm biến đầu của {loserName} bị phá hủy — Mất tín hiệu điều khiển HLV!";
+                case FightStoppageReason.LegFailureTenCount:
+                    return $"{loserName} không thể gượng dậy trước tiếng đếm 10 của trọng tài!";
+                case FightStoppageReason.TechnicalInspectionTKO:
+                    return $"Trọng tài kỹ thuật dừng trận do {loserName} vượt giới hạn hư hại/knockdown an toàn!";
+                default:
+                    return $"Trận đấu kết thúc sau {scoreboard.CurrentRound} hiệp.";
+            }
+        }
+    }
+}

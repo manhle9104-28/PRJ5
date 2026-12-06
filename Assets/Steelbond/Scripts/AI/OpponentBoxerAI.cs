@@ -1,0 +1,452 @@
+using UnityEngine;
+using Steelbond.Core;
+using Steelbond.Combat;
+
+namespace Steelbond.AI
+{
+    public enum AIDifficultyProfile
+    {
+        Rookie = 0,
+        Contender = 1,
+        Champion = 2
+    }
+
+    /// <summary>
+    /// Tactical heavyweight boxer AI driving an opponent FighterController:
+    /// - Dynamic boxing footwork (approaches pocket, circles left/right, retreats when CoreHeat > 75 or low stamina)
+    /// - Guard reading (punishes HighGuard with BodyRip, punishes LowGuard with Head combos)
+    /// - Fair heavy telegraphs before OverdriveHaymaker / Uppercut so player can read & slip
+    /// - Limb self-preservation (protects damaged Head/TorsoCore, favors healthier punching arm)
+    /// - Live toggleable IsTrainingDummy mode for free sparring & armor/voice combo testing
+    /// </summary>
+    [DisallowMultipleComponent]
+    public class OpponentBoxerAI : MonoBehaviour
+    {
+        [Header("References")]
+        [SerializeField] private FighterController selfFighter;
+        [SerializeField] private FighterController targetFighter;
+
+        [Header("Mode & Difficulty")]
+        [SerializeField] private bool isTrainingDummy;
+        [SerializeField] private AIDifficultyProfile difficulty = AIDifficultyProfile.Contender;
+
+        [Header("Range & Rhythm Tuning")]
+        [SerializeField] private float preferredPocketDistance = 1.92f;
+        [SerializeField] private float retreatDistance = 2.95f;
+        [SerializeField] private float overheatRetreatThreshold = 75f;
+
+        private float _decisionTimer;
+        private float _strafeDirection = 1f;
+        private float _strafeSwitchTimer;
+        private float _guardHoldTimer;
+        private float _heavyTelegraphPauseTimer;
+        private AttackType _telegraphedHeavyAttack;
+        private BodyPartId _telegraphedTargetPart;
+        private bool _hasTelegraphedHeavy;
+        private bool _isCoolingRetreat;
+        private float _dummyGuardTimer;
+
+        public bool IsTrainingDummy
+        {
+            get => isTrainingDummy;
+            set => SetTrainingDummy(value);
+        }
+
+        public AIDifficultyProfile Difficulty
+        {
+            get => difficulty;
+            set => difficulty = value;
+        }
+
+        public FighterController SelfFighter => selfFighter;
+        public FighterController TargetFighter => targetFighter;
+
+        private void Awake()
+        {
+            if (selfFighter == null)
+            {
+                selfFighter = GetComponent<FighterController>();
+            }
+        }
+
+        private void Start()
+        {
+            ResolveFighters();
+            _strafeSwitchTimer = Random.Range(1.4f, 2.8f);
+            _decisionTimer = Random.Range(0.45f, 0.90f);
+        }
+
+        public void Bind(FighterController self, FighterController target)
+        {
+            selfFighter = self != null ? self : GetComponent<FighterController>();
+            targetFighter = target;
+            ResetTransientAIState();
+        }
+
+        public void SetTrainingDummy(bool dummyMode)
+        {
+            isTrainingDummy = dummyMode;
+            ResetTransientAIState();
+            if (selfFighter != null)
+            {
+                selfFighter.SetAIMoveInput(Vector2.zero);
+                selfFighter.SetGuard(GuardState.None);
+            }
+        }
+
+        public void ResetTransientAIState()
+        {
+            _hasTelegraphedHeavy = false;
+            _heavyTelegraphPauseTimer = 0f;
+            _guardHoldTimer = 0f;
+            _isCoolingRetreat = false;
+            _decisionTimer = 0.55f;
+            _dummyGuardTimer = 2.5f;
+        }
+
+        private void Update()
+        {
+            ResolveFighters();
+            if (selfFighter == null || selfFighter.IsPlayerControlled) return;
+
+            if (!selfFighter.IsEnabled ||
+                selfFighter.CurrentPhase != GameMatchPhase.Fighting ||
+                selfFighter.IsKnockedDown ||
+                targetFighter == null ||
+                targetFighter.IsKnockedDown)
+            {
+                selfFighter.SetAIMoveInput(Vector2.zero);
+                if (!selfFighter.IsKnockedDown)
+                {
+                    selfFighter.SetGuard(GuardState.None);
+                }
+                return;
+            }
+
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
+
+            if (isTrainingDummy)
+            {
+                UpdateTrainingDummy(dt);
+                return;
+            }
+
+            UpdateHeavyweightBoxerAI(dt);
+        }
+
+        // ------------------------------------------------------------------
+        // Training Dummy Mode (Safe Sparring & Combo Practice)
+        // ------------------------------------------------------------------
+
+        private void UpdateTrainingDummy(float dt)
+        {
+            float dist = HorizontalDistance(selfFighter.transform.position, targetFighter.transform.position);
+            Vector2 move = Vector2.zero;
+
+            // Gently step into comfortable striking range if player backs way across the ring
+            if (dist > 3.1f)
+            {
+                move.y = 0.35f;
+            }
+            selfFighter.SetAIMoveInput(move);
+
+            // Occasionally raise High/Low guard briefly so player can practice breaking guards
+            _dummyGuardTimer -= dt;
+            if (_dummyGuardTimer <= 0f)
+            {
+                if (selfFighter.CurrentGuard == GuardState.None)
+                {
+                    _dummyGuardTimer = Random.Range(1.4f, 2.2f);
+                    selfFighter.SetGuard(Random.value > 0.45f ? GuardState.HighGuard : GuardState.LowGuard);
+                }
+                else
+                {
+                    _dummyGuardTimer = Random.Range(3.0f, 4.5f);
+                    selfFighter.SetGuard(GuardState.None);
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Active Heavyweight Boxer AI
+        // ------------------------------------------------------------------
+
+        private void UpdateHeavyweightBoxerAI(float dt)
+        {
+            RobotVitalsSnapshot myVitals = selfFighter.CurrentVitals;
+            RobotVitalsSnapshot playerVitals = targetFighter.CurrentVitals;
+            if (myVitals == null || playerVitals == null) return;
+
+            float dist = HorizontalDistance(selfFighter.transform.position, targetFighter.transform.position);
+
+            // 1. Fair Heavy Telegraph Commit Window
+            if (_hasTelegraphedHeavy)
+            {
+                selfFighter.SetAIMoveInput(new Vector2(0f, dist > preferredPocketDistance ? 0.4f : 0f));
+                _heavyTelegraphPauseTimer -= dt;
+                if (_heavyTelegraphPauseTimer <= 0f)
+                {
+                    _hasTelegraphedHeavy = false;
+                    selfFighter.SetGuard(GuardState.None);
+                    selfFighter.QueueAttack(_telegraphedHeavyAttack, _telegraphedTargetPart);
+                    _decisionTimer = GetPostComboCooldown();
+                }
+                return;
+            }
+
+            // 2. Thermal & Stamina Management (Back off cleanly when CoreHeat > 75!)
+            if (myVitals.CoreHeat >= overheatRetreatThreshold || myVitals.Stamina < 18f)
+            {
+                _isCoolingRetreat = true;
+            }
+            else if (_isCoolingRetreat && myVitals.CoreHeat <= 48f && myVitals.Stamina >= 45f)
+            {
+                _isCoolingRetreat = false;
+            }
+
+            // 3. Periodic Lateral Strafe Direction Shifts
+            _strafeSwitchTimer -= dt;
+            if (_strafeSwitchTimer <= 0f)
+            {
+                _strafeSwitchTimer = Random.Range(1.2f, 2.7f);
+                _strafeDirection = Random.value > 0.5f ? 1f : -1f;
+            }
+
+            // 4. Reactive Defense against Incoming Player Attacks
+            if (_guardHoldTimer > 0f)
+            {
+                _guardHoldTimer -= dt;
+                if (_guardHoldTimer <= 0f)
+                {
+                    selfFighter.SetGuard(GuardState.None);
+                }
+            }
+            else if (targetFighter.IsAttacking && targetFighter.CurrentAttackPhase == AttackMotionPhase.Telegraph && dist < 2.65f)
+            {
+                TryReactDefensivelyToPlayer(myVitals);
+            }
+
+            // 5. Footwork & Pocket Positioning
+            Vector2 moveInput = Vector2.zero;
+            if (_isCoolingRetreat)
+            {
+                // Retreat to safe venting distance and guard vulnerable limbs
+                if (dist < retreatDistance)
+                {
+                    moveInput.y = -0.85f;
+                }
+                moveInput.x = _strafeDirection * 0.65f;
+
+                if (_guardHoldTimer <= 0f)
+                {
+                    GuardState protectGuard = myVitals.TorsoCore.CurrentIntegrity < myVitals.Head.CurrentIntegrity
+                        ? GuardState.LowGuard
+                        : GuardState.HighGuard;
+                    selfFighter.SetGuard(protectGuard);
+                    _guardHoldTimer = 0.75f;
+                }
+
+                selfFighter.SetAIMoveInput(moveInput);
+                return;
+            }
+
+            if (dist > preferredPocketDistance + 0.25f)
+            {
+                moveInput.y = 0.90f;
+                moveInput.x = _strafeDirection * 0.35f;
+            }
+            else if (dist < preferredPocketDistance - 0.32f)
+            {
+                moveInput.y = -0.35f;
+                moveInput.x = _strafeDirection * 0.75f;
+            }
+            else
+            {
+                // Inside boxing pocket: crisp lateral circling
+                moveInput.y = 0.10f;
+                moveInput.x = _strafeDirection * 0.60f;
+            }
+            selfFighter.SetAIMoveInput(moveInput);
+
+            // 6. Offensive Combo & Guard-Reading Decision Clock
+            _decisionTimer -= dt;
+            if (_decisionTimer > 0f || selfFighter.IsAttacking) return;
+
+            if (dist <= 2.38f)
+            {
+                ChooseAndLaunchOffense(myVitals, playerVitals);
+            }
+            else
+            {
+                // Keep pressure moving inward
+                _decisionTimer = 0.25f;
+            }
+        }
+
+        private void TryReactDefensivelyToPlayer(RobotVitalsSnapshot myVitals)
+        {
+            float defenseChance = difficulty == AIDifficultyProfile.Champion ? 0.58f
+                : (difficulty == AIDifficultyProfile.Contender ? 0.38f : 0.20f);
+
+            // Defend more carefully when Head or TorsoCore is damaged
+            if (myVitals.Head.CurrentIntegrity < 45f || myVitals.TorsoCore.CurrentIntegrity < 45f)
+            {
+                defenseChance += 0.18f;
+            }
+
+            if (Random.value > defenseChance) return;
+
+            AttackType incoming = targetFighter.CurrentAttackType;
+            bool incomingIsLow = incoming == AttackType.BodyRip;
+
+            // Occasional slip against heavy punches on Contender/Champion
+            float slipChance = difficulty == AIDifficultyProfile.Champion ? 0.28f
+                : (difficulty == AIDifficultyProfile.Contender ? 0.14f : 0.04f);
+            if (!incomingIsLow && myVitals.Legs.CurrentIntegrity > 45f && Random.value < slipChance)
+            {
+                selfFighter.SetGuard(Random.value > 0.5f ? GuardState.SlipLeft : GuardState.SlipRight);
+                return;
+            }
+
+            GuardState desiredGuard = incomingIsLow ? GuardState.LowGuard : GuardState.HighGuard;
+            selfFighter.SetGuard(desiredGuard);
+            _guardHoldTimer = Random.Range(0.45f, 0.85f);
+        }
+
+        private void ChooseAndLaunchOffense(RobotVitalsSnapshot myVitals, RobotVitalsSnapshot playerVitals)
+        {
+            selfFighter.SetGuard(GuardState.None);
+
+            GuardState playerGuard = targetFighter.CurrentGuard;
+            bool leftArmWeak = myVitals.LeftArm.CurrentIntegrity < 22f;
+            bool rightArmWeak = myVitals.RightArm.CurrentIntegrity < 22f;
+            bool onOilWithWeakLegs = selfFighter.CurrentHazard == ArenaHazardMode.OilSlick && myVitals.Legs.CurrentIntegrity < 45f;
+
+            // Read Player's Guard:
+            // - If player holds HighGuard -> rip TorsoCore / Legs!
+            if (playerGuard == GuardState.HighGuard)
+            {
+                if (!leftArmWeak)
+                {
+                    selfFighter.QueueAttack(AttackType.BodyRip, BodyPartId.TorsoCore);
+                    if (Random.value < 0.55f && !rightArmWeak)
+                    {
+                        selfFighter.QueueAttack(AttackType.RightHook, BodyPartId.Head);
+                    }
+                }
+                else
+                {
+                    selfFighter.QueueAttack(AttackType.RightCross, BodyPartId.TorsoCore);
+                }
+                _decisionTimer = GetPostComboCooldown();
+                return;
+            }
+
+            // - If player holds LowGuard -> punish Head directly!
+            if (playerGuard == GuardState.LowGuard)
+            {
+                if (!rightArmWeak && Random.value < 0.45f)
+                {
+                    BeginFairHeavyTelegraph(AttackType.Uppercut, BodyPartId.Head, 0.30f);
+                }
+                else
+                {
+                    selfFighter.QueueAttack(AttackType.LeftJab, BodyPartId.Head);
+                    if (!rightArmWeak) selfFighter.QueueAttack(AttackType.RightCross, BodyPartId.Head);
+                    _decisionTimer = GetPostComboCooldown();
+                }
+                return;
+            }
+
+            // - Open exchange: mix jabs, crosses, body rips, hooks, and fairly telegraphed Overdrive Haymaker!
+            float roll = Random.value;
+
+            // Telegraphed Overdrive Haymaker when charged & footing is safe
+            if (!onOilWithWeakLegs && !rightArmWeak && myVitals.OverdriveCharge >= 60f && myVitals.CoreHeat < 62f && roll < 0.22f)
+            {
+                BodyPartId target = playerVitals.TorsoCore.CurrentIntegrity < playerVitals.Head.CurrentIntegrity
+                    ? BodyPartId.TorsoCore
+                    : BodyPartId.Head;
+                BeginFairHeavyTelegraph(AttackType.OverdriveHaymaker, target, 0.38f);
+                return;
+            }
+
+            // Classic 1-2 Jab -> Cross (or Jab -> Cross -> Hook)
+            if (roll < 0.48f)
+            {
+                if (!leftArmWeak) selfFighter.QueueAttack(AttackType.LeftJab, BodyPartId.Head);
+                if (!rightArmWeak) selfFighter.QueueAttack(AttackType.RightCross, BodyPartId.Head);
+                if (difficulty != AIDifficultyProfile.Rookie && !leftArmWeak && Random.value < 0.40f)
+                {
+                    selfFighter.QueueAttack(AttackType.LeftHook, BodyPartId.RightArm);
+                }
+            }
+            // Body-Head Mixup: BodyRip -> RightHook
+            else if (roll < 0.76f)
+            {
+                BodyPartId lowTarget = playerVitals.Legs.CurrentIntegrity < 50f ? BodyPartId.Legs : BodyPartId.TorsoCore;
+                selfFighter.QueueAttack(AttackType.BodyRip, lowTarget);
+                if (!rightArmWeak && Random.value < 0.65f)
+                {
+                    selfFighter.QueueAttack(AttackType.RightHook, BodyPartId.Head);
+                }
+            }
+            // Fairly Telegraphed Uppercut
+            else if (!onOilWithWeakLegs && !rightArmWeak && roll < 0.90f)
+            {
+                BeginFairHeavyTelegraph(AttackType.Uppercut, BodyPartId.Head, 0.30f);
+                return;
+            }
+            // Quick limb-targeting check jab
+            else
+            {
+                AttackType strike = rightArmWeak ? AttackType.LeftHook : AttackType.RightHook;
+                BodyPartId limbTarget = playerVitals.RightArm.CurrentIntegrity < 60f ? BodyPartId.RightArm : BodyPartId.Head;
+                selfFighter.QueueAttack(strike, limbTarget);
+            }
+
+            _decisionTimer = GetPostComboCooldown();
+        }
+
+        private void BeginFairHeavyTelegraph(AttackType heavyAttack, BodyPartId targetPart, float pauseSeconds)
+        {
+            _hasTelegraphedHeavy = true;
+            _telegraphedHeavyAttack = heavyAttack;
+            _telegraphedTargetPart = targetPart;
+            _heavyTelegraphPauseTimer = pauseSeconds;
+            // Brief coiled guard visual tell before unleashing heavy blow
+            selfFighter.SetGuard(GuardState.HighGuard);
+        }
+
+        private float GetPostComboCooldown()
+        {
+            switch (difficulty)
+            {
+                case AIDifficultyProfile.Rookie: return Random.Range(1.25f, 1.95f);
+                case AIDifficultyProfile.Champion: return Random.Range(0.55f, 1.05f);
+                case AIDifficultyProfile.Contender:
+                default: return Random.Range(0.82f, 1.42f);
+            }
+        }
+
+        private void ResolveFighters()
+        {
+            if (selfFighter == null)
+            {
+                selfFighter = GetComponent<FighterController>();
+            }
+            if (targetFighter == null && selfFighter != null)
+            {
+                targetFighter = selfFighter.Opponent;
+            }
+        }
+
+        private static float HorizontalDistance(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x;
+            float dz = a.z - b.z;
+            return Mathf.Sqrt(dx * dx + dz * dz);
+        }
+    }
+}
