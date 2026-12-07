@@ -869,11 +869,11 @@ namespace Steelbond.Arena
                 _mainFillLight.type = LightType.Directional;
             }
 
-            // Modern URP Key Directional Light: 40° pitch / -35° yaw, 5200K warm-white, Soft Shadows 0.85, URP pipeline bias
+            // Balanced supporting Directional Light (soft 4096 diagonal shadows without washing out 3-point rim contrast)
             _mainFillLight.color = Color.white;
             _mainFillLight.useColorTemperature = true;
             _mainFillLight.colorTemperature = 5200f;
-            _mainFillLight.intensity = 1.22f;
+            _mainFillLight.intensity = 0.65f;
             _mainFillLight.shadows = LightShadows.Soft;
             _mainFillLight.shadowStrength = 0.85f;
             _mainFillLight.transform.rotation = Quaternion.Euler(40f, -35f, 0f);
@@ -881,78 +881,41 @@ namespace Steelbond.Arena
             if (urpLightData == null) urpLightData = _mainFillLight.gameObject.AddComponent<UniversalAdditionalLightData>();
             urpLightData.usePipelineSettings = true;
 
-            // 1. Overhead Warm-Neutral Key Spotlights (balanced cleanly with 5200K directional key — zero glare blowout!)
-            Vector3[] warmSpotPositions =
-            {
-                new Vector3(0f, 7.25f, -1.8f),
-                new Vector3(0f, 7.25f,  2.0f)
-            };
-            for (int i = 0; i < warmSpotPositions.Length; i++)
-            {
-                var spot = CreateSpotLight(
-                    $"OverheadSodiumKey_{i}", group,
-                    warmSpotPositions[i], new Vector3(0f, 0.9f, 0f),
-                    new Color(1.0f, 0.89f, 0.76f, 1f),
-                    intensity: i == 0 ? 74f : 62f,
-                    range: 17f,
-                    spotAngle: 64f,
-                    innerAngle: 32f,
-                    shadows: i == 0 ? LightShadows.Soft : LightShadows.None);
-                _warmKeySpots.Add(spot);
+            // 1. 3-Point Arena Rim Lighting (reuse persistent scene lights if present, else create cleanly)
+            Vector3 keyPos = new Vector3(2.45f, 6.45f, 4.60f);
+            Vector3 keyTarget = new Vector3(0f, 1.20f, 0f);
+            var keySpot = FindOrCreateNamedSpot("Atom_KeySpotLight", group, keyPos, keyTarget,
+                Color.white, intensity: 165f, range: 18f, spotAngle: 56f, innerAngle: 32f, shadows: LightShadows.Soft,
+                useColorTemp: true, colorTempK: 6000f);
+            _warmKeySpots.Add(keySpot);
 
-                CreateDualLayerVolumetricShaft($"WarmGodRay_{i}", group, warmSpotPositions[i], new Vector3(0f, -0.2f, 0f),
-                    _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.82f);
-            }
+            // Subtle overhead warm volumetric shafts for industrial stadium depth
+            CreateDualLayerVolumetricShaft("WarmGodRay_0", group, new Vector3(0f, 7.25f, -1.8f), new Vector3(0f, -0.2f, 0f),
+                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.78f);
+            CreateDualLayerVolumetricShaft("WarmGodRay_1", group, new Vector3(0f, 7.25f, 2.0f), new Vector3(0f, -0.2f, 0f),
+                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.72f);
 
-            // Angled corner god-ray beams cutting diagonally from truss floodlights onto the ring
-            CreateDualLayerVolumetricShaft("WarmCornerGodRay_A", group, new Vector3(-4.2f, 7.1f, -4.2f), new Vector3(-0.6f, -0.2f, -0.6f),
-                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.62f);
-            CreateDualLayerVolumetricShaft("WarmCornerGodRay_B", group, new Vector3( 4.2f, 7.1f,  4.2f), new Vector3( 0.6f, -0.2f,  0.6f),
-                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.62f);
+            // 2. Rim Light 1 (Back-Left Cool Cyan-Blue #2AA8FF) + Rim Light 2 (Back-Right Warm Amber-Orange #FF7E24)
+            Vector3 rimBluePos = new Vector3(-4.4f, 4.4f, -4.6f);
+            var rimBlue = FindOrCreateNamedSpot("Atom_RimBlueLight", group, rimBluePos, new Vector3(0f, 1.35f, 0f),
+                new Color(0.165f, 0.659f, 1.0f, 1f), intensity: 195f, range: 19f, spotAngle: 58f, innerAngle: 28f, shadows: LightShadows.None,
+                useColorTemp: false, colorTempK: 6500f);
+            _cyanRimSpots.Add(rimBlue);
+            CreateDualLayerVolumetricShaft("CyanGodRay_0", group, rimBluePos, new Vector3(0f, 0.45f, 0f),
+                _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.74f);
 
-            // 2. Cool Electric-Blue Rim Spotlights (#2AB4FF) carving obsidian carbon & silver titanium silhouettes
-            Vector3[] cyanRimPositions =
-            {
-                new Vector3(-6.2f, 6.2f, -5.8f),
-                new Vector3( 6.2f, 6.2f,  5.8f)
-            };
-            for (int i = 0; i < cyanRimPositions.Length; i++)
-            {
-                var rim = CreateSpotLight(
-                    $"CyanRimSpotlight_{i}", group,
-                    cyanRimPositions[i], new Vector3(0f, 1.25f, 0f),
-                    new Color(0.18f, 0.72f, 1.0f, 1f),
-                    intensity: 145f,
-                    range: 20f,
-                    spotAngle: 62f,
-                    innerAngle: 28f,
-                    shadows: LightShadows.None);
-                _cyanRimSpots.Add(rim);
+            Vector3 rimOrangePos = new Vector3(4.4f, 4.2f, -4.6f);
+            var rimOrange = FindOrCreateNamedSpot("Atom_RimOrangeLight", group, rimOrangePos, new Vector3(0f, 1.35f, 0f),
+                new Color(1.0f, 0.494f, 0.141f, 1f), intensity: 185f, range: 19f, spotAngle: 58f, innerAngle: 28f, shadows: LightShadows.None,
+                useColorTemp: false, colorTempK: 3200f);
+            _amberCornerLights.Add(rimOrange);
+            CreateDualLayerVolumetricShaft("WarmCornerGodRay_B", group, rimOrangePos, new Vector3(0f, 0.35f, 0f),
+                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.64f);
 
-                CreateDualLayerVolumetricShaft($"CyanGodRay_{i}", group, cyanRimPositions[i], new Vector3(0f, 0.35f, 0f),
-                    _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.78f);
-            }
-
-            // 3. Two Warm Amber Low Corner Uplights + Two Cool Blue Upper-Deck Stadium Wash Lights (stays cleanly within URP 8-light budget!)
-            float ul = 4.65f;
-            Vector3[] amberPositions =
-            {
-                new Vector3(-ul, 1.35f, -ul),
-                new Vector3( ul, 1.35f,  ul)
-            };
-            for (int i = 0; i < amberPositions.Length; i++)
-            {
-                var uplight = CreateSpotLight(
-                    $"AmberCornerUplight_{i}", group,
-                    amberPositions[i], new Vector3(0f, 1.05f, 0f),
-                    new Color(1.0f, 0.56f, 0.16f, 1f),
-                    intensity: 42f,
-                    range: 13f,
-                    spotAngle: 82f,
-                    innerAngle: 36f,
-                    shadows: LightShadows.None);
-                _amberCornerLights.Add(uplight);
-            }
+            // Subtle front-side cool fill rim for combat readability when fighters rotate 180 deg
+            var frontRim = CreateSpotLight("FrontBalanceFillSpot", group, new Vector3(-4.8f, 5.2f, 4.4f), new Vector3(0f, 1.25f, 0f),
+                new Color(0.32f, 0.76f, 1.0f, 1f), intensity: 68f, range: 18f, spotAngle: 64f, innerAngle: 32f, shadows: LightShadows.None);
+            _cyanRimSpots.Add(frontRim);
 
             // Cool-blue upper-deck stadium wash spots bathing the upper arena stands & catwalks in Real Steel blue
             CreateSpotLight("UpperDeckBlueWash_N", group, new Vector3(0f, 11.2f, -9.5f), new Vector3(0f, 3.0f, 12.0f),
@@ -960,7 +923,7 @@ namespace Steelbond.Arena
             CreateSpotLight("UpperDeckBlueWash_S", group, new Vector3(0f, 11.2f, 9.5f), new Vector3(0f, 3.0f, -12.0f),
                 new Color(0.14f, 0.58f, 1.0f, 1f), intensity: 210f, range: 32f, spotAngle: 95f, innerAngle: 48f, shadows: LightShadows.None);
 
-            // 4. Bind or create Dual Box-Projected HDR ReflectionProbes (Metallic Center + Low Floor/Oil)
+            // 4. Bind or create Dual Box-Projected HDR ReflectionProbes (512px Center Metallic + Low Floor/Oil)
             var existingProbes = Object.FindObjectsByType<ReflectionProbe>();
             for (int i = 0; i < existingProbes.Length; i++)
             {
@@ -974,10 +937,10 @@ namespace Steelbond.Arena
             {
                 var probeGo = new GameObject("RingCenterMetalReflectionProbe");
                 probeGo.transform.SetParent(group, false);
-                probeGo.transform.localPosition = new Vector3(0f, 1.65f, 0f);
+                probeGo.transform.localPosition = new Vector3(0f, 1.75f, 0f);
                 _reflectionProbe = probeGo.AddComponent<ReflectionProbe>();
-                ConfigureBoxReflectionProbe(_reflectionProbe, new Vector3(11f, 6f, 11f), 1.25f);
             }
+            ConfigureBoxReflectionProbe(_reflectionProbe, new Vector3(11.5f, 6.5f, 11.5f), 1.15f, resolution: 512, ReflectionProbeRefreshMode.ViaScripting);
 
             if (_floorReflectionProbe == null)
             {
@@ -985,18 +948,60 @@ namespace Steelbond.Arena
                 floorProbeGo.transform.SetParent(group, false);
                 floorProbeGo.transform.localPosition = new Vector3(0f, 0.45f, 0f);
                 _floorReflectionProbe = floorProbeGo.AddComponent<ReflectionProbe>();
-                ConfigureBoxReflectionProbe(_floorReflectionProbe, new Vector3(9.2f, 2.4f, 9.2f), 1.20f);
             }
+            ConfigureBoxReflectionProbe(_floorReflectionProbe, new Vector3(9.2f, 2.4f, 9.2f), 1.15f, resolution: 256, ReflectionProbeRefreshMode.ViaScripting);
         }
 
-        private static void ConfigureBoxReflectionProbe(ReflectionProbe probe, Vector3 size, float intensity)
+        private Light FindOrCreateNamedSpot(string lightName, Transform parent, Vector3 pos, Vector3 target,
+            Color color, float intensity, float range, float spotAngle, float innerAngle, LightShadows shadows,
+            bool useColorTemp, float colorTempK)
+        {
+            Light found = null;
+            var allLights = Object.FindObjectsByType<Light>();
+            for (int i = 0; i < allLights.Length; i++)
+            {
+                if (allLights[i] != null && allLights[i].name == lightName && !allLights[i].transform.IsChildOf(_arenaRoot))
+                {
+                    found = allLights[i];
+                    break;
+                }
+            }
+            if (found == null)
+            {
+                found = CreateSpotLight(lightName, parent, pos, target, color, intensity, range, spotAngle, innerAngle, shadows);
+            }
+            else
+            {
+                found.type = LightType.Spot;
+                found.transform.position = pos;
+                found.transform.LookAt(target);
+                found.color = color;
+                found.intensity = intensity;
+                found.range = range;
+                found.spotAngle = spotAngle;
+                found.innerSpotAngle = innerAngle;
+                found.shadows = shadows;
+            }
+            found.useColorTemperature = useColorTemp;
+            if (useColorTemp) found.colorTemperature = colorTempK;
+            if (shadows != LightShadows.None)
+            {
+                found.shadowStrength = 0.85f;
+                var ld = found.GetComponent<UniversalAdditionalLightData>();
+                if (ld == null) ld = found.gameObject.AddComponent<UniversalAdditionalLightData>();
+                ld.usePipelineSettings = true;
+            }
+            return found;
+        }
+
+        private static void ConfigureBoxReflectionProbe(ReflectionProbe probe, Vector3 size, float intensity, int resolution, ReflectionProbeRefreshMode refreshMode)
         {
             probe.mode = ReflectionProbeMode.Realtime;
-            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+            probe.refreshMode = refreshMode;
             probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
             probe.boxProjection = true;
             probe.size = size;
-            probe.resolution = 256;
+            probe.resolution = resolution;
             probe.hdr = true;
             probe.intensity = intensity;
             probe.nearClipPlane = 0.2f;

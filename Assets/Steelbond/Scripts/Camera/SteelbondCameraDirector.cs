@@ -117,8 +117,8 @@ namespace Steelbond.Cameras
         private ChromaticAberration _chromaticAberration;
         private Vignette _vignette;
         private Bloom _bloom;
-        private float _baseVignetteIntensity = 0.22f;
-        private float _baseBloomIntensity = 0.35f;
+        private float _baseVignetteIntensity = 0.24f;
+        private float _baseBloomIntensity = 0.40f;
         private float _caSpike;
         private float _vignetteSpike;
         private float _bloomSpike;
@@ -915,7 +915,7 @@ namespace Steelbond.Cameras
                 colorAdj = profile.Add<ColorAdjustments>(true);
             }
             colorAdj.postExposure.overrideState = true;
-            colorAdj.postExposure.value = 0.2f;
+            colorAdj.postExposure.value = 0.15f;
             colorAdj.contrast.overrideState = true;
             colorAdj.contrast.value = 12f;
             colorAdj.saturation.overrideState = true;
@@ -927,30 +927,30 @@ namespace Steelbond.Cameras
             {
                 _bloom = profile.Add<Bloom>(true);
             }
-            // Modern URP Bloom calibration: crisp natural metallic highlights with zero whiteout blowout
+            // Wave 8 Cinematic Bloom: crisp glowing Cyan HDR 2.5 LED strips & metallic sparks with zero whiteout
             _bloom.threshold.overrideState = true;
-            _bloom.threshold.value = 1.1f;
+            _bloom.threshold.value = 1.00f;
             _bloom.intensity.overrideState = true;
-            _bloom.intensity.value = 0.35f;
+            _bloom.intensity.value = 0.40f;
             _bloom.scatter.overrideState = true;
-            _bloom.scatter.value = 0.58f;
+            _bloom.scatter.value = 0.60f;
             _bloom.clamp.overrideState = true;
-            _bloom.clamp.value = 2.5f;
+            _bloom.clamp.value = 3.0f;
             _bloom.highQualityFiltering.overrideState = true;
             _bloom.highQualityFiltering.value = true;
-            _baseBloomIntensity = 0.35f;
+            _baseBloomIntensity = 0.40f;
 
             if (!profile.TryGet<Vignette>(out _vignette))
             {
                 _vignette = profile.Add<Vignette>(true);
             }
             _vignette.intensity.overrideState = true;
-            _vignette.intensity.value = 0.22f;
+            _vignette.intensity.value = 0.24f;
             _vignette.smoothness.overrideState = true;
             _vignette.smoothness.value = 0.38f;
             _vignette.color.overrideState = true;
             _vignette.color.value = Color.black;
-            _baseVignetteIntensity = 0.22f;
+            _baseVignetteIntensity = 0.24f;
 
             if (!profile.TryGet<ChromaticAberration>(out _chromaticAberration))
             {

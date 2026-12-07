@@ -176,13 +176,13 @@ namespace Steelbond.Arena.Editor
 
             var bloom = AddPersistedComponent<Bloom>(profile);
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.35f;
+            bloom.intensity.value = 0.40f;
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 1.1f;
+            bloom.threshold.value = 1.00f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.58f;
+            bloom.scatter.value = 0.60f;
             bloom.clamp.overrideState = true;
-            bloom.clamp.value = 2.5f;
+            bloom.clamp.value = 3.0f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = true;
 
@@ -190,7 +190,7 @@ namespace Steelbond.Arena.Editor
             colorAdj.contrast.overrideState = true;
             colorAdj.contrast.value = 12f;
             colorAdj.postExposure.overrideState = true;
-            colorAdj.postExposure.value = 0.2f;
+            colorAdj.postExposure.value = 0.15f;
             colorAdj.saturation.overrideState = true;
             colorAdj.saturation.value = -2f;
             colorAdj.colorFilter.overrideState = true;
@@ -198,7 +198,7 @@ namespace Steelbond.Arena.Editor
 
             var vignette = AddPersistedComponent<Vignette>(profile);
             vignette.intensity.overrideState = true;
-            vignette.intensity.value = 0.22f;
+            vignette.intensity.value = 0.24f;
             vignette.smoothness.overrideState = true;
             vignette.smoothness.value = 0.38f;
             vignette.color.overrideState = true;
@@ -211,7 +211,7 @@ namespace Steelbond.Arena.Editor
             EditorUtility.SetDirty(profile);
             AssetDatabase.SaveAssets();
 
-            sb.AppendLine($"PostProcessProfile ({ProfileAssetPath}): Components={profile.components.Count} (ACES, Bloom 0.35/1.10/0.58/clamp2.5, ColorAdj +12/+0.2, Vignette 0.22/0.38, CA 0.0)");
+            sb.AppendLine($"PostProcessProfile ({ProfileAssetPath}): Components={profile.components.Count} (ACES, Bloom 0.40/1.00/0.60/clamp3.0, ColorAdj +12/+0.15, Vignette 0.24/0.38, CA 0.0)");
             return profile;
         }
 
@@ -251,13 +251,28 @@ namespace Steelbond.Arena.Editor
             dirLight.useColorTemperature = true;
             dirLight.colorTemperature = 5200f;
             dirLight.color = Color.white;
-            dirLight.intensity = 1.22f;
+            dirLight.intensity = 0.65f;
             var lightData = dirLight.GetComponent<UniversalAdditionalLightData>();
             if (lightData == null) lightData = dirLight.gameObject.AddComponent<UniversalAdditionalLightData>();
             lightData.usePipelineSettings = true;
             EditorUtility.SetDirty(dirLight);
             EditorUtility.SetDirty(lightData);
             sb.AppendLine($"DirectionalLight ({dirLight.name}): Rot={dirLight.transform.eulerAngles}, Soft={dirLight.shadows}, Strength={dirLight.shadowStrength}, Temp={dirLight.colorTemperature}K, Int={dirLight.intensity}");
+
+            // 1b. Persistent 3-Point Arena Rim Rig (Atom_KeySpotLight 45°/6000K + Atom_RimBlueLight + Atom_RimOrangeLight)
+            var keySpot = CreateOrUpdateSceneSpotLight("Atom_KeySpotLight",
+                new Vector3(2.45f, 6.45f, 4.60f), new Vector3(0f, 1.20f, 0f),
+                Color.white, intensity: 165f, range: 18f, spotAngle: 56f, innerAngle: 32f,
+                shadows: LightShadows.Soft, useColorTemp: true, colorTempK: 6000f);
+            var rimBlue = CreateOrUpdateSceneSpotLight("Atom_RimBlueLight",
+                new Vector3(-4.4f, 4.4f, -4.6f), new Vector3(0f, 1.35f, 0f),
+                new Color(0.165f, 0.659f, 1.0f, 1f), intensity: 195f, range: 19f, spotAngle: 58f, innerAngle: 28f,
+                shadows: LightShadows.None, useColorTemp: false, colorTempK: 6500f);
+            var rimOrange = CreateOrUpdateSceneSpotLight("Atom_RimOrangeLight",
+                new Vector3(4.4f, 4.2f, -4.6f), new Vector3(0f, 1.35f, 0f),
+                new Color(1.0f, 0.494f, 0.141f, 1f), intensity: 185f, range: 19f, spotAngle: 58f, innerAngle: 28f,
+                shadows: LightShadows.None, useColorTemp: false, colorTempK: 3200f);
+            sb.AppendLine($"3PointRig: Key={keySpot.name}(Pitch={keySpot.transform.eulerAngles.x:F1}°, {keySpot.colorTemperature}K, Int={keySpot.intensity}), RimBlue=#{ColorUtility.ToHtmlStringRGB(rimBlue.color)}(Int={rimBlue.intensity}), RimOrange=#{ColorUtility.ToHtmlStringRGB(rimOrange.color)}(Int={rimOrange.intensity})");
 
             // 2. Main Camera (HDR + PostProcessing + SMAA High)
             Camera cam = Camera.main;
@@ -342,21 +357,54 @@ namespace Steelbond.Arena.Editor
             EditorUtility.SetDirty(lpg);
             sb.AppendLine($"LightProbeGroup (ArenaLightProbes): Probes={lpg.probePositions.Length}");
 
-            // 6. Dual Box-Projected HDR Reflection Probes (Metallic Center + Low Floor/Oil)
+            // 6. Dual Box-Projected HDR Reflection Probes (512px Center Metallic + Low Floor/Oil)
             var centerProbe = CreateOrUpdateSceneReflectionProbe(
                 "RingCenterMetalReflectionProbe",
-                new Vector3(0f, 1.65f, 0f),
-                new Vector3(11f, 6f, 11f),
-                1.25f);
+                new Vector3(0f, 1.75f, 0f),
+                new Vector3(11.5f, 6.5f, 11.5f),
+                1.15f,
+                resolution: 512);
             var floorProbe = CreateOrUpdateSceneReflectionProbe(
                 "RingFloorOilReflectionProbe",
                 new Vector3(0f, 0.45f, 0f),
                 new Vector3(9.2f, 2.4f, 9.2f),
-                1.20f);
-            sb.AppendLine($"ReflectionProbes: {centerProbe.name} (box={centerProbe.size}, res={centerProbe.resolution}, HDR={centerProbe.hdr}), {floorProbe.name} (box={floorProbe.size}, res={floorProbe.resolution}, HDR={floorProbe.hdr})");
+                1.15f,
+                resolution: 256);
+            sb.AppendLine($"ReflectionProbes: {centerProbe.name} (box={centerProbe.size}, res={centerProbe.resolution}, HDR={centerProbe.hdr}, mode={centerProbe.mode}/{centerProbe.refreshMode}), {floorProbe.name} (box={floorProbe.size}, res={floorProbe.resolution}, HDR={floorProbe.hdr})");
         }
 
-        private static ReflectionProbe CreateOrUpdateSceneReflectionProbe(string name, Vector3 pos, Vector3 boxSize, float intensity)
+        private static Light CreateOrUpdateSceneSpotLight(string name, Vector3 pos, Vector3 target, Color color,
+            float intensity, float range, float spotAngle, float innerAngle, LightShadows shadows, bool useColorTemp, float colorTempK)
+        {
+            GameObject go = GameObject.Find(name);
+            if (go == null) go = new GameObject(name);
+            go.transform.position = pos;
+            go.transform.LookAt(target);
+
+            var l = go.GetComponent<Light>();
+            if (l == null) l = go.AddComponent<Light>();
+            l.type = LightType.Spot;
+            l.color = color;
+            l.intensity = intensity;
+            l.range = range;
+            l.spotAngle = spotAngle;
+            l.innerSpotAngle = innerAngle;
+            l.shadows = shadows;
+            l.useColorTemperature = useColorTemp;
+            if (useColorTemp) l.colorTemperature = colorTempK;
+            if (shadows != LightShadows.None)
+            {
+                l.shadowStrength = 0.85f;
+                var ld = go.GetComponent<UniversalAdditionalLightData>();
+                if (ld == null) ld = go.AddComponent<UniversalAdditionalLightData>();
+                ld.usePipelineSettings = true;
+                EditorUtility.SetDirty(ld);
+            }
+            EditorUtility.SetDirty(l);
+            return l;
+        }
+
+        private static ReflectionProbe CreateOrUpdateSceneReflectionProbe(string name, Vector3 pos, Vector3 boxSize, float intensity, int resolution)
         {
             GameObject go = GameObject.Find(name);
             if (go == null) go = new GameObject(name);
@@ -367,11 +415,11 @@ namespace Steelbond.Arena.Editor
             if (probe == null) probe = go.AddComponent<ReflectionProbe>();
 
             probe.mode = ReflectionProbeMode.Realtime;
-            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+            probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
             probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
             probe.boxProjection = true;
             probe.size = boxSize;
-            probe.resolution = 256;
+            probe.resolution = resolution;
             probe.hdr = true;
             probe.intensity = intensity;
             probe.nearClipPlane = 0.2f;
