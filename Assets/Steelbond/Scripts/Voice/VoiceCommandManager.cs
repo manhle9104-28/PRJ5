@@ -29,25 +29,29 @@ namespace Steelbond.Voice
     }
 
     /// <summary>
-    /// Dual-Engine 100% Offline Voice Control & Studio Service for STEELBOND:
-    /// - Engine 1: Language-independent 16-Band Log-Mel Spectrogram + DTW Voice Print Matcher
-    ///   (works offline with Vietnamese, English, or any custom coach shout, up to 3 samples/action, JSON persisted).
-    /// - Engine 2: Windows Offline KeywordRecognizer (ConfidenceLevel.Low) running in parallel.
-    /// Implements both IVoiceCommandSystem (backwards-compatible 5-slot HUD deck) and IVoiceStudioService (24-action 4-tab studio).
+    /// Wave 11 Dual-Engine Noisy-Boy Rapid Streaming Voice Control & Studio Service (100% Offline):
+    /// - Engine 1: Language-independent 32-Dim (16 Log-Mel + 16 Delta) DTW Voice Print Matcher with
+    ///   120ms Pre-Roll Ring Buffer, 140ms fast VAD commit, 75ms micro-pause rapid splitter, and
+    ///   Spectral Flatness + ZCR + Voiced Duration anti-click/noise gate.
+    /// - Engine 2: Windows Offline KeywordRecognizer (170+ compound rapid phrases + 24 bindings).
+    /// - Unified 320ms Arbitration Gate guarantees zero double-firing across both engines.
     /// </summary>
     public class VoiceCommandManager : MonoBehaviour, IVoiceCommandSystem, IVoiceStudioService
     {
         public const int SlotCount = 5;
         private const int MicSampleRate = VoicePrintDtwMatcher.SampleRate;
         private const int MicClipSeconds = 3;
-        private const int MaxUtteranceSamples = MicSampleRate * 22 / 10; // 2.2s
+        private const int MaxUtteranceSamples = MicSampleRate * 24 / 10; // 2.4s
+        private const int PreRollSamples = (MicSampleRate * 120) / 1000; // 120ms = 1920 samples @ 16kHz
+        private const float ArbitrationWindowSeconds = 0.32f;
 
         [Header("Voice Engine Settings")]
         [SerializeField] private bool autoStartListening = true;
         [SerializeField] private bool enableKeyboardHotkeys = true;
         [SerializeField, Range(0.01f, 0.50f)] private float voiceThreshold01 = 0.065f;
-        [SerializeField, Range(0.35f, 0.90f)] private float dtwMinConfidence01 = 0.54f;
+        [SerializeField, Range(0.35f, 0.90f)] private float dtwMinConfidence01 = 0.56f;
         [SerializeField] private float maxRecordDuration = 2.1f;
+        [SerializeField] private bool rapidChainMode = true;
 
         private readonly List<VoiceActionBinding> _allBindings = new List<VoiceActionBinding>(24);
         private readonly Dictionary<string, VoiceActionBinding> _bindingById =
@@ -77,8 +81,11 @@ namespace Steelbond.Voice
         private AudioClip _micClip;
         private int _lastMicSamplePos;
 
-        // Reusable PCM scratch buffers
+        // Reusable PCM scratch buffers + 120ms continuous pre-roll ring buffer
         private readonly float[] _pcmChunkBuffer = new float[MicSampleRate / 4]; // 0.25s max per frame
+        private readonly float[] _preRollRing = new float[PreRollSamples];
+        private int _preRollWritePos;
+        private int _preRollFilled;
         private readonly float[] _recordPcmBuffer = new float[MaxUtteranceSamples];
         private int _recordPcmCount;
         private readonly float[] _utterancePcmBuffer = new float[MaxUtteranceSamples];
@@ -105,6 +112,14 @@ namespace Steelbond.Voice
         private bool _utteranceActive;
         private float _utteranceElapsed;
         private float _utteranceSilenceTail;
+        private bool _utteranceConsumedBySpeech;
+
+        // Wave 11 Unified 320ms Arbitration state & acoustic clock
+        private float _streamClock = 10f;
+        private float _lastArbitrationTime = -10f;
+        private string _lastArbitrationEngine = string.Empty;
+        private string _lastArbitrationActionKey = string.Empty;
+        private float _lastArbitrationConfidence;
 
         // Live diagnostics
         private string _lastRecognizedText = string.Empty;
@@ -156,6 +171,15 @@ namespace Steelbond.Voice
         public int RapidChainTriggerCount { get; private set; }
         public string[] LastRapidChainMoves { get; private set; } = Array.Empty<string>();
 
+        // Wave 11 Streaming Voice Engine & Arbitration Telemetry
+        public bool RapidChainMode => rapidChainMode;
+        public int NoiseRejectedCount { get; private set; }
+        public int ArbitrationSuppressedCount { get; private set; }
+        public int DtwMatchesCount { get; private set; }
+        public int SpeechMatchesCount { get; private set; }
+        public int PreRollActiveCount { get; private set; }
+        public string LastEngineTrace { get; private set; } = "IDLE";
+
         private void Awake()
         {
             InitializeAllDefaultBindings();
@@ -203,6 +227,7 @@ namespace Steelbond.Voice
         private void Update()
         {
             float dt = Time.unscaledDeltaTime;
+            _streamClock += dt;
 
             bool anyCdChanged = UpdateCooldowns(dt);
             ProcessIncomingMicrophoneAudio(dt);
@@ -514,6 +539,64 @@ namespace Steelbond.Voice
             AddCompound("đạp thẳng gối", "kick_front", "kick_knee");
             AddCompound("thủ phản đòn", "def_highguard", "punch_cross");
             AddCompound("tất sát liên hoàn", "punch_jab", "punch_cross", "punch_uppercut", "punch_overdrive");
+
+            // Wave 11 Extended Noisy-Boy Rapid Chains (170+ total English + Vietnamese)
+            AddCompound("jab cross hook cross", "punch_jab", "punch_cross", "punch_lhook", "punch_cross");
+            AddCompound("jab cross body hook", "punch_jab", "punch_cross", "punch_bodyrip", "punch_lhook");
+            AddCompound("jab cross body uppercut", "punch_jab", "punch_cross", "punch_bodyrip", "punch_uppercut");
+            AddCompound("jab cross slip left", "punch_jab", "punch_cross", "def_slipleft");
+            AddCompound("jab cross slip right", "punch_jab", "punch_cross", "def_slipright");
+            AddCompound("jab cross step back", "punch_jab", "punch_cross", "move_back");
+            AddCompound("double jab cross", "punch_jab", "punch_jab", "punch_cross");
+            AddCompound("double jab hook", "punch_jab", "punch_jab", "punch_lhook");
+            AddCompound("double jab uppercut", "punch_jab", "punch_jab", "punch_uppercut");
+            AddCompound("double jab low kick", "punch_jab", "punch_jab", "kick_low");
+            AddCompound("left right left hook", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("left right body uppercut", "punch_jab", "punch_cross", "punch_bodyrip", "punch_uppercut");
+            AddCompound("left right low kick", "punch_jab", "punch_cross", "kick_low");
+            AddCompound("left hook cross", "punch_lhook", "punch_cross");
+            AddCompound("right hook cross", "punch_rhook", "punch_cross");
+            AddCompound("hook body hook", "punch_lhook", "punch_bodyrip", "punch_rhook");
+            AddCompound("uppercut cross hook", "punch_uppercut", "punch_cross", "punch_lhook");
+            AddCompound("slip left body hook", "def_slipleft", "punch_bodyrip", "punch_lhook");
+            AddCompound("slip right body uppercut", "def_slipright", "punch_bodyrip", "punch_uppercut");
+            AddCompound("step in jab cross", "move_forward", "punch_jab", "punch_cross");
+            AddCompound("step in uppercut", "move_forward", "punch_uppercut");
+            AddCompound("step back counter", "move_back", "punch_cross");
+            AddCompound("guard slip cross", "def_highguard", "def_slipright", "punch_cross");
+            AddCompound("guard uppercut hook", "def_highguard", "punch_uppercut", "punch_lhook");
+            AddCompound("low kick jab cross", "kick_low", "punch_jab", "punch_cross");
+            AddCompound("roundhouse cross", "kick_roundhouse", "punch_cross");
+            AddCompound("roundhouse hook", "kick_roundhouse", "punch_lhook");
+            AddCompound("front kick cross", "kick_front", "punch_cross");
+            AddCompound("front kick uppercut", "kick_front", "punch_uppercut");
+            AddCompound("knee cross hook", "kick_knee", "punch_cross", "punch_lhook");
+            AddCompound("đấm trái đấm phải", "punch_jab", "punch_cross");
+            AddCompound("dam trai dam phai", "punch_jab", "punch_cross");
+            AddCompound("đấm trái móc phải", "punch_jab", "punch_rhook");
+            AddCompound("dam trai moc phai", "punch_jab", "punch_rhook");
+            AddCompound("móc trái móc phải", "punch_lhook", "punch_rhook");
+            AddCompound("moc trai moc phai", "punch_lhook", "punch_rhook");
+            AddCompound("đấm trái ép thân", "punch_jab", "punch_bodyrip");
+            AddCompound("dam trai ep than", "punch_jab", "punch_bodyrip");
+            AddCompound("đá vòng đấm phải", "kick_roundhouse", "punch_cross");
+            AddCompound("da vong dam phai", "kick_roundhouse", "punch_cross");
+            AddCompound("áp sát đấm trái", "move_forward", "punch_jab");
+            AddCompound("ap sat dam trai", "move_forward", "punch_jab");
+            AddCompound("lùi né trái", "move_back", "def_slipleft");
+            AddCompound("lui ne trai", "move_back", "def_slipleft");
+            AddCompound("lùi né phải", "move_back", "def_slipright");
+            AddCompound("lui ne phai", "move_back", "def_slipright");
+            AddCompound("một hai ép thân", "punch_jab", "punch_cross", "punch_bodyrip");
+            AddCompound("mot hai ep than", "punch_jab", "punch_cross", "punch_bodyrip");
+            AddCompound("một hai móc ngược", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("mot hai moc nguoc", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("một hai tất sát", "punch_jab", "punch_cross", "punch_overdrive");
+            AddCompound("mot hai tat sat", "punch_jab", "punch_cross", "punch_overdrive");
+            AddCompound("quét trụ móc ngang", "kick_low", "punch_lhook");
+            AddCompound("quet tru moc ngang", "kick_low", "punch_lhook");
+            AddCompound("lên gối móc ngược", "kick_knee", "punch_uppercut");
+            AddCompound("len goi moc nguoc", "kick_knee", "punch_uppercut");
         }
 
         private void AddCompound(string phrase, params string[] actionIds)
@@ -674,6 +757,17 @@ namespace Steelbond.Voice
         {
             voiceThreshold01 = Mathf.Clamp(threshold01, 0.015f, 0.50f);
             SaveProfileToDisk();
+            OnVoiceStateChanged?.Invoke();
+        }
+
+        public void SetRapidChainMode(bool enabled)
+        {
+            if (rapidChainMode == enabled) return;
+            rapidChainMode = enabled;
+            SaveProfileToDisk();
+            _lastDiagnosticMessage = rapidChainMode
+                ? "Tốc độ Noisy Boy: NHANH (VAD 140ms • Tách chuỗi 75ms)"
+                : "Tốc độ Noisy Boy: TIÊU CHUẨN (VAD 220ms)";
             OnVoiceStateChanged?.Invoke();
         }
 
@@ -870,10 +964,174 @@ namespace Steelbond.Voice
         public void TriggerRapidChainForTest(string[] actionIds)
         {
             if (actionIds == null || actionIds.Length == 0) return;
-            DispatchCompoundIds(actionIds, 0.97f, "Noisy-Boy Rapid Chain");
+            DispatchCompoundIds(actionIds, 0.97f, "Noisy-Boy Rapid Chain", bypassCooldown: true);
         }
 
-        private bool DispatchCompoundIds(string[] actionIds, float confidence01, string engineSource)
+        /// <summary>
+        /// Wave 11 Deterministic QA Hook: registers a synthetic 16kHz PCM audio buffer as a real 32-dim DTW template
+        /// in memory (without overwriting the player's disk profile).
+        /// </summary>
+        public bool RegisterSyntheticTemplateForTest(string actionId, float[] pcm16k)
+        {
+            if (string.IsNullOrWhiteSpace(actionId) || pcm16k == null || pcm16k.Length < VoicePrintDtwMatcher.FftSize)
+                return false;
+            if (!_bindingById.TryGetValue(actionId.Trim(), out var binding)) return false;
+
+            float noiseRms = Mathf.Max(0.003f, _noiseFloor01 / 5.2f);
+            var sample = _dtwMatcher.ExtractVoicePrint(pcm16k, pcm16k.Length, noiseRms);
+            if (sample == null) return false;
+
+            int cnt = _dtwMatcher.AddSample(binding.ActionId, sample);
+            binding.RecordedSampleCount = cnt;
+            LastEngineTrace = $"TEMPLATE_REG:{binding.ActionId} ({sample.FrameCount}f, {sample.DurationSeconds:0.00}s)";
+            OnVoiceStateChanged?.Invoke();
+            return true;
+        }
+
+        /// <summary>
+        /// Wave 11 Deterministic QA Hook: feeds raw 16kHz PCM through the EXACT live Pre-Roll + Fast VAD +
+        /// Noise/Click Gate + 75ms Micro-Pause Rapid Splitter + 32-Dim DTW + 320ms Arbitration pipeline!
+        /// </summary>
+        public bool InjectSyntheticPcmForTest(float[] pcm16k, string sourceLabel = "SyntheticMic")
+        {
+            return InjectSyntheticPcmCore(pcm16k, sourceLabel, advanceInterUtteranceGap: true, bypassCooldown: true);
+        }
+
+        /// <summary>
+        /// Wave 11 Deterministic QA Hook: fires BOTH Windows KeywordRecognizer AND 32-Dim DTW for the same utterance
+        /// inside the 320ms arbitration window and returns total dispatched command count (MUST be 1, with
+        /// ArbitrationSuppressedCount incremented).
+        /// </summary>
+        public int SimulateSimultaneousSpeechAndDtwForTest(string phrase, float[] pcm16k)
+        {
+            if (string.IsNullOrWhiteSpace(phrase)) return 0;
+
+            // Start a clean new utterance window so unrelated earlier test calls do not interfere
+            _streamClock += 0.65f;
+            _utteranceActive = false;
+            _utteranceConsumedBySpeech = false;
+            _utterancePcmCount = 0;
+
+            int dispatched = 0;
+
+            // Engine 2 (Windows KeywordRecognizer) fires first for the spoken phrase
+            if (HandleWindowsPhraseRecognizedCore(phrase.Trim(), 0.90f, bypassCooldown: true))
+            {
+                dispatched++;
+            }
+
+            // Engine 1 (32-dim DTW) completes 65ms later inside the 320ms arbitration gate -> MUST be suppressed!
+            _streamClock += 0.065f;
+            if (pcm16k != null && pcm16k.Length >= VoicePrintDtwMatcher.FftSize)
+            {
+                if (InjectSyntheticPcmCore(pcm16k, "DTW VoicePrint", advanceInterUtteranceGap: false, bypassCooldown: true))
+                {
+                    dispatched++;
+                }
+            }
+
+            return dispatched;
+        }
+
+        private bool InjectSyntheticPcmCore(float[] pcm16k, string sourceLabel, bool advanceInterUtteranceGap, bool bypassCooldown)
+        {
+            if (pcm16k == null || pcm16k.Length == 0) return false;
+
+            if (advanceInterUtteranceGap)
+            {
+                _streamClock += 0.65f;
+            }
+
+            // Reset utterance framing & prime 120ms pre-roll ring with quiet baseline if starting fresh
+            _utteranceActive = false;
+            _utteranceElapsed = 0f;
+            _utteranceSilenceTail = 0f;
+            _utterancePcmCount = 0;
+            _utteranceConsumedBySpeech = false;
+            ClearPreRollRing();
+
+            const int chunkSize = 256; // 16ms chunks @ 16kHz
+            const float chunkDt = chunkSize / (float)MicSampleRate;
+            float[] chunk = new float[chunkSize];
+
+            // Feed 48ms of quiet pre-roll lead-in so ring buffer is primed like real mic stream
+            for (int pre = 0; pre < 3; pre++)
+            {
+                PushPreRoll(chunk, chunkSize);
+            }
+
+            bool anyDispatched = false;
+            int offset = 0;
+            while (offset < pcm16k.Length)
+            {
+                int n = Mathf.Min(chunkSize, pcm16k.Length - offset);
+                Array.Copy(pcm16k, offset, chunk, 0, n);
+                if (n < chunkSize) Array.Clear(chunk, n, chunkSize - n);
+
+                float rms = ComputeChunkRms(chunk, n);
+                float level01 = Mathf.Clamp01(rms * 5.2f);
+                if (advanceInterUtteranceGap)
+                {
+                    _streamClock += (n / (float)MicSampleRate);
+                }
+
+                if (StepLiveDtwListening(chunk, n, level01, n / (float)MicSampleRate, sourceLabel, bypassCooldown, forceEvaluateWithoutTemplates: true))
+                {
+                    anyDispatched = true;
+                }
+                offset += n;
+            }
+
+            // Feed 224ms trailing silence (14 x 16ms) so fast 140ms VAD commits cleanly
+            Array.Clear(chunk, 0, chunkSize);
+            for (int tail = 0; tail < 14; tail++)
+            {
+                if (advanceInterUtteranceGap)
+                {
+                    _streamClock += chunkDt;
+                }
+                if (StepLiveDtwListening(chunk, chunkSize, 0f, chunkDt, sourceLabel, bypassCooldown, forceEvaluateWithoutTemplates: true))
+                {
+                    anyDispatched = true;
+                }
+                if (!_utteranceActive && tail >= 2) break;
+            }
+
+            // Safety: if signal never exceeded VAD threshold (e.g., very quiet noise clip), run noise gate directly
+            if (!anyDispatched && !_utteranceActive && _utterancePcmCount == 0 && offset == pcm16k.Length)
+            {
+                // Check if VAD never triggered at all during the clip
+                float peakRms = ComputeChunkRms(pcm16k, pcm16k.Length);
+                if (peakRms * 5.2f < voiceThreshold01)
+                {
+                    float noiseRms = Mathf.Max(0.003f, _noiseFloor01 / 5.2f);
+                    var q = _dtwMatcher.AnalyzeSignalQuality(pcm16k, pcm16k.Length, noiseRms);
+                    if (!q.IsValidSpeech)
+                    {
+                        NoiseRejectedCount++;
+                        LastEngineTrace = $"NOISE_REJECT:{q.RejectReason}";
+                        _lastHeardSummary = $"Lọc nhiễu: {q.RejectReason}";
+                        OnVoiceStateChanged?.Invoke();
+                    }
+                }
+            }
+
+            return anyDispatched;
+        }
+
+        private static float ComputeChunkRms(float[] buf, int count)
+        {
+            if (buf == null || count <= 0) return 0f;
+            double sq = 0.0;
+            for (int i = 0; i < count; i++)
+            {
+                float s = buf[i];
+                sq += s * s;
+            }
+            return Mathf.Sqrt((float)(sq / count));
+        }
+
+        private bool DispatchCompoundIds(string[] actionIds, float confidence01, string engineSource, bool bypassCooldown = true)
         {
             if (actionIds == null || actionIds.Length == 0) return false;
             var chain = new List<VoiceActionBinding>(actionIds.Length);
@@ -886,7 +1144,7 @@ namespace Steelbond.Voice
             if (chain.Count == 0) return false;
             if (chain.Count == 1)
             {
-                return DispatchAction(chain[0], confidence01, engineSource, bypassCooldown: true, forceShowcase: ShowcaseModeActive);
+                return DispatchAction(chain[0], confidence01, engineSource, bypassCooldown: bypassCooldown, forceShowcase: ShowcaseModeActive);
             }
             return DispatchRapidChain(chain, confidence01, engineSource);
         }
@@ -912,6 +1170,16 @@ namespace Steelbond.Voice
         private bool DispatchRapidChain(IReadOnlyList<VoiceActionBinding> chain, float confidence01, string engineSource)
         {
             if (chain == null || chain.Count == 0) return false;
+
+            string chainKey = "chain:" + chain[0].ActionId + ":" + chain.Count;
+            if (IsVoiceEngineSource(engineSource))
+            {
+                if (!TryAcquireArbitration(engineSource, chainKey, confidence01))
+                {
+                    return false;
+                }
+                RecordEngineMatchMetric(engineSource);
+            }
 
             int count = Mathf.Min(chain.Count, 5);
             string[] namesVn = new string[count];
@@ -941,6 +1209,7 @@ namespace Steelbond.Voice
             string joined = string.Join(" -> ", namesVn);
             _lastRecognizedText = joined;
             _lastHeardSummary = $"CHUỖI NHANH: {joined} ({pct}% • {engineSource})";
+            LastEngineTrace = $"DISPATCH_CHAIN:{engineSource} [{joined}] ({pct}%)";
 
             ServiceHub.CombatAudio?.PlayVoiceAck(chain[0].ActionId);
 
@@ -1051,6 +1320,54 @@ namespace Steelbond.Voice
         // ACTION DISPATCH (SHOWCASE vs LIVE COMBAT + DUAL EVENT COMPATIBILITY)
         // =====================================================================
 
+        private static bool IsVoiceEngineSource(string engineSource)
+        {
+            if (string.IsNullOrEmpty(engineSource)) return false;
+            return engineSource.IndexOf("DTW", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   engineSource.IndexOf("Speech", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   engineSource.IndexOf("Synthetic", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// Wave 11 Unified 320ms Arbitration Gate across Windows KeywordRecognizer and 32-Dim DTW.
+        /// Guarantees zero double-firing when both engines recognize the same spoken utterance.
+        /// </summary>
+        private bool TryAcquireArbitration(string engineSource, string actionKey, float confidence01)
+        {
+            float elapsed = _streamClock - _lastArbitrationTime;
+            if (elapsed >= 0f && elapsed < ArbitrationWindowSeconds)
+            {
+                ArbitrationSuppressedCount++;
+                LastEngineTrace = $"ARB_SUPPRESSED:{engineSource} (blocked by {_lastArbitrationEngine}:{_lastArbitrationActionKey}, dt={elapsed * 1000f:0}ms)";
+                return false;
+            }
+
+            _lastArbitrationTime = _streamClock;
+            _lastArbitrationEngine = engineSource ?? "Voice";
+            _lastArbitrationActionKey = actionKey ?? string.Empty;
+            _lastArbitrationConfidence = confidence01;
+
+            if (engineSource != null && engineSource.IndexOf("Speech", StringComparison.OrdinalIgnoreCase) >= 0 && _utteranceActive)
+            {
+                _utteranceConsumedBySpeech = true;
+            }
+            return true;
+        }
+
+        private void RecordEngineMatchMetric(string engineSource)
+        {
+            if (string.IsNullOrEmpty(engineSource)) return;
+            if (engineSource.IndexOf("Speech", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                SpeechMatchesCount++;
+            }
+            else if (engineSource.IndexOf("DTW", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     engineSource.IndexOf("Synthetic", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                DtwMatchesCount++;
+            }
+        }
+
         private bool DispatchAction(
             VoiceActionBinding binding,
             float confidence01,
@@ -1060,10 +1377,14 @@ namespace Steelbond.Voice
         {
             if (binding == null || !binding.Enabled) return false;
 
-            bool fromVoice = engineSource.Contains("DTW") || engineSource.Contains("Speech");
-            if (fromVoice && Time.unscaledTime - _lastTriggerRealtime < 0.50f)
+            bool fromVoice = IsVoiceEngineSource(engineSource);
+            if (fromVoice)
             {
-                return false; // Prevent Engine 1 + Engine 2 double trigger on same utterance
+                if (!TryAcquireArbitration(engineSource, binding.ActionId, confidence01))
+                {
+                    return false; // Unified 320ms Arbitration prevented Engine 1 + Engine 2 double trigger!
+                }
+                RecordEngineMatchMetric(engineSource);
             }
 
             if (!bypassCooldown && !forceShowcase &&
@@ -1097,12 +1418,13 @@ namespace Steelbond.Voice
             _lastTriggerRealtime = Time.unscaledTime;
             int confPct = Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f);
             _lastHeardSummary = $"✓ {binding.DisplayNameVn}  ({confPct}% • {engineSource})";
+            LastEngineTrace = $"DISPATCH:{engineSource} -> {binding.ActionId} ({confPct}%)";
 
             ServiceHub.CombatAudio?.PlayVoiceAck(binding.ActionId);
 
             if (forceShowcase)
             {
-                // Guaranteed Hangar 3D Move Showcase!
+                // Guaranteed Hangar 3D Move Showcase (FighterController emits authoritative live ticker steps!)
                 CombatEvents.RaiseShowcaseActionRequested(binding.Clone());
             }
             else
@@ -1225,7 +1547,7 @@ namespace Steelbond.Voice
                 return;
             }
 
-            StepLiveDtwListening(_pcmChunkBuffer, delta, level01, dt);
+            StepLiveDtwListening(_pcmChunkBuffer, delta, level01, dt, "DTW VoicePrint", bypassCooldown: false, forceEvaluateWithoutTemplates: false);
         }
 
         private static void ReadCircularClipSamples(AudioClip clip, int startPos, int count, float[] dest)
@@ -1326,42 +1648,102 @@ namespace Steelbond.Voice
             OnVoiceStateChanged?.Invoke();
         }
 
-        private void StepLiveDtwListening(float[] pcmChunk, int count, float level01, float dt)
+        private void ClearPreRollRing()
         {
-            if (_dtwMatcher.TotalSampleCount <= 0) return;
+            Array.Clear(_preRollRing, 0, _preRollRing.Length);
+            _preRollWritePos = 0;
+            _preRollFilled = 0;
+        }
+
+        private void PushPreRoll(float[] pcmChunk, int count)
+        {
+            if (pcmChunk == null || count <= 0) return;
+            for (int i = 0; i < count; i++)
+            {
+                _preRollRing[_preRollWritePos] = pcmChunk[i];
+                _preRollWritePos++;
+                if (_preRollWritePos >= PreRollSamples) _preRollWritePos = 0;
+                if (_preRollFilled < PreRollSamples) _preRollFilled++;
+            }
+        }
+
+        private void PrependPreRollToUtterance()
+        {
+            if (_preRollFilled <= 0) return;
+            int count = Mathf.Min(_preRollFilled, MaxUtteranceSamples - _utterancePcmCount);
+            if (count <= 0) return;
+
+            int start = (_preRollWritePos - count + PreRollSamples) % PreRollSamples;
+            int firstPart = Mathf.Min(count, PreRollSamples - start);
+            Array.Copy(_preRollRing, start, _utterancePcmBuffer, _utterancePcmCount, firstPart);
+            int remaining = count - firstPart;
+            if (remaining > 0)
+            {
+                Array.Copy(_preRollRing, 0, _utterancePcmBuffer, _utterancePcmCount + firstPart, remaining);
+            }
+            _utterancePcmCount += count;
+            PreRollActiveCount++;
+        }
+
+        private bool StepLiveDtwListening(
+            float[] pcmChunk,
+            int count,
+            float level01,
+            float dt,
+            string sourceLabel,
+            bool bypassCooldown,
+            bool forceEvaluateWithoutTemplates)
+        {
+            if (!forceEvaluateWithoutTemplates && _dtwMatcher.TotalSampleCount <= 0)
+            {
+                PushPreRoll(pcmChunk, count);
+                return false;
+            }
+
+            float commitSilence = rapidChainMode ? 0.14f : 0.22f;
 
             if (!_utteranceActive)
             {
                 if (level01 >= voiceThreshold01)
                 {
                     _utteranceActive = true;
-                    _utteranceElapsed = 0f;
+                    _utteranceElapsed = dt;
                     _utteranceSilenceTail = 0f;
                     _utterancePcmCount = 0;
+                    _utteranceConsumedBySpeech = false;
+                    // Wave 11 120ms Pre-Roll Ring Buffer: preserves sharp initial consonants ("Đ-", "J-", "K-", "M-")!
+                    PrependPreRollToUtterance();
                     AppendUtterancePcm(pcmChunk, count);
-                }
-            }
-            else
-            {
-                _utteranceElapsed += dt;
-                AppendUtterancePcm(pcmChunk, count);
-
-                if (level01 < voiceThreshold01 * 0.65f)
-                {
-                    _utteranceSilenceTail += dt;
                 }
                 else
                 {
-                    _utteranceSilenceTail = 0f;
+                    PushPreRoll(pcmChunk, count);
                 }
-
-                if (_utteranceSilenceTail >= 0.24f || _utteranceElapsed >= 1.85f || _utterancePcmCount >= MaxUtteranceSamples)
-                {
-                    _utteranceActive = false;
-                    EvaluateLiveDtwUtterance();
-                    _utterancePcmCount = 0;
-                }
+                return false;
             }
+
+            _utteranceElapsed += dt;
+            AppendUtterancePcm(pcmChunk, count);
+
+            if (level01 < voiceThreshold01 * 0.62f)
+            {
+                _utteranceSilenceTail += dt;
+            }
+            else
+            {
+                _utteranceSilenceTail = 0f;
+            }
+
+            if (_utteranceSilenceTail >= commitSilence || _utteranceElapsed >= 2.05f || _utterancePcmCount >= MaxUtteranceSamples)
+            {
+                _utteranceActive = false;
+                bool dispatched = EvaluateLiveDtwUtterance(sourceLabel, bypassCooldown);
+                _utterancePcmCount = 0;
+                _utteranceConsumedBySpeech = false;
+                return dispatched;
+            }
+
+            return false;
         }
 
         private void AppendUtterancePcm(float[] pcmChunk, int count)
@@ -1374,15 +1756,37 @@ namespace Steelbond.Voice
             }
         }
 
-        private void EvaluateLiveDtwUtterance()
+        private bool EvaluateLiveDtwUtterance(string sourceLabel, bool bypassCooldown)
         {
-            if (_utterancePcmCount < VoicePrintDtwMatcher.FftSize * 3) return;
-            if (Time.unscaledTime - _lastTriggerRealtime < 0.40f) return;
+            if (_utterancePcmCount < VoicePrintDtwMatcher.FftSize * 2) return false;
 
             float noiseRms = Mathf.Max(0.003f, _noiseFloor01 / 5.2f);
 
-            // Wave 5 Micro-Pause Rapid Token Splitting (85ms energy-dip detector)
-            // Allows shouting "Một - Hai - Móc!" in one breath to split into 2..5 rapid DTW tokens!
+            // Step 1: Wave 11 Anti-Click & Broadband Noise Gate (checks duration, SNR, ZCR & Spectral Flatness)
+            var fullQuality = _dtwMatcher.AnalyzeSignalQuality(
+                _utterancePcmBuffer, _utterancePcmCount, noiseRms,
+                minDurationSec: 0.105f, maxDurationSec: 2.15f);
+
+            if (!fullQuality.IsValidSpeech)
+            {
+                NoiseRejectedCount++;
+                LastEngineTrace = $"NOISE_REJECT:{fullQuality.RejectReason}";
+                _lastHeardSummary = $"Lọc nhiễu: {fullQuality.RejectReason}";
+                OnVoiceStateChanged?.Invoke();
+                return false;
+            }
+
+            // If Windows KeywordRecognizer already consumed this exact acoustic burst, suppress DTW cleanly!
+            if (_utteranceConsumedBySpeech)
+            {
+                ArbitrationSuppressedCount++;
+                LastEngineTrace = "ARB_SUPPRESSED:DTW (utterance already consumed by WinSpeech)";
+                return false;
+            }
+
+            if (_dtwMatcher.TotalSampleCount <= 0) return false;
+
+            // Step 2: Wave 11 75ms Micro-Pause Rapid Token Splitting ("Một - Hai - Móc!" in one breath)
             var segments = SplitUtteranceByMicroPauses(_utterancePcmBuffer, _utterancePcmCount, noiseRms);
             if (segments != null && segments.Count >= 2)
             {
@@ -1396,6 +1800,10 @@ namespace Steelbond.Voice
 
                     float[] slice = new float[len];
                     Array.Copy(_utterancePcmBuffer, start, slice, 0, len);
+
+                    var segQuality = _dtwMatcher.AnalyzeSignalQuality(slice, len, noiseRms, minDurationSec: 0.095f, maxDurationSec: 1.48f);
+                    if (!segQuality.IsValidSpeech) continue;
+
                     var tokenSample = _dtwMatcher.ExtractVoicePrint(slice, len, noiseRms);
                     if (tokenSample == null) continue;
 
@@ -1410,37 +1818,50 @@ namespace Steelbond.Voice
 
                 if (matchedChain.Count >= 2)
                 {
-                    DispatchRapidChain(matchedChain, confSum / matchedChain.Count, "DTW Rapid Stream");
-                    return;
+                    return DispatchRapidChain(matchedChain, confSum / matchedChain.Count, "DTW Rapid Stream");
                 }
             }
 
-            // Standard single-utterance DTW match
+            // Step 3: Enforce strict <= 1.48s duration cap on unbroken single utterances (blocks table bumps / hums)
+            if (fullQuality.ActiveDurationSeconds > 1.48f)
+            {
+                NoiseRejectedCount++;
+                LastEngineTrace = $"NOISE_REJECT:Single burst too long ({fullQuality.ActiveDurationSeconds:0.00}s)";
+                _lastHeardSummary = $"Lọc nhiễu: Âm kéo dài bất thường ({fullQuality.ActiveDurationSeconds:0.00}s)";
+                OnVoiceStateChanged?.Invoke();
+                return false;
+            }
+
+            // Step 4: 32-Dim DTW Match (16 Log-Mel + 16 Delta, +/-45% speed tolerance, Z-score + Margin gate)
             var liveSample = _dtwMatcher.ExtractVoicePrint(_utterancePcmBuffer, _utterancePcmCount, noiseRms);
-            if (liveSample == null) return;
+            if (liveSample == null) return false;
 
             var match = _dtwMatcher.MatchUtterance(liveSample, dtwMinConfidence01);
             if (match.Matched && !string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var singleBinding))
             {
-                DispatchAction(singleBinding, match.Confidence01, "DTW VoicePrint", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
+                string src = string.IsNullOrEmpty(sourceLabel) ? "DTW VoicePrint" : sourceLabel;
+                return DispatchAction(singleBinding, match.Confidence01, src, bypassCooldown: bypassCooldown, forceShowcase: ShowcaseModeActive);
             }
-            else if (!string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var nearest))
+
+            if (!string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var nearest))
             {
                 int pct = Mathf.RoundToInt(match.Confidence01 * 100f);
-                _lastHeardSummary = $"Chưa đủ khớp ({pct}% < {Mathf.RoundToInt(dtwMinConfidence01 * 100f)}%) — gần nhất: {nearest.DisplayNameVn}";
+                LastEngineTrace = $"DTW_MISS:{nearest.ActionId} ({pct}%, {match.RejectionReason})";
+                _lastHeardSummary = $"Chưa đủ khớp ({pct}% • {match.RejectionReason}) — gần nhất: {nearest.DisplayNameVn}";
                 OnVoiceStateChanged?.Invoke();
             }
+            return false;
         }
 
         /// <summary>
-        /// Splits a multi-word spoken breath into individual sub-utterance PCM ranges (startSample, length)
-        /// whenever RMS dips below the micro-pause threshold for >= 85ms between >= 110ms spoken bursts.
+        /// Wave 11 75ms Micro-Pause Rapid Splitter: splits a multi-word spoken breath into individual PCM tokens
+        /// whenever RMS dips below the micro-pause threshold for >= 75ms (4x16ms) between >= 96ms spoken bursts.
         /// </summary>
         private static List<Vector2Int> SplitUtteranceByMicroPauses(float[] pcm, int count, float noiseRms)
         {
             const int hop = 256; // 16ms @ 16kHz
             int frames = count / hop;
-            if (frames < 18) return null; // Too short (< ~290ms) to contain 2 tokens + 85ms pause
+            if (frames < 15) return null; // Too short (< ~240ms) to contain 2 rapid tokens + 75ms micro-pause
 
             float[] rms = new float[frames];
             float peak = 0f;
@@ -1458,9 +1879,9 @@ namespace Steelbond.Voice
                 if (r > peak) peak = r;
             }
 
-            float dipThresh = Mathf.Max(noiseRms * 1.45f, peak * 0.13f);
-            const int minPauseFrames = 5;  // 5 * 16ms = 80-85ms micro-pause
-            const int minTokenFrames = 7;  // 7 * 16ms = 112ms minimum syllable burst
+            float dipThresh = Mathf.Max(noiseRms * 1.45f, peak * 0.14f);
+            const int minPauseFrames = 4;  // 4 * 16ms ~ 64-75ms rapid micro-pause
+            const int minTokenFrames = 6;  // 6 * 16ms = 96ms rapid syllable burst
 
             var ranges = new List<Vector2Int>(5);
             bool inToken = false;
@@ -1583,18 +2004,26 @@ namespace Steelbond.Voice
             float conf = args.confidence == ConfidenceLevel.High ? 0.96f
                 : args.confidence == ConfidenceLevel.Medium ? 0.85f : 0.74f;
 
+            HandleWindowsPhraseRecognizedCore(key, conf, bypassCooldown: false);
+        }
+#endif
+
+        private bool HandleWindowsPhraseRecognizedCore(string key, float conf, bool bypassCooldown)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return false;
+
             if (_compoundPhraseToActionIds.TryGetValue(key, out var compoundIds))
             {
-                DispatchCompoundIds(compoundIds, conf, "WinSpeech Rapid");
-                return;
+                return DispatchCompoundIds(compoundIds, conf, "WinSpeech Rapid", bypassCooldown);
             }
 
             if (_phraseToBinding.TryGetValue(key, out var binding))
             {
-                DispatchAction(binding, conf, "Windows Speech", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
+                return DispatchAction(binding, conf, "Windows Speech", bypassCooldown: bypassCooldown, forceShowcase: ShowcaseModeActive);
             }
+
+            return false;
         }
-#endif
 
         // =====================================================================
         // JSON PROFILE PERSISTENCE
@@ -1606,7 +2035,8 @@ namespace Steelbond.Voice
             {
                 PreferredMicName = _activeMicDevice ?? string.Empty,
                 VoiceThreshold01 = voiceThreshold01,
-                NoiseFloor01 = _noiseFloor01
+                NoiseFloor01 = _noiseFloor01,
+                RapidChainMode = rapidChainMode
             };
 
             for (int i = 0; i < _allBindings.Count; i++)
@@ -1645,6 +2075,7 @@ namespace Steelbond.Voice
             }
             voiceThreshold01 = Mathf.Clamp(data.VoiceThreshold01, 0.015f, 0.50f);
             _noiseFloor01 = Mathf.Clamp(data.NoiseFloor01, 0.004f, 0.25f);
+            rapidChainMode = data.Version >= 4 ? data.RapidChainMode : true;
 
             if (data.Actions == null) return;
             for (int i = 0; i < data.Actions.Count; i++)

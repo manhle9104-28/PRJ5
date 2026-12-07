@@ -410,4 +410,40 @@ namespace Steelbond.Core
             return (MatchScoreboardState)MemberwiseClone();
         }
     }
+
+    [Serializable]
+    public struct ShadowPoseFrame
+    {
+        public bool IsActive;
+        public float LeanX;
+        public float Crouch01;
+        public bool HighGuard;
+        public bool HasContinuousHands;
+        public Vector2 LeftHandNorm;
+        public Vector2 RightHandNorm;
+        public float LeftHandExtension01;
+        public float RightHandExtension01;
+        public bool HasStrikeTrigger;
+        public AttackType TriggeredStrike;
+        public bool HasGuardTrigger;
+        public GuardState TriggeredGuard;
+        public float Confidence01;
+    }
+
+    [Serializable]
+    public struct VoiceQueueStepSnapshot
+    {
+        public string LabelVn;
+        public VoiceActionKind Kind;
+        public int Status; // 0 = Queued, 1 = Executing, 2 = Completed
+    }
+
+    [Serializable]
+    public struct VoiceQueueTickerSnapshot
+    {
+        public VoiceQueueStepSnapshot[] Steps;
+        public int CompletedCount;
+        public int TotalCount;
+        public string EngineSummary;
+    }
 }

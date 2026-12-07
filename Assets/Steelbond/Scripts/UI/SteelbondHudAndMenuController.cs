@@ -125,7 +125,7 @@ namespace Steelbond.UI
         private UnityEngine.UI.Image _fightShadowBtnBg;
         private UnityEngine.UI.Text _fightShadowBtnText;
 
-        // Wave 5 Mirrored Shadow Cam PiP & Dynamic Combat Callouts
+        // Wave 5 & Wave 11 Mirrored Shadow Cam PiP, Calibration Controls & Noisy-Boy Live Combo Queue Ticker
         private GameObject _shadowPipRoot;
         private RectTransform _shadowPipRect;
         private UnityEngine.UI.RawImage _shadowPipPreviewImg;
@@ -134,10 +134,24 @@ namespace Steelbond.UI
         private UnityEngine.UI.Image _shadowLeftBarFill;
         private UnityEngine.UI.Image _shadowCenterBarFill;
         private UnityEngine.UI.Image _shadowRightBarFill;
+        private UnityEngine.UI.Slider _shadowSensitivitySlider;
+        private UnityEngine.UI.Text _shadowSensitivityValText;
         private CanvasGroup _combatCalloutGroup;
         private UnityEngine.UI.Image _combatCalloutBg;
         private UnityEngine.UI.Text _combatCalloutText;
         private float _combatCalloutTimer;
+
+        // Wave 11 Noisy-Boy Live Combo Queue Ticker (visible in BOTH Hangar Showcase & Fighting!)
+        private const int MaxTickerChips = 8;
+        private GameObject _noisyBoyTickerRoot;
+        private RectTransform _noisyBoyTickerRect;
+        private UnityEngine.UI.Text _noisyBoyTickerHeaderText;
+        private UnityEngine.UI.Text _noisyBoyTickerEngineBadge;
+        private readonly GameObject[] _tickerChipRoots = new GameObject[MaxTickerChips];
+        private readonly UnityEngine.UI.Image[] _tickerChipBgs = new UnityEngine.UI.Image[MaxTickerChips];
+        private readonly UnityEngine.UI.Text[] _tickerChipTexts = new UnityEngine.UI.Text[MaxTickerChips];
+        private VoiceQueueTickerSnapshot _lastTickerSnapshot;
+        private int _activeTickerChipIndex = -1;
 
         // Fight HUD widgets
         private FighterHudWidgets _playerHud;
@@ -241,6 +255,10 @@ namespace Steelbond.UI
         public CameraMode CurrentCameraMode => _currentCameraMode;
         public bool IsVoiceTrainerOpen => _voiceTrainerOpen;
         public SteelbondVoiceStudioPanel VoiceStudioPanel => _voiceStudioPanel;
+        public bool IsNoisyBoyTickerVisible => _noisyBoyTickerRoot != null && _noisyBoyTickerRoot.activeSelf;
+        public int NoisyBoyTickerStepCount => _lastTickerSnapshot.TotalCount;
+        public GameObject NoisyBoyTickerRoot => _noisyBoyTickerRoot;
+        public GameObject ShadowPipRoot => _shadowPipRoot;
 
         private void Awake()
         {
@@ -289,6 +307,7 @@ namespace Steelbond.UI
             }
 
             UpdateVoiceLiveMeters(dt);
+            UpdateNoisyBoyTickerPulse();
             UpdateShadowPipMonitor(dt);
             UpdateCombatCalloutBanner(dt);
             UpdateCockpitVisorVisuals(dt);
@@ -332,6 +351,7 @@ namespace Steelbond.UI
             BuildSlowMoReplayOverlay();
             BuildPitStopWorkbench();
             BuildMatchResultOverlay();
+            BuildNoisyBoyComboTicker();
             BuildShadowPipMonitor();
             BuildCombatCalloutBanner();
 
@@ -895,6 +915,7 @@ namespace Steelbond.UI
             CombatEvents.OnGuardCrushed += HandleGuardCrushed;
             CombatEvents.OnUnderdogSurgeChanged += HandleUnderdogSurgeChanged;
             CombatEvents.OnRapidVoiceChainQueued += HandleRapidVoiceChainQueued;
+            CombatEvents.OnVoiceQueueTickerUpdated += HandleVoiceQueueTickerUpdated;
             CombatEvents.OnShadowModeStateChanged += HandleShadowModeStateChanged;
         }
 
@@ -914,6 +935,7 @@ namespace Steelbond.UI
             CombatEvents.OnGuardCrushed -= HandleGuardCrushed;
             CombatEvents.OnUnderdogSurgeChanged -= HandleUnderdogSurgeChanged;
             CombatEvents.OnRapidVoiceChainQueued -= HandleRapidVoiceChainQueued;
+            CombatEvents.OnVoiceQueueTickerUpdated -= HandleVoiceQueueTickerUpdated;
             CombatEvents.OnShadowModeStateChanged -= HandleShadowModeStateChanged;
 
             if (_voiceManager != null)
@@ -1000,6 +1022,7 @@ namespace Steelbond.UI
         {
             SetPhase(next);
             UpdateShadowPipAnchor();
+            UpdateNoisyBoyTickerAnchor();
         }
 
         private void HandleCounterBreakerLanded(int attackerIndex, int defenderIndex, Vector3 hitPoint)
@@ -1043,13 +1066,115 @@ namespace Steelbond.UI
             if (moveNamesVn == null || moveNamesVn.Length == 0) return;
             int pct = Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f);
             string chain = string.Join(" -> ", moveNamesVn).ToUpperInvariant();
-            ShowVoiceToast($"» CHUỖI LỆNH NHANH: {chain}  ({pct}%)");
+            if (!IsNoisyBoyTickerVisible)
+            {
+                ShowVoiceToast($"» CHUỖI NHANH: {chain} ({pct}%)");
+            }
             ShowCombatCallout(
                 $"» CHUỖI LỆNH NHANH: {chain}  ({pct}%)",
                 new Color(0.06f, 0.22f, 0.34f, 0.92f),
                 SteelbondUiTheme.AccentCyan,
                 2.4f);
             RefreshVoiceWidgets();
+        }
+
+        private void HandleVoiceQueueTickerUpdated(VoiceQueueTickerSnapshot snapshot)
+        {
+            _lastTickerSnapshot = snapshot;
+            if (_noisyBoyTickerRoot == null) return;
+
+            bool allowedPhase = _currentPhase == GameMatchPhase.HangarInspect ||
+                                _currentPhase == GameMatchPhase.Fighting ||
+                                _currentPhase == GameMatchPhase.RoundIntro;
+            bool hasSteps = allowedPhase && snapshot.Steps != null && snapshot.Steps.Length > 0 && snapshot.TotalCount > 0;
+            _noisyBoyTickerRoot.SetActive(hasSteps);
+            if (!hasSteps)
+            {
+                _activeTickerChipIndex = -1;
+                return;
+            }
+
+            UpdateNoisyBoyTickerAnchor();
+
+            if (_noisyBoyTickerHeaderText != null)
+            {
+                _noisyBoyTickerHeaderText.text = $"NOISY-BOY COMBO QUEUE  ({snapshot.CompletedCount}/{snapshot.TotalCount})";
+            }
+            if (_noisyBoyTickerEngineBadge != null)
+            {
+                _noisyBoyTickerEngineBadge.text = !string.IsNullOrEmpty(snapshot.EngineSummary)
+                    ? snapshot.EngineSummary
+                    : (_voiceManager != null && _voiceManager.RapidChainMode ? "32-Dim Rapid" : "Voice Stream");
+            }
+
+            _activeTickerChipIndex = -1;
+            int count = Mathf.Min(snapshot.Steps.Length, MaxTickerChips);
+            for (int i = 0; i < MaxTickerChips; i++)
+            {
+                if (_tickerChipRoots[i] == null) continue;
+                bool active = i < count;
+                _tickerChipRoots[i].SetActive(active);
+                if (!active) continue;
+
+                var step = snapshot.Steps[i];
+                string lbl = !string.IsNullOrEmpty(step.LabelVn) ? step.LabelVn : step.Kind.ToString().ToUpperInvariant();
+                if (step.Status == 2)
+                {
+                    // Completed step: dim green chip
+                    _tickerChipBgs[i].color = new Color(0.08f, 0.28f, 0.19f, 0.92f);
+                    _tickerChipTexts[i].text = $"✓ {lbl}";
+                    _tickerChipTexts[i].color = new Color(0.56f, 0.92f, 0.72f, 0.92f);
+                }
+                else if (step.Status == 1)
+                {
+                    // Executing step: pulsing gold/cyan chip
+                    _activeTickerChipIndex = i;
+                    _tickerChipBgs[i].color = SteelbondUiTheme.AccentAmber;
+                    _tickerChipTexts[i].text = $"▶ {lbl}";
+                    _tickerChipTexts[i].color = new Color(0.03f, 0.05f, 0.08f, 1f);
+                }
+                else
+                {
+                    // Queued upcoming step: crisp cyan industrial chip
+                    _tickerChipBgs[i].color = new Color(0.06f, 0.24f, 0.36f, 0.96f);
+                    _tickerChipTexts[i].text = $"◦ {lbl}";
+                    _tickerChipTexts[i].color = SteelbondUiTheme.AccentCyan;
+                }
+            }
+        }
+
+        private void UpdateNoisyBoyTickerAnchor()
+        {
+            if (_noisyBoyTickerRect == null) return;
+
+            if (_currentPhase == GameMatchPhase.HangarInspect)
+            {
+                // Top-center cleanly clear of BrandHeader (left), VoiceStudio (right), and ShadowPiP!
+                _noisyBoyTickerRect.anchorMin = new Vector2(0.5f, 1f);
+                _noisyBoyTickerRect.anchorMax = new Vector2(0.5f, 1f);
+                _noisyBoyTickerRect.pivot = new Vector2(0.5f, 1f);
+                _noisyBoyTickerRect.anchoredPosition = new Vector2(-10f, -22f);
+                _noisyBoyTickerRect.sizeDelta = new Vector2(676f, 64f);
+            }
+            else
+            {
+                // Fighting: bottom-left stacked cleanly right above VoiceTacticalDeck (top edge y=154)
+                _noisyBoyTickerRect.anchorMin = new Vector2(0f, 0f);
+                _noisyBoyTickerRect.anchorMax = new Vector2(0f, 0f);
+                _noisyBoyTickerRect.pivot = new Vector2(0f, 0f);
+                _noisyBoyTickerRect.anchoredPosition = new Vector2(24f, 160f);
+                _noisyBoyTickerRect.sizeDelta = new Vector2(634f, 64f);
+            }
+        }
+
+        private void UpdateNoisyBoyTickerPulse()
+        {
+            if (_noisyBoyTickerRoot == null || !_noisyBoyTickerRoot.activeSelf) return;
+            if (_activeTickerChipIndex >= 0 && _activeTickerChipIndex < MaxTickerChips && _tickerChipBgs[_activeTickerChipIndex] != null)
+            {
+                float p = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 11f);
+                _tickerChipBgs[_activeTickerChipIndex].color = Color.Lerp(SteelbondUiTheme.AccentAmber, SteelbondUiTheme.AccentCyan, p * 0.45f);
+            }
         }
 
         private void HandleShadowModeStateChanged(bool active, string statusText)
@@ -1169,18 +1294,27 @@ namespace Steelbond.UI
                 {
                     _shadowPipPreviewImg.texture = tex;
                 }
-                _shadowPipPreviewImg.uvRect = _shadowController.IsUsingPhysicalWebcam
-                    ? new Rect(1f, 0f, -1f, 1f)
-                    : new Rect(0f, 0f, 1f, 1f);
+                // Overlay texture is already pre-mirrored with right-side-up tracking overlays!
+                _shadowPipPreviewImg.uvRect = new Rect(0f, 0f, 1f, 1f);
             }
 
             if (_shadowPipModeBadge != null)
             {
-                _shadowPipModeBadge.text = _shadowController.IsUsingPhysicalWebcam ? "[WEBCAM]" : "[MOUSE]";
+                _shadowPipModeBadge.text = _shadowController.IsUsingPhysicalWebcam ? "[CV WEBCAM]" : "[MOUSE CV]";
             }
             if (_shadowPipStatusText != null)
             {
-                _shadowPipStatusText.text = _shadowController.LastTriggeredMoveLabel;
+                _shadowPipStatusText.text = !string.IsNullOrEmpty(_shadowController.LastDetectedGestureName)
+                    ? _shadowController.LastDetectedGestureName
+                    : _shadowController.LastTriggeredMoveLabel;
+            }
+            if (_shadowSensitivitySlider != null)
+            {
+                _shadowSensitivitySlider.SetValueWithoutNotify(_shadowController.Sensitivity);
+            }
+            if (_shadowSensitivityValText != null)
+            {
+                _shadowSensitivityValText.text = $"Độ nhạy: {_shadowController.Sensitivity:0.0}x";
             }
             if (_shadowLeftBarFill != null)
                 _shadowLeftBarFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(_shadowController.LeftZoneMotion01), 1f);
@@ -1211,6 +1345,12 @@ namespace Steelbond.UI
             if (_shadowController != null)
             {
                 RefreshShadowUiState(_shadowController.IsActive, _shadowController.StatusText);
+            }
+            if (_noisyBoyTickerRoot != null)
+            {
+                bool keepTicker = (isHangar || isFightHud) && _lastTickerSnapshot.Steps != null && _lastTickerSnapshot.TotalCount > 0;
+                _noisyBoyTickerRoot.SetActive(keepTicker);
+                if (keepTicker) UpdateNoisyBoyTickerAnchor();
             }
 
             RefreshCockpitVisibility();
@@ -1965,16 +2105,23 @@ namespace Steelbond.UI
                 new Vector2(24f, 20f), new Vector2(634f, 134f),
                 SteelbondUiTheme.BgGlass, true, true);
 
-            // Floating Voice Command Toast Banner directly above deck
+            // Floating Voice Command Toast Banner stacked cleanly above NoisyBoyQueueTicker
             var toastPanel = SteelbondUiPrimitives.CreatePanel(
                 "VoiceToastBanner", deckPanel.rectTransform,
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 0f),
-                new Vector2(0f, 8f), new Vector2(0f, 36f),
+                new Vector2(0f, 76f), new Vector2(0f, 34f),
                 new Color(0.06f, 0.24f, 0.34f, 0.94f), true, false);
             _voiceToastGroup = toastPanel.gameObject.AddComponent<CanvasGroup>();
             _voiceToastGroup.alpha = 0f;
             _voiceToastGroup.blocksRaycasts = false;
-            _voiceToastText = SteelbondUiPrimitives.CreateText("ToastTxt", toastPanel.rectTransform, "", 16, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            _voiceToastText = SteelbondUiPrimitives.CreateText("ToastTxt", toastPanel.rectTransform, "", 14, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            _voiceToastText.rectTransform.offsetMin = new Vector2(12f, 2f);
+            _voiceToastText.rectTransform.offsetMax = new Vector2(-12f, -2f);
+            _voiceToastText.resizeTextForBestFit = true;
+            _voiceToastText.resizeTextMinSize = 10;
+            _voiceToastText.resizeTextMaxSize = 14;
+            _voiceToastText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _voiceToastText.verticalOverflow = VerticalWrapMode.Truncate;
 
             // Deck Header + Mic Bar + Mic Toggle
             var hdrRt = SteelbondUiPrimitives.CreateRect("DeckHeader", deckPanel.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(-20f, 26f));
@@ -2077,22 +2224,78 @@ namespace Steelbond.UI
             }
         }
 
+        private void BuildNoisyBoyComboTicker()
+        {
+            var panel = SteelbondUiPrimitives.CreatePanel(
+                "NoisyBoyQueueTicker", _canvasRoot,
+                new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(24f, 160f), new Vector2(634f, 64f),
+                SteelbondUiTheme.BgGlassStrong, true, false);
+            _noisyBoyTickerRoot = panel.gameObject;
+            _noisyBoyTickerRect = panel.rectTransform;
+
+            var accentBar = SteelbondUiPrimitives.CreatePanel(
+                "TickerAccent", _noisyBoyTickerRect,
+                new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f),
+                Vector2.zero, new Vector2(4f, 0f),
+                SteelbondUiTheme.AccentCyan, false, false);
+            accentBar.rectTransform.offsetMin = new Vector2(0f, 5f);
+            accentBar.rectTransform.offsetMax = new Vector2(4f, -5f);
+
+            var hdrRt = SteelbondUiPrimitives.CreateRect("Header", _noisyBoyTickerRect, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(-20f, 18f));
+            _noisyBoyTickerHeaderText = SteelbondUiPrimitives.CreateText("Title", hdrRt, "NOISY-BOY COMBO QUEUE (0/0)", 11, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleLeft, FontStyle.Bold, false);
+            _noisyBoyTickerEngineBadge = SteelbondUiPrimitives.CreateText("EngineBadge", hdrRt, "32-Dim Rapid", 10, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleRight, FontStyle.Bold, false);
+
+            var chipRow = SteelbondUiPrimitives.CreateRect("ChipRow", _noisyBoyTickerRect, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 6f), new Vector2(-20f, 32f));
+            var hlg = chipRow.gameObject.AddComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+            hlg.spacing = 6f;
+            hlg.childAlignment = TextAnchor.MiddleLeft;
+            hlg.childControlWidth = true;
+            hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = true;
+            hlg.childForceExpandHeight = true;
+
+            for (int i = 0; i < MaxTickerChips; i++)
+            {
+                var chipImg = SteelbondUiPrimitives.CreatePanel(
+                    $"TickerChip_{i}", chipRow,
+                    Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f),
+                    Vector2.zero, Vector2.zero,
+                    new Color(0.06f, 0.24f, 0.36f, 0.96f), true, false);
+                var txt = SteelbondUiPrimitives.CreateText(
+                    "Txt", chipImg.rectTransform, "◦ ĐÒN", 11,
+                    SteelbondUiTheme.AccentCyan, TextAnchor.MiddleCenter, FontStyle.Bold, false);
+                txt.resizeTextForBestFit = true;
+                txt.resizeTextMinSize = 8;
+                txt.resizeTextMaxSize = 12;
+                txt.rectTransform.offsetMin = new Vector2(4f, 2f);
+                txt.rectTransform.offsetMax = new Vector2(-4f, -2f);
+
+                _tickerChipRoots[i] = chipImg.gameObject;
+                _tickerChipBgs[i] = chipImg;
+                _tickerChipTexts[i] = txt;
+                _tickerChipRoots[i].SetActive(false);
+            }
+
+            _noisyBoyTickerRoot.SetActive(false);
+        }
+
         private void BuildShadowPipMonitor()
         {
             var card = SteelbondUiPrimitives.CreatePanel(
                 "ShadowPipMonitor", _canvasRoot,
                 new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f),
-                new Vector2(-24f, -22f), new Vector2(236f, 224f),
+                new Vector2(-24f, -22f), new Vector2(252f, 294f),
                 SteelbondUiTheme.BgGlassStrong, true, true);
             _shadowPipRoot = card.gameObject;
             _shadowPipRect = card.rectTransform;
 
-            var hdrRt = SteelbondUiPrimitives.CreateRect("Hdr", _shadowPipRect, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(-16f, 22f));
+            var hdrRt = SteelbondUiPrimitives.CreateRect("Hdr", _shadowPipRect, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -5f), new Vector2(-16f, 22f));
             SteelbondUiPrimitives.CreateText("Title", hdrRt, "● SHADOW CAM [F9]", 11, SteelbondUiTheme.StatusHealthy, TextAnchor.MiddleLeft, FontStyle.Bold, false);
-            _shadowPipModeBadge = SteelbondUiPrimitives.CreateText("Mode", hdrRt, "[MOUSE]", 10, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleRight, FontStyle.Bold, false);
+            _shadowPipModeBadge = SteelbondUiPrimitives.CreateText("Mode", hdrRt, "[MOUSE CV]", 10, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleRight, FontStyle.Bold, false);
 
-            // 220 x 165 Mirrored PiP Preview RawImage
-            var prevRt = SteelbondUiPrimitives.CreateRect("PipPreview", _shadowPipRect, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(220f, 165f));
+            // 236 x 165 Live Annotated CV PiP Preview RawImage (crosshair + hand boxes + strike arrow)
+            var prevRt = SteelbondUiPrimitives.CreateRect("PipPreview", _shadowPipRect, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -29f), new Vector2(236f, 165f));
             _shadowPipPreviewImg = prevRt.gameObject.AddComponent<UnityEngine.UI.RawImage>();
             _shadowPipPreviewImg.color = Color.white;
             _shadowPipPreviewImg.raycastTarget = false;
@@ -2103,11 +2306,60 @@ namespace Steelbond.UI
             _shadowCenterBarFill = CreatePipZoneBar(zRow, "C", 0.34f, 0.66f, SteelbondUiTheme.StatusHealthy, "THỦ");
             _shadowRightBarFill = CreatePipZoneBar(zRow, "R", 0.68f, 1f, SteelbondUiTheme.AccentAmber, "PHẢI");
 
-            var footRt = SteelbondUiPrimitives.CreateRect("Status", _shadowPipRect, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 4f), new Vector2(-16f, 22f));
-            _shadowPipStatusText = SteelbondUiPrimitives.CreateText("Txt", footRt, "Sẵn sàng phản chiếu", 11, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold, false);
+            // Live Gesture Status Text directly below PiP preview
+            var statusRt = SteelbondUiPrimitives.CreateRect("Status", _shadowPipRect, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -198f), new Vector2(-16f, 22f));
+            _shadowPipStatusText = SteelbondUiPrimitives.CreateText("Txt", statusRt, "Sẵn sàng phản chiếu", 11, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold, false);
             _shadowPipStatusText.resizeTextForBestFit = true;
             _shadowPipStatusText.resizeTextMinSize = 9;
             _shadowPipStatusText.resizeTextMaxSize = 11;
+
+            // Wave 11 Compact Calibration Row: [< Cam >] [Căn Giữa] [Học Nền]
+            var calRow = SteelbondUiPrimitives.CreateRect("CalibrationRow", _shadowPipRect, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -224f), new Vector2(-16f, 28f));
+            var camBtn = SteelbondUiPrimitives.CreateButton("ShadowCycleCamBtn", calRow, "< Cam >", 10, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, () => _shadowController?.CycleWebcam(), out _, out _);
+            var camRt = camBtn.GetComponent<RectTransform>();
+            camRt.anchorMin = new Vector2(0f, 0f); camRt.anchorMax = new Vector2(0.32f, 1f); camRt.offsetMin = Vector2.zero; camRt.offsetMax = new Vector2(-2f, 0f);
+
+            var zeroBtn = SteelbondUiPrimitives.CreateButton("ShadowZeroPoseBtn", calRow, "Căn Giữa", 10, SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentCyan, () => _shadowController?.CalibrateZeroPose(), out _, out _);
+            var zBtnRt = zeroBtn.GetComponent<RectTransform>();
+            zBtnRt.anchorMin = new Vector2(0.33f, 0f); zBtnRt.anchorMax = new Vector2(0.67f, 1f); zBtnRt.offsetMin = new Vector2(1f, 0f); zBtnRt.offsetMax = new Vector2(-1f, 0f);
+
+            var bgBtn = SteelbondUiPrimitives.CreateButton("ShadowResetBgBtn", calRow, "Học Nền", 10, SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentAmber, () => _shadowController?.ResetBackgroundModel(), out _, out _);
+            var bBtnRt = bgBtn.GetComponent<RectTransform>();
+            bBtnRt.anchorMin = new Vector2(0.68f, 0f); bBtnRt.anchorMax = new Vector2(1f, 1f); bBtnRt.offsetMin = new Vector2(2f, 0f); bBtnRt.offsetMax = Vector2.zero;
+
+            // Wave 11 Compact Sensitivity Slider Row (0.5x .. 2.0x)
+            var sensRow = SteelbondUiPrimitives.CreateRect("SensitivityRow", _shadowPipRect, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 8f), new Vector2(-16f, 24f));
+            var sensLblRt = SteelbondUiPrimitives.CreateRect("Lbl", sensRow, new Vector2(0f, 0f), new Vector2(0.42f, 1f), new Vector2(0f, 0.5f), Vector2.zero, Vector2.zero);
+            _shadowSensitivityValText = SteelbondUiPrimitives.CreateText("Txt", sensLblRt, "Độ nhạy: 1.0x", 10, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleLeft, FontStyle.Bold, false);
+
+            var sensSliderGo = new GameObject("ShadowSensitivitySlider", typeof(RectTransform), typeof(UnityEngine.UI.Slider));
+            var ssRt = sensSliderGo.GetComponent<RectTransform>();
+            ssRt.SetParent(sensRow, false);
+            ssRt.anchorMin = new Vector2(0.43f, 0f);
+            ssRt.anchorMax = new Vector2(1f, 1f);
+            ssRt.offsetMin = Vector2.zero;
+            ssRt.offsetMax = Vector2.zero;
+
+            SteelbondUiPrimitives.CreatePanel("Track", ssRt, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-18f, 6f), SteelbondUiTheme.BgTrack, false, true);
+            // Fixed 14px vertical handle area with 9px horizontal margin so Unity Slider keeps exact 14x14 circular knob!
+            var sHandleArea = SteelbondUiPrimitives.CreateRect("HandleArea", ssRt, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-18f, 14f));
+            var sHandleRt = SteelbondUiPrimitives.CreateRect("Handle", sHandleArea, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(14f, 0f));
+            var sHandleImg = sHandleRt.gameObject.AddComponent<UnityEngine.UI.Image>();
+            sHandleImg.sprite = SteelbondUiPrimitives.GetCircleSprite();
+            sHandleImg.color = SteelbondUiTheme.AccentCyan;
+            sHandleImg.raycastTarget = true;
+
+            _shadowSensitivitySlider = sensSliderGo.GetComponent<UnityEngine.UI.Slider>();
+            _shadowSensitivitySlider.targetGraphic = sHandleImg;
+            _shadowSensitivitySlider.handleRect = sHandleRt;
+            _shadowSensitivitySlider.minValue = 0.5f;
+            _shadowSensitivitySlider.maxValue = 2.0f;
+            _shadowSensitivitySlider.value = 1.0f;
+            _shadowSensitivitySlider.onValueChanged.AddListener(val =>
+            {
+                _shadowController?.SetSensitivity(val);
+                if (_shadowSensitivityValText != null) _shadowSensitivityValText.text = $"Độ nhạy: {val:0.0}x";
+            });
 
             _shadowPipRoot.SetActive(false);
         }

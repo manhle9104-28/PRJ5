@@ -129,11 +129,20 @@ namespace Steelbond.Combat
         private bool _isProceduralPaused;
         private bool _isHitStopFrozen;
 
-        // Charlie-Atom Webcam Shadowing live pose overlay
+        // Charlie-Atom Webcam Shadowing live 1:1 pose & hand overlay
         private float _shadowOverrideTimer;
+        private bool _shadowFrameActive;
         private float _shadowLeanX;
         private float _shadowCrouch01;
         private bool _shadowHighGuard;
+        private GuardState _shadowGuardOverride = GuardState.None;
+        private bool _shadowHasContinuousHands;
+        private Vector2 _shadowLeftHandNorm = new Vector2(-0.45f, 0.55f);
+        private Vector2 _shadowRightHandNorm = new Vector2(0.45f, 0.55f);
+        private float _shadowLeftHandExt01;
+        private float _shadowRightHandExt01;
+        private Vector3 _liveShadowLeftHandWorld;
+        private Vector3 _liveShadowRightHandWorld;
 
         // Active Attack Arc state + Live Aim & Contact Clamp
         private AttackType _activeAttack;
@@ -192,8 +201,18 @@ namespace Steelbond.Combat
         public bool IsHangarFlexActive => _isHangarFlexActive || IsShowcaseActionActive;
         public bool IsShowcaseActionActive => _showcaseSteps.Count > 0 || _showcaseSettlingOut;
         public AttackMotionPhase CurrentAttackPhase => _attackPhase;
+        public int ShowcaseCurrentStepIndex => _showcaseStepIndex;
+        public int ShowcaseStepCount => _showcaseSteps.Count;
 
-        // Verification / QA telemetry properties
+        // Hangar showcase chain lifecycle events (for Noisy-Boy Ticker sync in HangarInspect)
+        public event Action<int, VoiceActionKind> OnShowcaseStepStarted;
+        public event Action<int, VoiceActionKind> OnShowcaseStepCompleted;
+        public event Action OnShowcaseSequenceFinished;
+
+        // Wave 11 Atom Shadowing & Verification / QA telemetry properties
+        public bool IsShadowFrameActive => _shadowFrameActive && _shadowOverrideTimer > 0f;
+        public Vector3 LiveShadowLeftHandWorld => _liveShadowLeftHandWorld;
+        public Vector3 LiveShadowRightHandWorld => _liveShadowRightHandWorld;
         public float LeftElbowAngleDegrees => _leftArmSpring.LastElbowAngleDeg;
         public float RightElbowAngleDegrees => _rightArmSpring.LastElbowAngleDeg;
         public float LastSelfCollisionDepthMeters => _lastSelfCollisionDepthMeters;
@@ -456,13 +475,54 @@ namespace Steelbond.Combat
 
         /// <summary>
         /// Drives live Charlie-Atom Webcam Shadowing upper-body lean, crouch & guard smoothly in Hangar & Fight.
+        /// Backwards-compatible wrapper forwarding to SetShadowPoseFrame(ShadowPoseFrame).
         /// </summary>
         public void SetShadowPoseOverride(float leanX, float crouch01, bool highGuard)
         {
-            _shadowLeanX = Mathf.Clamp(leanX, -1f, 1f);
-            _shadowCrouch01 = Mathf.Clamp01(crouch01);
-            _shadowHighGuard = highGuard;
-            _shadowOverrideTimer = 0.35f;
+            SetShadowPoseFrame(new ShadowPoseFrame
+            {
+                IsActive = true,
+                LeanX = leanX,
+                Crouch01 = crouch01,
+                HighGuard = highGuard,
+                HasContinuousHands = false,
+                Confidence01 = 1f
+            });
+        }
+
+        /// <summary>
+        /// Wave 11 True 1:1 Continuous Atom Shadow Mirroring:
+        /// Continuously drives Pelvis/Spine/Head weave (LeanX), Two-Bone Leg-IK Crouch (Crouch01, floor-locked >= 0.000m),
+        /// Guard state, AND continuous Two-Bone Arm IK Left/Right Hand mirroring (with full SelfCollisionCapsule pushout!).
+        /// </summary>
+        public void SetShadowPoseFrame(ShadowPoseFrame frame)
+        {
+            if (!frame.IsActive)
+            {
+                _shadowFrameActive = false;
+                _shadowOverrideTimer = 0f;
+                _shadowHighGuard = false;
+                _shadowGuardOverride = GuardState.None;
+                _shadowHasContinuousHands = false;
+                return;
+            }
+
+            _shadowFrameActive = true;
+            _shadowOverrideTimer = 0.45f;
+            _shadowLeanX = Mathf.Clamp(frame.LeanX, -1f, 1f);
+            _shadowCrouch01 = Mathf.Clamp01(frame.Crouch01);
+            _shadowHighGuard = frame.HighGuard || (frame.HasGuardTrigger && frame.TriggeredGuard == GuardState.HighGuard);
+            _shadowGuardOverride = frame.HasGuardTrigger
+                ? frame.TriggeredGuard
+                : (frame.HighGuard ? GuardState.HighGuard : GuardState.None);
+            _shadowHasContinuousHands = frame.HasContinuousHands;
+            if (frame.HasContinuousHands)
+            {
+                _shadowLeftHandNorm = new Vector2(Mathf.Clamp(frame.LeftHandNorm.x, -1f, 1f), Mathf.Clamp01(frame.LeftHandNorm.y));
+                _shadowRightHandNorm = new Vector2(Mathf.Clamp(frame.RightHandNorm.x, -1f, 1f), Mathf.Clamp01(frame.RightHandNorm.y));
+                _shadowLeftHandExt01 = Mathf.Clamp01(frame.LeftHandExtension01);
+                _shadowRightHandExt01 = Mathf.Clamp01(frame.RightHandExtension01);
+            }
         }
 
         public void SetPunchAimTarget(Vector3? targetWorldPos)
@@ -583,10 +643,38 @@ namespace Steelbond.Combat
             _showcaseSettlingOut = false;
             _showcaseStepCueFired = false;
             ServiceHub.CombatAudio?.PlayServoWhir(transform.position + Vector3.up * 1.5f, 0.50f);
+            OnShowcaseStepStarted?.Invoke(0, _showcaseSteps[0]);
+        }
+
+        /// <summary>
+        /// Appends rapid Noisy-Boy voice steps onto the active Hangar showcase sequence (up to maxSteps)
+        /// without interrupting the currently executing move; starts fresh if idle or settling out.
+        /// </summary>
+        public void AppendShowcaseSteps(IReadOnlyList<VoiceActionKind> steps, int maxSteps = 8)
+        {
+            if (steps == null || steps.Count == 0 || _isKnockedDown || _isProceduralPaused) return;
+
+            if (_showcaseSteps.Count == 0 || _showcaseSettlingOut || _showcaseStepIndex >= _showcaseSteps.Count)
+            {
+                PlayShowcaseSequence(steps);
+                return;
+            }
+
+            _isHangarFlexActive = false;
+            _hangarFlexElapsed = 0f;
+            int cap = Mathf.Max(1, maxSteps);
+            for (int i = 0; i < steps.Count && _showcaseSteps.Count < cap; i++)
+            {
+                if (steps[i] != VoiceActionKind.None && steps[i] != VoiceActionKind.CustomCombo)
+                {
+                    _showcaseSteps.Add(steps[i]);
+                }
+            }
         }
 
         public void StopShowcaseAction()
         {
+            bool wasActive = _showcaseSteps.Count > 0 || _showcaseSettlingOut;
             _showcaseSteps.Clear();
             _showcaseStepIndex = 0;
             _showcaseStepElapsed = 0f;
@@ -594,6 +682,10 @@ namespace Steelbond.Combat
             _showcaseExitElapsed = 0f;
             _showcaseSettlingOut = false;
             _showcaseStepCueFired = false;
+            if (wasActive)
+            {
+                OnShowcaseSequenceFinished?.Invoke();
+            }
         }
 
         public void TriggerHitReaction(BodyPartId hitPart, float intensity01, float sideSign = 1f)
@@ -719,11 +811,15 @@ namespace Steelbond.Combat
                 _shadowOverrideTimer -= dt;
                 if (_shadowOverrideTimer <= 0f)
                 {
+                    _shadowFrameActive = false;
                     _shadowHighGuard = false;
+                    _shadowGuardOverride = GuardState.None;
+                    _shadowHasContinuousHands = false;
                 }
             }
             else
             {
+                _shadowFrameActive = false;
                 _shadowLeanX = Mathf.MoveTowards(_shadowLeanX, 0f, dt * 4f);
                 _shadowCrouch01 = Mathf.MoveTowards(_shadowCrouch01, 0f, dt * 4f);
             }
@@ -811,6 +907,14 @@ namespace Steelbond.Combat
                         ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
                         ref lHipFk, ref lKneeFk, ref lFootFk,
                         ref rHipFk, ref rKneeFk, ref rFootFk);
+
+                    if (_shadowOverrideTimer > 0f && _shadowGuardOverride != GuardState.None)
+                    {
+                        ApplyGuardCoreAndLegOffsets(
+                            _shadowGuardOverride,
+                            ref targetPelvisPos, ref spineRot, ref chestRot, ref headRot,
+                            ref lHipFk, ref lKneeFk, ref rHipFk, ref rKneeFk);
+                    }
                 }
             }
             else
@@ -845,21 +949,25 @@ namespace Steelbond.Combat
                     ref lHipFk, ref lKneeFk, ref rHipFk, ref rKneeFk);
             }
 
-            // Apply live Charlie-Atom Shadowing Mode torso weave & crouch cleanly!
+            // Apply live Charlie-Atom 1:1 Shadowing Mode torso weave, deep floor-locked crouch & guard cleanly!
             if (!_isKnockedDown && (_shadowOverrideTimer > 0f || Mathf.Abs(_shadowLeanX) > 0.01f || _shadowCrouch01 > 0.01f))
             {
-                targetPelvisPos += new Vector3(_shadowLeanX * 0.18f, -_shadowCrouch01 * 0.16f, 0f);
-                spineRot += new Vector3(_shadowCrouch01 * 14f, -_shadowLeanX * 12f, -_shadowLeanX * 22f);
-                chestRot += new Vector3(_shadowCrouch01 * 6f, -_shadowLeanX * 6f, -_shadowLeanX * 10f);
-                headRot += new Vector3(-_shadowCrouch01 * 8f, _shadowLeanX * 14f, _shadowLeanX * 14f);
-                if (_shadowHighGuard) effectiveGuard = GuardState.HighGuard;
+                targetPelvisPos += new Vector3(_shadowLeanX * 0.20f, -_shadowCrouch01 * 0.22f, _shadowCrouch01 * 0.04f);
+                spineRot += new Vector3(_shadowCrouch01 * 18f, -_shadowLeanX * 14f, -_shadowLeanX * 24f);
+                chestRot += new Vector3(_shadowCrouch01 * 8f, -_shadowLeanX * 7f, -_shadowLeanX * 11f);
+                headRot += new Vector3(-_shadowCrouch01 * 12f, _shadowLeanX * 16f, _shadowLeanX * 14f);
+                if (effectiveAttackPhase == AttackMotionPhase.None)
+                {
+                    if (_shadowGuardOverride != GuardState.None) effectiveGuard = _shadowGuardOverride;
+                    else if (_shadowHighGuard) effectiveGuard = GuardState.HighGuard;
+                }
             }
 
-            // Add 1.5-ton CoM hydraulic suspension dip & inertia lag (never drops Pelvis too low for Leg IK!)
+            // Add 1.5-ton CoM hydraulic suspension dip & inertia lag (strictly within Two-Bone Leg IK + Hard Floor Lock!)
             if (!_isKnockedDown)
             {
                 targetPelvisPos += _comOffset;
-                targetPelvisPos.y = Mathf.Clamp(targetPelvisPos.y, -0.24f, 0.10f);
+                targetPelvisPos.y = Mathf.Clamp(targetPelvisPos.y, -0.26f, 0.10f);
             }
 
             // 1. Apply Pelvis, Spine, ChestCore, Neck, Head FIRST!
@@ -1316,6 +1424,30 @@ namespace Steelbond.Combat
             float leftPronationDeg = -18f;
             float rightPronationDeg = 18f;
 
+            // Wave 11 True 1:1 Continuous Atom Hand Mirroring (chest frame: 0.30..0.68m forward, waist-to-forehead height)
+            // Runs whenever shadow frame provides continuous hands and no strike or explicit High/Low guard is overriding!
+            bool shadowHandsControlling = _shadowFrameActive && _shadowOverrideTimer > 0f && _shadowHasContinuousHands &&
+                                          attackPhase == AttackMotionPhase.None &&
+                                          guard != GuardState.HighGuard && guard != GuardState.LowGuard;
+            if (shadowHandsControlling)
+            {
+                float lx = Mathf.Clamp(_shadowLeftHandNorm.x * 0.54f, -0.58f, 0.22f);
+                float ly = Mathf.Lerp(-0.22f, 0.30f, _shadowLeftHandNorm.y);
+                float lz = Mathf.Lerp(0.30f, 0.68f, _shadowLeftHandExt01);
+
+                float rx = Mathf.Clamp(_shadowRightHandNorm.x * 0.54f, -0.22f, 0.58f);
+                float ry = Mathf.Lerp(-0.22f, 0.30f, _shadowRightHandNorm.y);
+                float rz = Mathf.Lerp(0.30f, 0.68f, _shadowRightHandExt01);
+
+                desiredLeftHandLocal = new Vector3(lx, ly, lz) * reachScale;
+                desiredLeftPoleLocal = new Vector3(Mathf.Min(-0.40f, lx - 0.22f), ly - 0.34f, Mathf.Lerp(0.06f, 0.24f, _shadowLeftHandExt01)) * reachScale;
+                leftPronationDeg = Mathf.Lerp(-16f, -72f, _shadowLeftHandExt01);
+
+                desiredRightHandLocal = new Vector3(rx, ry, rz) * reachScale;
+                desiredRightPoleLocal = new Vector3(Mathf.Max(0.40f, rx + 0.22f), ry - 0.34f, Mathf.Lerp(0.06f, 0.24f, _shadowRightHandExt01)) * reachScale;
+                rightPronationDeg = Mathf.Lerp(16f, 72f, _shadowRightHandExt01);
+            }
+
             bool leftIsPunching = false;
             bool rightIsPunching = false;
             bool hasDirectWorldTargetLeft = false;
@@ -1441,6 +1573,20 @@ namespace Steelbond.Combat
                 poleWorld: rightPoleWorld,
                 pronationDeg: rightPronationDeg,
                 dt: dt);
+
+            // Capture exact post-IK, post-collision-pushout world fist centers for Atom Shadow telemetry
+            if (_leftArmChain.Valid)
+            {
+                _liveShadowLeftHandWorld = _leftArmChain.GloveVolume != null
+                    ? _leftArmChain.GloveVolume.WorldCenter
+                    : _leftArmChain.Fist.TransformPoint(_leftArmChain.GloveLocalCenter);
+            }
+            if (_rightArmChain.Valid)
+            {
+                _liveShadowRightHandWorld = _rightArmChain.GloveVolume != null
+                    ? _rightArmChain.GloveVolume.WorldCenter
+                    : _rightArmChain.Fist.TransformPoint(_rightArmChain.GloveLocalCenter);
+            }
         }
 
         private void ComputeAttackArmTargets(
@@ -2687,13 +2833,22 @@ namespace Steelbond.Combat
 
                 if (_showcaseStepElapsed >= stepDuration)
                 {
+                    int completedIdx = _showcaseStepIndex;
+                    VoiceActionKind completedKind = activeStep;
                     _showcaseStepIndex++;
                     _showcaseStepElapsed = 0f;
                     _showcaseStepCueFired = false;
+                    OnShowcaseStepCompleted?.Invoke(completedIdx, completedKind);
+
                     if (_showcaseStepIndex >= _showcaseSteps.Count)
                     {
                         _showcaseSettlingOut = true;
                         _showcaseExitElapsed = 0f;
+                        OnShowcaseSequenceFinished?.Invoke();
+                    }
+                    else
+                    {
+                        OnShowcaseStepStarted?.Invoke(_showcaseStepIndex, _showcaseSteps[_showcaseStepIndex]);
                     }
                 }
             }

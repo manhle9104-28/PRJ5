@@ -57,6 +57,9 @@ namespace Steelbond.UI
         private UnityEngine.UI.Text _listenToggleText;
         private UnityEngine.UI.Image _calibrateBtnBg;
         private UnityEngine.UI.Text _calibrateBtnText;
+        private UnityEngine.UI.Image _rapidModeBtnBg;
+        private UnityEngine.UI.Text _rapidModeBtnText;
+        private UnityEngine.UI.Text _wave11TelemetryText;
         private UnityEngine.UI.Image _micMeterFill;
         private RectTransform _thresholdNotchRect;
         private UnityEngine.UI.Slider _thresholdSlider;
@@ -211,6 +214,23 @@ namespace Steelbond.UI
                 _diagHeardText.text = $"<b>Vừa nghe thấy:</b> <color=#18E0FF>{_voice.LastHeardSummary}</color>";
             }
 
+            if (_rapidModeBtnBg != null && _rapidModeBtnText != null)
+            {
+                bool rapid = _voice.RapidChainMode;
+                _rapidModeBtnBg.color = rapid
+                    ? new Color(0.08f, 0.44f, 0.56f, 0.96f)
+                    : SteelbondUiTheme.BgButton;
+                _rapidModeBtnText.text = rapid
+                    ? "● Tốc độ Noisy Boy: NHANH"
+                    : "○ Tốc độ Noisy Boy: CHUẨN";
+                _rapidModeBtnText.color = rapid ? Color.white : SteelbondUiTheme.TextSecondary;
+            }
+            if (_wave11TelemetryText != null)
+            {
+                _wave11TelemetryText.text =
+                    $"32-Dim DTW • {_voice.CompoundPhraseCount} chuỗi • Lọc nhiễu: {_voice.NoiseRejectedCount} • Chặn kép: {_voice.ArbitrationSuppressedCount}";
+            }
+
             RefreshTabVisuals();
             UpdateLiveMeters();
 
@@ -297,7 +317,7 @@ namespace Steelbond.UI
             var deck = SteelbondUiPrimitives.CreatePanel(
                 "MicControlDeck", _rootRt,
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0f, -54f), new Vector2(-28f, 166f),
+                new Vector2(0f, -54f), new Vector2(-28f, 198f),
                 SteelbondUiTheme.BgCard, true, false);
 
             // Row 1: Mic selector + Listen toggle + Calibrate Noise
@@ -388,9 +408,9 @@ namespace Steelbond.UI
             sRt.anchoredPosition = new Vector2(12f, -74f);
             sRt.sizeDelta = new Vector2(-12f, 20f);
 
-            var slBg = SteelbondUiPrimitives.CreatePanel("Bg", sRt, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(0f, 6f), SteelbondUiTheme.BgTrack, false, true);
-            var handleArea = SteelbondUiPrimitives.CreateStretchRect("HandleArea", sRt, 6f, 0f, 6f, 0f);
-            var handleRt = SteelbondUiPrimitives.CreateRect("Handle", handleArea, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(16f, 16f));
+            var slBg = SteelbondUiPrimitives.CreatePanel("Bg", sRt, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-16f, 6f), SteelbondUiTheme.BgTrack, false, true);
+            var handleArea = SteelbondUiPrimitives.CreateRect("HandleArea", sRt, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-16f, 16f));
+            var handleRt = SteelbondUiPrimitives.CreateRect("Handle", handleArea, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(16f, 0f));
             var handleImg = handleRt.gameObject.AddComponent<UnityEngine.UI.Image>();
             handleImg.sprite = SteelbondUiPrimitives.GetCircleSprite();
             handleImg.color = SteelbondUiTheme.AccentAmber;
@@ -411,6 +431,28 @@ namespace Steelbond.UI
             var meterValRt = SteelbondUiPrimitives.CreateRect("MeterVal", deck.rectTransform, new Vector2(0.52f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12f, -72f), new Vector2(-10f, 22f));
             _meterValueText = SteelbondUiPrimitives.CreateText("Txt", meterValRt, "Tín hiệu: 0% (-60 dB)", 11, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleRight, FontStyle.Bold, false);
 
+            // Row 2.5: Wave 11 Rapid Chain Mode Toggle + Anti-Noise/Arbitration Telemetry Strip
+            var rapidBtn = SteelbondUiPrimitives.CreateButton(
+                "RapidChainModeBtn", deck.rectTransform, "● Tốc độ Noisy Boy: NHANH", 11,
+                new Color(0.08f, 0.44f, 0.56f, 0.96f), Color.white,
+                () =>
+                {
+                    if (_voice != null) _voice.SetRapidChainMode(!_voice.RapidChainMode);
+                },
+                out _rapidModeBtnBg, out _rapidModeBtnText);
+            var rbRt = rapidBtn.GetComponent<RectTransform>();
+            rbRt.anchorMin = new Vector2(0f, 1f);
+            rbRt.anchorMax = new Vector2(0f, 1f);
+            rbRt.pivot = new Vector2(0f, 1f);
+            rbRt.anchoredPosition = new Vector2(12f, -100f);
+            rbRt.sizeDelta = new Vector2(214f, 26f);
+
+            var telRt = SteelbondUiPrimitives.CreateRect("Wave11Telemetry", deck.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f), new Vector2(232f, -100f), new Vector2(-244f, 26f));
+            _wave11TelemetryText = SteelbondUiPrimitives.CreateText("Txt", telRt, "32-Dim DTW • 170+ chuỗi • Lọc nhiễu: 0", 10, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleRight, FontStyle.Bold, false);
+            _wave11TelemetryText.resizeTextForBestFit = true;
+            _wave11TelemetryText.resizeTextMinSize = 9;
+            _wave11TelemetryText.resizeTextMaxSize = 11;
+
             // Row 3: Live 2-Line Diagnostics Box
             var diagBox = SteelbondUiPrimitives.CreatePanel(
                 "DiagnosticsBox", deck.rectTransform,
@@ -430,7 +472,7 @@ namespace Steelbond.UI
             var tabBar = SteelbondUiPrimitives.CreateRect(
                 "VoiceCategoryTabs", _rootRt,
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0f, -228f), new Vector2(-28f, 40f));
+                new Vector2(0f, -260f), new Vector2(-28f, 40f));
 
             string[] labels = { "1. Đòn Đấm (7)", "2. Đòn Đá (4)", "3. Di Chuyển (8)", "4. Combo (5)" };
             for (int i = 0; i < 4; i++)
@@ -460,7 +502,7 @@ namespace Steelbond.UI
                 Vector2.zero, Vector2.zero,
                 new Color(0.03f, 0.04f, 0.06f, 0.55f), false, true);
             viewportImg.rectTransform.offsetMin = new Vector2(14f, 14f);
-            viewportImg.rectTransform.offsetMax = new Vector2(-14f, -276f);
+            viewportImg.rectTransform.offsetMax = new Vector2(-14f, -308f);
             viewportImg.gameObject.AddComponent<UnityEngine.UI.RectMask2D>();
 
             _scrollContentRt = SteelbondUiPrimitives.CreateRect(

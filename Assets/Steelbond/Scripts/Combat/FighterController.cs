@@ -53,6 +53,7 @@ namespace Steelbond.Combat
             public bool FromVoiceCommand;
             public float DamageBonusMultiplier;
             public float SpeedBonusMultiplier;
+            public int VoiceTokenId;
         }
 
         private struct QueuedTacticalAction
@@ -60,6 +61,15 @@ namespace Steelbond.Combat
             public VoiceActionKind Kind;
             public float DamageBonusMultiplier;
             public float SpeedBonusMultiplier;
+            public int VoiceTokenId;
+        }
+
+        private struct VoiceTickerEntry
+        {
+            public int TokenId;
+            public string LabelVn;
+            public VoiceActionKind Kind;
+            public int Status; // 0 = Queued, 1 = Executing, 2 = Completed
         }
 
         private static readonly List<FighterController> RegisteredFighters = new List<FighterController>(4);
@@ -158,15 +168,27 @@ namespace Steelbond.Combat
         private int _counterBreakerCount;
         private int _guardCrushCount;
         private int _comboLinkCancelCount;
+        private int _shadowStrikesExecutedCount;
+        private int _shadowGuardTransitionsCount;
+        private int _voiceChainStepsCompletedCount;
 
-        // Combo & Voice Command queue
+        // Wave 11 Atom Shadowing state
+        private bool _shadowWasControllingGuard;
+        private GuardState _lastShadowGuardState = GuardState.None;
+
+        // Combo, Voice Command & Live 8-Step Noisy-Boy Ticker queue
         private readonly Queue<QueuedStrike> _attackQueue = new Queue<QueuedStrike>(8);
         private readonly Queue<QueuedTacticalAction> _tacticalQueue = new Queue<QueuedTacticalAction>(10);
+        private readonly List<VoiceTickerEntry> _voiceTickerEntries = new List<VoiceTickerEntry>(8);
+        private readonly List<int> _hangarShowcaseTokenIds = new List<int>(8);
+        private int _nextVoiceTokenId = 1;
+        private int _activeVoiceTokenId;
+        private string _voiceTickerEngineSummary = string.Empty;
+        private float _voiceTickerAutoClearTimer;
+        private bool _voiceTickerHasActiveDisplay;
         private Vector2 _voiceMoveOverride;
         private float _voiceMoveTimer;
-        private float _lastShowcaseTriggerTime = -10f;
         private float _lastVoiceBindingTime = -10f;
-        private float _lastShadowShowcaseStrikeTime = -10f;
         private float _voiceExecutionDelayTimer;
         private VoiceCommandSlot _pendingVoiceSlot;
 
@@ -214,7 +236,17 @@ namespace Steelbond.Combat
         public int CounterBreakerCount => _counterBreakerCount;
         public int GuardCrushCount => _guardCrushCount;
         public int ComboLinkCancelCount => _comboLinkCancelCount;
-        public int TacticalQueueCount => _tacticalQueue.Count + _attackQueue.Count;
+        public int TacticalQueueCount => currentPhase == GameMatchPhase.Fighting
+            ? (_tacticalQueue.Count + _attackQueue.Count)
+            : (boxingAnimator != null && boxingAnimator.IsShowcaseActionActive
+                ? Mathf.Max(0, boxingAnimator.ShowcaseStepCount - boxingAnimator.ShowcaseCurrentStepIndex)
+                : 0);
+        public bool IsShadowFrameActive => boxingAnimator != null && boxingAnimator.IsShadowFrameActive;
+        public Vector3 LiveShadowLeftHandWorld => boxingAnimator != null ? boxingAnimator.LiveShadowLeftHandWorld : Vector3.zero;
+        public Vector3 LiveShadowRightHandWorld => boxingAnimator != null ? boxingAnimator.LiveShadowRightHandWorld : Vector3.zero;
+        public int ShadowStrikesExecutedCount => _shadowStrikesExecutedCount;
+        public int ShadowGuardTransitionsCount => _shadowGuardTransitionsCount;
+        public int VoiceChainStepsCompletedCount => _voiceChainStepsCompletedCount;
         public SelfCollisionCapsule[] OwnSelfCapsules => _ownSelfCapsules;
         public BodyPartHitbox[] OwnArmorHitboxes => _ownArmorHitboxes;
 
@@ -246,6 +278,7 @@ namespace Steelbond.Combat
             {
                 limbDamage.OnStoppageConditionMet += HandleLimbStoppageMet;
             }
+            SubscribeShowcaseAnimatorEvents();
         }
 
         private void OnDisable()
@@ -264,6 +297,7 @@ namespace Steelbond.Combat
             {
                 limbDamage.OnStoppageConditionMet -= HandleLimbStoppageMet;
             }
+            UnsubscribeShowcaseAnimatorEvents();
         }
 
         private void EnsureSubComponents()
@@ -306,6 +340,7 @@ namespace Steelbond.Combat
 
             limbDamage.OnStoppageConditionMet -= HandleLimbStoppageMet;
             limbDamage.OnStoppageConditionMet += HandleLimbStoppageMet;
+            SubscribeShowcaseAnimatorEvents();
 
             ClearCombatTransientState();
         }
@@ -401,10 +436,15 @@ namespace Steelbond.Combat
 
         public void SetMatchPhase(GameMatchPhase phase)
         {
+            GameMatchPhase previous = currentPhase;
             currentPhase = phase;
             if (boxingAnimator != null)
             {
                 boxingAnimator.SetMatchPhase(phase);
+            }
+            if (previous != phase && phase != GameMatchPhase.SlowMoReplay)
+            {
+                ClearVoiceTickerState(emitEmpty: true);
             }
             if (phase != GameMatchPhase.Fighting)
             {
@@ -458,21 +498,77 @@ namespace Steelbond.Combat
         }
 
         /// <summary>
-        /// Wave 5 Charlie-Atom Webcam Shadowing API: mirrors player head/shoulder lean, crouch, guard,
-        /// and punch/kick triggers live on the 3D robot in BOTH HangarInspect AND Fighting phases.
+        /// Wave 5 backwards-compatible Charlie-Atom Shadowing wrapper forwarding to ApplyShadowPoseFrame(ShadowPoseFrame).
         /// </summary>
         public void ApplyShadowPoseInput(float leanX, float crouch01, bool highGuard, AttackType? triggeredStrike = null)
         {
+            var frame = new ShadowPoseFrame
+            {
+                IsActive = true,
+                LeanX = leanX,
+                Crouch01 = crouch01,
+                HighGuard = highGuard,
+                HasContinuousHands = false,
+                HasStrikeTrigger = triggeredStrike.HasValue,
+                TriggeredStrike = triggeredStrike ?? AttackType.LeftJab,
+                HasGuardTrigger = false,
+                TriggeredGuard = GuardState.None,
+                Confidence01 = 1f
+            };
+            ApplyShadowPoseFrame(frame);
+        }
+
+        /// <summary>
+        /// Wave 11 True 1:1 Continuous Atom Shadow Mirroring API:
+        /// Drives Torso/Pelvis/Head weave, floor-locked Two-Bone Leg-IK Crouch, continuous Left/Right Arm IK mirroring,
+        /// Guard/Slip transitions, and full-momentum Strikes in BOTH HangarInspect AND Fighting phases.
+        /// </summary>
+        public void ApplyShadowPoseFrame(ShadowPoseFrame frame)
+        {
             if (!gameObject.activeInHierarchy || IsKnockedDown || _isReplayPaused) return;
 
-            boxingAnimator?.SetShadowPoseOverride(leanX, crouch01, highGuard);
+            boxingAnimator?.SetShadowPoseFrame(frame);
+
+            if (!frame.IsActive)
+            {
+                if (currentPhase == GameMatchPhase.Fighting && _shadowWasControllingGuard &&
+                    _forcedGuardTimer <= 0f && _slipTimer <= 0f &&
+                    (_activeGuard == GuardState.HighGuard || _activeGuard == GuardState.LowGuard))
+                {
+                    SetGuard(GuardState.None);
+                }
+                _shadowWasControllingGuard = false;
+                _lastShadowGuardState = GuardState.None;
+                return;
+            }
 
             if (currentPhase == GameMatchPhase.HangarInspect)
             {
-                if (triggeredStrike.HasValue && Time.unscaledTime - _lastShadowShowcaseStrikeTime >= 0.24f)
+                GuardState desiredHangarGuard = frame.HasGuardTrigger
+                    ? frame.TriggeredGuard
+                    : (frame.HighGuard ? GuardState.HighGuard : (frame.Crouch01 > 0.62f ? GuardState.LowGuard : GuardState.None));
+
+                if (desiredHangarGuard != _lastShadowGuardState)
                 {
-                    _lastShadowShowcaseStrikeTime = Time.unscaledTime;
-                    VoiceActionKind kind = MapAttackTypeToVoiceActionKind(triggeredStrike.Value);
+                    if (desiredHangarGuard != GuardState.None)
+                    {
+                        _shadowGuardTransitionsCount++;
+                    }
+                    _lastShadowGuardState = desiredHangarGuard;
+
+                    if (desiredHangarGuard == GuardState.SlipLeft || desiredHangarGuard == GuardState.SlipRight)
+                    {
+                        VoiceActionKind slipKind = desiredHangarGuard == GuardState.SlipLeft
+                            ? VoiceActionKind.SlipLeft
+                            : VoiceActionKind.SlipRight;
+                        boxingAnimator?.PlayShowcaseSequence(new[] { slipKind });
+                    }
+                }
+
+                if (frame.HasStrikeTrigger)
+                {
+                    _shadowStrikesExecutedCount++;
+                    VoiceActionKind kind = MapAttackTypeToVoiceActionKind(frame.TriggeredStrike);
                     if (kind != VoiceActionKind.None)
                     {
                         boxingAnimator?.PlayShowcaseSequence(new[] { kind });
@@ -483,28 +579,105 @@ namespace Steelbond.Combat
 
             if (currentPhase != GameMatchPhase.Fighting || !isEnabled || IsStaggerLocked) return;
 
-            if (highGuard)
+            if (frame.HasGuardTrigger)
             {
-                if (!_isAttacking && _slipTimer <= 0f) SetGuard(GuardState.HighGuard);
+                if (frame.TriggeredGuard == GuardState.SlipLeft || frame.TriggeredGuard == GuardState.SlipRight)
+                {
+                    if (_slipCooldown <= 0f && !_isAttacking)
+                    {
+                        TryTriggerSlip(frame.TriggeredGuard);
+                        _shadowGuardTransitionsCount++;
+                        _lastShadowGuardState = frame.TriggeredGuard;
+                    }
+                }
+                else if (!_isAttacking && _slipTimer <= 0f)
+                {
+                    if (frame.TriggeredGuard != _activeGuard && frame.TriggeredGuard != GuardState.None)
+                    {
+                        _shadowGuardTransitionsCount++;
+                    }
+                    SetGuard(frame.TriggeredGuard);
+                    _lastShadowGuardState = frame.TriggeredGuard;
+                    _shadowWasControllingGuard = frame.TriggeredGuard != GuardState.None;
+                }
             }
-            else if (crouch01 > 0.55f)
+            else if (frame.HighGuard)
             {
-                if (!_isAttacking && _slipTimer <= 0f) SetGuard(GuardState.LowGuard);
+                if (!_isAttacking && _slipTimer <= 0f)
+                {
+                    if (_activeGuard != GuardState.HighGuard) _shadowGuardTransitionsCount++;
+                    SetGuard(GuardState.HighGuard);
+                    _lastShadowGuardState = GuardState.HighGuard;
+                    _shadowWasControllingGuard = true;
+                }
             }
-            else if (Mathf.Abs(leanX) > 0.65f && _slipCooldown <= 0f && !_isAttacking)
+            else if (frame.Crouch01 > 0.55f)
             {
-                TryTriggerSlip(leanX < 0f ? GuardState.SlipLeft : GuardState.SlipRight);
+                if (!_isAttacking && _slipTimer <= 0f)
+                {
+                    if (_activeGuard != GuardState.LowGuard) _shadowGuardTransitionsCount++;
+                    SetGuard(GuardState.LowGuard);
+                    _lastShadowGuardState = GuardState.LowGuard;
+                    _shadowWasControllingGuard = true;
+                }
             }
-            else if (_forcedGuardTimer <= 0f && _slipTimer <= 0f &&
+            else if (Mathf.Abs(frame.LeanX) > 0.72f && _slipCooldown <= 0f && !_isAttacking)
+            {
+                GuardState slipDir = frame.LeanX < 0f ? GuardState.SlipLeft : GuardState.SlipRight;
+                TryTriggerSlip(slipDir);
+                _shadowGuardTransitionsCount++;
+                _lastShadowGuardState = slipDir;
+            }
+            else if (_shadowWasControllingGuard && _forcedGuardTimer <= 0f && _slipTimer <= 0f &&
                      (_activeGuard == GuardState.HighGuard || _activeGuard == GuardState.LowGuard))
             {
                 SetGuard(GuardState.None);
+                _lastShadowGuardState = GuardState.None;
+                _shadowWasControllingGuard = false;
             }
 
-            if (triggeredStrike.HasValue)
+            if (frame.HasStrikeTrigger)
             {
-                QueueAttackAutoTarget(triggeredStrike.Value);
+                _shadowStrikesExecutedCount++;
+                QueueAttackAutoTarget(frame.TriggeredStrike);
             }
+        }
+
+        public VoiceQueueTickerSnapshot GetActiveVoiceQueueSnapshot()
+        {
+            int total = _voiceTickerEntries.Count;
+            if (total == 0)
+            {
+                return new VoiceQueueTickerSnapshot
+                {
+                    Steps = Array.Empty<VoiceQueueStepSnapshot>(),
+                    CompletedCount = 0,
+                    TotalCount = 0,
+                    EngineSummary = string.Empty
+                };
+            }
+
+            var steps = new VoiceQueueStepSnapshot[total];
+            int completed = 0;
+            for (int i = 0; i < total; i++)
+            {
+                VoiceTickerEntry e = _voiceTickerEntries[i];
+                if (e.Status == 2) completed++;
+                steps[i] = new VoiceQueueStepSnapshot
+                {
+                    LabelVn = e.LabelVn,
+                    Kind = e.Kind,
+                    Status = e.Status
+                };
+            }
+
+            return new VoiceQueueTickerSnapshot
+            {
+                Steps = steps,
+                CompletedCount = completed,
+                TotalCount = total,
+                EngineSummary = _voiceTickerEngineSummary
+            };
         }
 
         public void ApplyCounterBreakerStagger(float durationSeconds, BodyPartId hitPart, float sideSign)
@@ -518,6 +691,7 @@ namespace Steelbond.Combat
             _activeGuard = GuardState.None;
             _forcedGuardTimer = 0f;
             _counterStaggerTimer = Mathf.Max(_counterStaggerTimer, durationSeconds);
+            ClearVoiceTickerState(emitEmpty: true);
             limbDamage?.SetGuardState(GuardState.None);
             boxingAnimator?.SetGuardState(GuardState.None);
             boxingAnimator?.TriggerHeavyStagger(1.0f, hitPart, sideSign);
@@ -534,6 +708,7 @@ namespace Steelbond.Combat
             _activeGuard = GuardState.None;
             _forcedGuardTimer = 0f;
             _guardCrushTimer = Mathf.Max(_guardCrushTimer, durationSeconds);
+            ClearVoiceTickerState(emitEmpty: true);
             limbDamage?.SetGuardState(GuardState.None);
             boxingAnimator?.SetGuardState(GuardState.None);
             boxingAnimator?.TriggerHeavyStagger(0.95f, hitPart, sideSign);
@@ -555,40 +730,80 @@ namespace Steelbond.Combat
         }
 
         /// <summary>
-        /// Live 3D Move Showcase entrypoint — works directly in HangarInspect (and PitStopRepair)
-        /// WITHOUT being blocked by Fighting phase checks! In Fighting phase, routes to live tactical execution.
+        /// Live 3D Move Showcase entrypoint — routes directly through ExecuteVoiceActionBinding so
+        /// HangarInspect and Fighting share the exact same live 8-step Noisy-Boy Ticker and rapid chain appending!
         /// </summary>
         public void PlayShowcaseAction(VoiceActionBinding binding)
         {
             if (binding == null || !gameObject.activeInHierarchy || IsKnockedDown || _isReplayPaused) return;
-
-            if (Time.unscaledTime - _lastShowcaseTriggerTime < 0.08f) return;
-            _lastShowcaseTriggerTime = Time.unscaledTime;
-
-            if (currentPhase == GameMatchPhase.Fighting && isEnabled)
-            {
-                ExecuteVoiceActionBinding(binding, 1f);
-                return;
-            }
-
-            boxingAnimator?.PlayShowcaseAction(binding);
+            ExecuteVoiceActionBinding(binding, 1f, "Showcase");
         }
 
         /// <summary>
-        /// Executes any Wave 3/5 VoiceActionBinding (7 Punches, 4 Kicks, 8 Movement/Defense actions,
-        /// or arbitrary multi-step CustomCombo) during live Fighting with Bond & Proficiency bonuses.
-        /// Wave 5 Noisy-Boy Rapid-Fire Voice Chaining: rapid sequential offensive tokens APPEND to
-        /// _tacticalQueue instead of wiping earlier queued strikes; emergency defense interrupts cleanly.
+        /// Executes any Wave 3/5/11 VoiceActionBinding (7 Punches, 4 Kicks, 8 Movement/Defense actions,
+        /// or arbitrary multi-step CustomCombo) in BOTH Fighting (full combo link-cancel + stamina)
+        /// AND HangarInspect (live multi-step 3D showcase chain), updating the 8-step Noisy-Boy Ticker!
         /// </summary>
-        public void ExecuteVoiceActionBinding(VoiceActionBinding binding, float confidence01 = 1f)
+        public void ExecuteVoiceActionBinding(VoiceActionBinding binding, float confidence01 = 1f, string engineSource = null)
         {
-            if (binding == null || !isEnabled || IsKnockedDown || _isReplayPaused) return;
+            if (binding == null || !gameObject.activeInHierarchy || IsKnockedDown || _isReplayPaused) return;
+
+            const int MaxTotalQueuedSteps = 8;
+            string srcTag = string.IsNullOrEmpty(engineSource) ? "Voice" : engineSource;
+            _voiceTickerEngineSummary = $"{srcTag} • {Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f)}%";
+
+            // HangarInspect / PitStopRepair: live multi-step Noisy-Boy showcase chain + Ticker!
             if (currentPhase != GameMatchPhase.Fighting)
             {
-                PlayShowcaseAction(binding);
+                bool showcaseRunning = boxingAnimator != null && boxingAnimator.IsShowcaseActionActive;
+                bool rapidHangarChain = showcaseRunning ||
+                                        (Time.unscaledTime - _lastVoiceBindingTime <= 1.15f && HasIncompleteVoiceTickerSteps());
+                _lastVoiceBindingTime = Time.unscaledTime;
+
+                if (!rapidHangarChain)
+                {
+                    _voiceTickerEntries.Clear();
+                    _hangarShowcaseTokenIds.Clear();
+                    _activeVoiceTokenId = 0;
+                }
+                _voiceTickerAutoClearTimer = 0f;
+
+                var hangarSteps = new List<VoiceActionKind>(MaxTotalQueuedSteps);
+                if (binding.ActionKind == VoiceActionKind.CustomCombo && binding.ComboSteps != null && binding.ComboSteps.Length > 0)
+                {
+                    for (int i = 0; i < binding.ComboSteps.Length; i++)
+                    {
+                        if (_hangarShowcaseTokenIds.Count >= MaxTotalQueuedSteps) break;
+                        VoiceActionKind step = binding.ComboSteps[i];
+                        if (step == VoiceActionKind.None || step == VoiceActionKind.CustomCombo) continue;
+                        int tokenId = RegisterVoiceTickerStep(step, null, MaxTotalQueuedSteps);
+                        _hangarShowcaseTokenIds.Add(tokenId);
+                        hangarSteps.Add(step);
+                    }
+                }
+                else if (binding.ActionKind != VoiceActionKind.None && _hangarShowcaseTokenIds.Count < MaxTotalQueuedSteps)
+                {
+                    int tokenId = RegisterVoiceTickerStep(binding.ActionKind, binding.DisplayNameVn, MaxTotalQueuedSteps);
+                    _hangarShowcaseTokenIds.Add(tokenId);
+                    hangarSteps.Add(binding.ActionKind);
+                }
+
+                if (hangarSteps.Count == 0) return;
+
+                EmitVoiceQueueTickerUpdate();
+                if (rapidHangarChain && showcaseRunning)
+                {
+                    boxingAnimator?.AppendShowcaseSteps(hangarSteps, MaxTotalQueuedSteps);
+                }
+                else
+                {
+                    boxingAnimator?.PlayShowcaseSequence(hangarSteps);
+                }
+                ServiceHub.CombatAudio?.PlayVoiceAck(binding.ActionId ?? binding.DisplayNameEn ?? "VOICE");
                 return;
             }
-            if (IsStaggerLocked) return;
+
+            if (!isEnabled || IsStaggerLocked) return;
 
             float proficiency01 = Mathf.Clamp01(binding.Proficiency / 100f);
             int bond = limbDamage != null ? limbDamage.BondLevel : 1;
@@ -598,11 +813,10 @@ namespace Steelbond.Combat
             bool isEmergencyDefense = binding.Category == VoiceCommandCategory.MovementDefense &&
                                       VoiceActionBinding.TryGetGuardState(binding.ActionKind, out GuardState _);
 
+            bool hasActiveOrQueued = _isAttacking || _attackQueue.Count > 0 || _tacticalQueue.Count > 0 || _voiceMoveTimer > 0f || _slipTimer > 0f;
             bool isRapidChain = !isEmergencyDefense &&
-                                ((Time.unscaledTime - _lastVoiceBindingTime <= 0.95f) ||
-                                 _isAttacking ||
-                                 _attackQueue.Count > 0 ||
-                                 _tacticalQueue.Count > 0);
+                                (hasActiveOrQueued ||
+                                 (Time.unscaledTime - _lastVoiceBindingTime <= 0.95f && HasIncompleteVoiceTickerSteps()));
             _lastVoiceBindingTime = Time.unscaledTime;
 
             if (isEmergencyDefense || !isRapidChain)
@@ -611,9 +825,11 @@ namespace Steelbond.Combat
                 _tacticalQueue.Clear();
                 _voiceMoveTimer = 0f;
                 _voiceMoveOverride = Vector2.zero;
+                _voiceTickerEntries.Clear();
+                _activeVoiceTokenId = 0;
             }
+            _voiceTickerAutoClearTimer = 0f;
 
-            const int MaxTotalQueuedSteps = 8;
             int enqueuedNow = 0;
 
             if (binding.ActionKind == VoiceActionKind.CustomCombo && binding.ComboSteps != null && binding.ComboSteps.Length > 0)
@@ -625,28 +841,33 @@ namespace Steelbond.Combat
                     if (step == VoiceActionKind.None || step == VoiceActionKind.CustomCombo) continue;
                     // Finisher hit of a combo earns a clean +8% armor-break surge!
                     float stepDmg = (i == binding.ComboSteps.Length - 1) ? voiceDmgBonus * 1.08f : voiceDmgBonus;
+                    int tokenId = RegisterVoiceTickerStep(step, null, MaxTotalQueuedSteps);
                     _tacticalQueue.Enqueue(new QueuedTacticalAction
                     {
                         Kind = step,
                         DamageBonusMultiplier = stepDmg,
-                        SpeedBonusMultiplier = voiceSpeedBonus
+                        SpeedBonusMultiplier = voiceSpeedBonus,
+                        VoiceTokenId = tokenId
                     });
                     enqueuedNow++;
                 }
             }
             else if (binding.ActionKind != VoiceActionKind.None && _attackQueue.Count + _tacticalQueue.Count < MaxTotalQueuedSteps)
             {
+                int tokenId = RegisterVoiceTickerStep(binding.ActionKind, binding.DisplayNameVn, MaxTotalQueuedSteps);
                 _tacticalQueue.Enqueue(new QueuedTacticalAction
                 {
                     Kind = binding.ActionKind,
                     DamageBonusMultiplier = voiceDmgBonus,
-                    SpeedBonusMultiplier = voiceSpeedBonus
+                    SpeedBonusMultiplier = voiceSpeedBonus,
+                    VoiceTokenId = tokenId
                 });
                 enqueuedNow++;
             }
 
             if (enqueuedNow == 0 && _tacticalQueue.Count == 0) return;
 
+            EmitVoiceQueueTickerUpdate();
             ProcessTacticalActionQueue();
 
             // Notify legacy HUD toast & audio listeners cleanly
@@ -839,9 +1060,13 @@ namespace Steelbond.Combat
             if (_forcedGuardTimer > 0f)
             {
                 _forcedGuardTimer -= dt;
-                if (_forcedGuardTimer <= 0f && (_activeGuard == GuardState.HighGuard || _activeGuard == GuardState.LowGuard))
+                if (_forcedGuardTimer <= 0f)
                 {
-                    SetGuard(GuardState.None);
+                    if (_activeGuard == GuardState.HighGuard || _activeGuard == GuardState.LowGuard)
+                    {
+                        SetGuard(GuardState.None);
+                    }
+                    CompleteActiveNonAttackVoiceToken();
                 }
             }
 
@@ -852,6 +1077,7 @@ namespace Steelbond.Combat
                 if (_voiceMoveTimer <= 0f)
                 {
                     _voiceMoveOverride = Vector2.zero;
+                    CompleteActiveNonAttackVoiceToken();
                 }
             }
 
@@ -864,6 +1090,23 @@ namespace Steelbond.Combat
                     _activeGuard = GuardState.None;
                     limbDamage?.SetGuardState(GuardState.None);
                     boxingAnimator?.SetGuardState(GuardState.None);
+                    CompleteActiveNonAttackVoiceToken();
+                }
+            }
+
+            // Auto-clear completed Noisy-Boy Ticker 2.2s after the final step finishes (works in Hangar + Fighting!)
+            if (_voiceTickerAutoClearTimer > 0f)
+            {
+                _voiceTickerAutoClearTimer -= dt;
+                if (_voiceTickerAutoClearTimer <= 0f)
+                {
+                    bool anyBusy = _isAttacking || _attackQueue.Count > 0 || _tacticalQueue.Count > 0 ||
+                                   _voiceMoveTimer > 0f || _slipTimer > 0f ||
+                                   (boxingAnimator != null && boxingAnimator.IsShowcaseActionActive);
+                    if (!anyBusy)
+                    {
+                        ClearVoiceTickerState(emitEmpty: true);
+                    }
                 }
             }
 
@@ -1131,13 +1374,14 @@ namespace Steelbond.Combat
             bool useExplicitTarget,
             bool fromVoice,
             float dmgBonus,
-            float speedBonus)
+            float speedBonus,
+            int voiceTokenId = 0)
         {
             if (!isEnabled || IsKnockedDown || _isReplayPaused || currentPhase != GameMatchPhase.Fighting) return;
             if (IsStaggerLocked) return;
 
             // Cap buffer queue cleanly so rapid combos stay snappy
-            if (_attackQueue.Count >= 6) return;
+            if (_attackQueue.Count >= 8) return;
 
             _attackQueue.Enqueue(new QueuedStrike
             {
@@ -1146,7 +1390,8 @@ namespace Steelbond.Combat
                 UseExplicitTarget = useExplicitTarget,
                 FromVoiceCommand = fromVoice,
                 DamageBonusMultiplier = dmgBonus,
-                SpeedBonusMultiplier = speedBonus
+                SpeedBonusMultiplier = speedBonus,
+                VoiceTokenId = voiceTokenId
             });
         }
 
@@ -1272,7 +1517,8 @@ namespace Steelbond.Combat
                                 UseExplicitTarget = false,
                                 FromVoiceCommand = true,
                                 DamageBonusMultiplier = nextAct.DamageBonusMultiplier,
-                                SpeedBonusMultiplier = nextAct.SpeedBonusMultiplier
+                                SpeedBonusMultiplier = nextAct.SpeedBonusMultiplier,
+                                VoiceTokenId = nextAct.VoiceTokenId
                             });
                             return;
                         }
@@ -1284,6 +1530,17 @@ namespace Steelbond.Combat
                         _attackPhase = AttackMotionPhase.None;
                         _recoilOverextensionMultiplier = 1f;
                         boxingAnimator?.ClearAttackState();
+
+                        if (_currentStrike.VoiceTokenId > 0)
+                        {
+                            CompleteVoiceToken(_currentStrike.VoiceTokenId);
+                            if (_activeVoiceTokenId == _currentStrike.VoiceTokenId) _activeVoiceTokenId = 0;
+                            if (_attackQueue.Count == 0 && _tacticalQueue.Count == 0)
+                            {
+                                _voiceTickerAutoClearTimer = 2.2f;
+                            }
+                            EmitVoiceQueueTickerUpdate();
+                        }
                     }
                     break;
                 }
@@ -1293,6 +1550,17 @@ namespace Steelbond.Combat
         private void StartNextQueuedAttack(QueuedStrike strike)
         {
             AttackSpec spec = GetAttackSpec(strike.Attack);
+
+            if (strike.VoiceTokenId > 0)
+            {
+                MarkVoiceTokenExecuting(strike.VoiceTokenId);
+            }
+            else if (_activeVoiceTokenId > 0)
+            {
+                CompleteVoiceToken(_activeVoiceTokenId);
+                _activeVoiceTokenId = 0;
+                EmitVoiceQueueTickerUpdate();
+            }
 
             // If attacking arm/legs are critically ruined (<15%), downgrade heavy strike safely
             if (spec.IsHeavy && limbDamage != null && !limbDamage.CanExecuteHeavyAttackWithLimb(spec.AttackingArm))
@@ -1905,7 +2173,9 @@ namespace Steelbond.Combat
 
             CancelCurrentAttack();
             _attackQueue.Clear();
+            _tacticalQueue.Clear();
             _activeGuard = GuardState.None;
+            ClearVoiceTickerState(emitEmpty: true);
 
             limbDamage?.RegisterKnockdown();
 
@@ -2018,15 +2288,20 @@ namespace Steelbond.Combat
                 {
                     limbDamage?.AddOverdriveCharge(35f);
                 }
-                QueueAttackInternal(attack, BodyPartId.Head, false, true, next.DamageBonusMultiplier, next.SpeedBonusMultiplier);
+                QueueAttackInternal(attack, BodyPartId.Head, false, true, next.DamageBonusMultiplier, next.SpeedBonusMultiplier, next.VoiceTokenId);
 
                 // Chain consecutive attacks directly into _attackQueue for smooth combo-canceling!
                 while (_tacticalQueue.Count > 0 && VoiceActionBinding.TryGetAttackType(_tacticalQueue.Peek().Kind, out AttackType chainedAtk))
                 {
                     QueuedTacticalAction chained = _tacticalQueue.Dequeue();
-                    QueueAttackInternal(chainedAtk, BodyPartId.Head, false, true, chained.DamageBonusMultiplier, chained.SpeedBonusMultiplier);
+                    QueueAttackInternal(chainedAtk, BodyPartId.Head, false, true, chained.DamageBonusMultiplier, chained.SpeedBonusMultiplier, chained.VoiceTokenId);
                 }
                 return;
+            }
+
+            if (next.VoiceTokenId > 0)
+            {
+                MarkVoiceTokenExecuting(next.VoiceTokenId);
             }
 
             if (VoiceActionBinding.TryGetGuardState(next.Kind, out GuardState guard))
@@ -2094,13 +2369,9 @@ namespace Steelbond.Combat
                 return;
             }
 
-            if (currentPhase == GameMatchPhase.Fighting && isEnabled)
+            if ((currentPhase == GameMatchPhase.Fighting && isEnabled) || currentPhase == GameMatchPhase.HangarInspect)
             {
-                ExecuteVoiceActionBinding(binding, confidence01);
-            }
-            else if (currentPhase == GameMatchPhase.HangarInspect)
-            {
-                PlayShowcaseAction(binding);
+                ExecuteVoiceActionBinding(binding, confidence01, engineSource);
             }
         }
 
@@ -2112,6 +2383,220 @@ namespace Steelbond.Combat
             }
 
             PlayShowcaseAction(binding);
+        }
+
+        // ------------------------------------------------------------------
+        // Wave 11 Live 8-Step Noisy-Boy Voice Queue Ticker Tracking
+        // ------------------------------------------------------------------
+
+        private void SubscribeShowcaseAnimatorEvents()
+        {
+            if (boxingAnimator == null) return;
+            boxingAnimator.OnShowcaseStepStarted -= HandleAnimatorShowcaseStepStarted;
+            boxingAnimator.OnShowcaseStepCompleted -= HandleAnimatorShowcaseStepCompleted;
+            boxingAnimator.OnShowcaseSequenceFinished -= HandleAnimatorShowcaseSequenceFinished;
+
+            boxingAnimator.OnShowcaseStepStarted += HandleAnimatorShowcaseStepStarted;
+            boxingAnimator.OnShowcaseStepCompleted += HandleAnimatorShowcaseStepCompleted;
+            boxingAnimator.OnShowcaseSequenceFinished += HandleAnimatorShowcaseSequenceFinished;
+        }
+
+        private void UnsubscribeShowcaseAnimatorEvents()
+        {
+            if (boxingAnimator == null) return;
+            boxingAnimator.OnShowcaseStepStarted -= HandleAnimatorShowcaseStepStarted;
+            boxingAnimator.OnShowcaseStepCompleted -= HandleAnimatorShowcaseStepCompleted;
+            boxingAnimator.OnShowcaseSequenceFinished -= HandleAnimatorShowcaseSequenceFinished;
+        }
+
+        private void HandleAnimatorShowcaseStepStarted(int stepIndex, VoiceActionKind kind)
+        {
+            if (currentPhase == GameMatchPhase.Fighting) return;
+            if (stepIndex >= 0 && stepIndex < _hangarShowcaseTokenIds.Count)
+            {
+                MarkVoiceTokenExecuting(_hangarShowcaseTokenIds[stepIndex]);
+            }
+        }
+
+        private void HandleAnimatorShowcaseStepCompleted(int stepIndex, VoiceActionKind kind)
+        {
+            if (currentPhase == GameMatchPhase.Fighting) return;
+            if (stepIndex >= 0 && stepIndex < _hangarShowcaseTokenIds.Count)
+            {
+                int tokenId = _hangarShowcaseTokenIds[stepIndex];
+                CompleteVoiceToken(tokenId);
+                if (_activeVoiceTokenId == tokenId) _activeVoiceTokenId = 0;
+                EmitVoiceQueueTickerUpdate();
+            }
+        }
+
+        private void HandleAnimatorShowcaseSequenceFinished()
+        {
+            if (currentPhase == GameMatchPhase.Fighting) return;
+            if (_activeVoiceTokenId > 0)
+            {
+                CompleteVoiceToken(_activeVoiceTokenId);
+                _activeVoiceTokenId = 0;
+            }
+            if (_voiceTickerEntries.Count > 0)
+            {
+                _voiceTickerAutoClearTimer = 2.2f;
+                EmitVoiceQueueTickerUpdate();
+            }
+        }
+
+        private int RegisterVoiceTickerStep(VoiceActionKind kind, string explicitLabelVn, int maxSteps)
+        {
+            // Keep at most maxSteps entries in the visible Noisy-Boy Ticker window
+            while (_voiceTickerEntries.Count >= maxSteps)
+            {
+                int removeIdx = -1;
+                for (int i = 0; i < _voiceTickerEntries.Count; i++)
+                {
+                    if (_voiceTickerEntries[i].Status == 2)
+                    {
+                        removeIdx = i;
+                        break;
+                    }
+                }
+                if (removeIdx < 0) removeIdx = 0;
+                _voiceTickerEntries.RemoveAt(removeIdx);
+            }
+
+            int tokenId = _nextVoiceTokenId++;
+            _voiceTickerEntries.Add(new VoiceTickerEntry
+            {
+                TokenId = tokenId,
+                LabelVn = !string.IsNullOrEmpty(explicitLabelVn) ? explicitLabelVn.ToUpperInvariant() : GetVietnameseStepLabel(kind),
+                Kind = kind,
+                Status = 0
+            });
+            return tokenId;
+        }
+
+        private void MarkVoiceTokenExecuting(int tokenId)
+        {
+            if (tokenId <= 0) return;
+
+            if (_activeVoiceTokenId > 0 && _activeVoiceTokenId != tokenId)
+            {
+                CompleteVoiceToken(_activeVoiceTokenId);
+            }
+
+            _activeVoiceTokenId = tokenId;
+            _voiceTickerAutoClearTimer = 0f;
+            for (int i = 0; i < _voiceTickerEntries.Count; i++)
+            {
+                if (_voiceTickerEntries[i].TokenId == tokenId)
+                {
+                    VoiceTickerEntry entry = _voiceTickerEntries[i];
+                    if (entry.Status != 1)
+                    {
+                        entry.Status = 1;
+                        _voiceTickerEntries[i] = entry;
+                    }
+                    break;
+                }
+            }
+            EmitVoiceQueueTickerUpdate();
+        }
+
+        private void CompleteVoiceToken(int tokenId)
+        {
+            if (tokenId <= 0) return;
+
+            for (int i = 0; i < _voiceTickerEntries.Count; i++)
+            {
+                if (_voiceTickerEntries[i].TokenId == tokenId)
+                {
+                    VoiceTickerEntry entry = _voiceTickerEntries[i];
+                    if (entry.Status != 2)
+                    {
+                        entry.Status = 2;
+                        _voiceTickerEntries[i] = entry;
+                        _voiceChainStepsCompletedCount++;
+                    }
+                    break;
+                }
+            }
+        }
+
+        private void CompleteActiveNonAttackVoiceToken()
+        {
+            if (_isAttacking || _activeVoiceTokenId <= 0) return;
+            if (_voiceMoveTimer > 0f || _slipTimer > 0f || _forcedGuardTimer > 0f) return;
+
+            CompleteVoiceToken(_activeVoiceTokenId);
+            _activeVoiceTokenId = 0;
+            if (_attackQueue.Count == 0 && _tacticalQueue.Count == 0)
+            {
+                _voiceTickerAutoClearTimer = 2.2f;
+            }
+            EmitVoiceQueueTickerUpdate();
+        }
+
+        private bool HasIncompleteVoiceTickerSteps()
+        {
+            for (int i = 0; i < _voiceTickerEntries.Count; i++)
+            {
+                if (_voiceTickerEntries[i].Status != 2) return true;
+            }
+            return false;
+        }
+
+        private void ClearVoiceTickerState(bool emitEmpty)
+        {
+            bool hadEntries = _voiceTickerHasActiveDisplay || _voiceTickerEntries.Count > 0;
+            _voiceTickerEntries.Clear();
+            _hangarShowcaseTokenIds.Clear();
+            _activeVoiceTokenId = 0;
+            _voiceTickerAutoClearTimer = 0f;
+            _voiceTickerHasActiveDisplay = false;
+            if (emitEmpty && hadEntries && isPlayerControlled)
+            {
+                CombatEvents.RaiseVoiceQueueTickerUpdated(new VoiceQueueTickerSnapshot
+                {
+                    Steps = Array.Empty<VoiceQueueStepSnapshot>(),
+                    CompletedCount = 0,
+                    TotalCount = 0,
+                    EngineSummary = string.Empty
+                });
+            }
+        }
+
+        private void EmitVoiceQueueTickerUpdate()
+        {
+            if (!isPlayerControlled) return;
+            VoiceQueueTickerSnapshot snapshot = GetActiveVoiceQueueSnapshot();
+            _voiceTickerHasActiveDisplay = snapshot.TotalCount > 0;
+            CombatEvents.RaiseVoiceQueueTickerUpdated(snapshot);
+        }
+
+        private static string GetVietnameseStepLabel(VoiceActionKind kind)
+        {
+            switch (kind)
+            {
+                case VoiceActionKind.LeftJab: return "ĐẤM TRÁI";
+                case VoiceActionKind.RightCross: return "ĐẤM PHẢI";
+                case VoiceActionKind.LeftHook: return "MÓC TRÁI";
+                case VoiceActionKind.RightHook: return "MÓC PHẢI";
+                case VoiceActionKind.Uppercut: return "MÓC NGƯỢC";
+                case VoiceActionKind.BodyRip: return "ĐÁNH SƯỜN";
+                case VoiceActionKind.OverdriveHaymaker: return "ĐÒN QUYẾT ĐỊNH";
+                case VoiceActionKind.LowLegKick: return "ĐÁ THẤP";
+                case VoiceActionKind.FrontPushKick: return "ĐẠP TRƯỚC";
+                case VoiceActionKind.RoundhouseKick: return "ĐÁ VÒNG CẦU";
+                case VoiceActionKind.KneeStrike: return "LÊN GỐI";
+                case VoiceActionKind.HighGuard: return "THỦ CAO";
+                case VoiceActionKind.LowGuard: return "THỦ THẤP";
+                case VoiceActionKind.SlipLeft: return "NÉ TRÁI";
+                case VoiceActionKind.SlipRight: return "NÉ PHẢI";
+                case VoiceActionKind.StepForward: return "TIẾN LÊN";
+                case VoiceActionKind.StepBack: return "LÙI LẠI";
+                case VoiceActionKind.CircleLeft: return "VÒNG TRÁI";
+                case VoiceActionKind.CircleRight: return "VÒNG PHẢI";
+                default: return kind.ToString().ToUpperInvariant();
+            }
         }
 
         private void HandleGamePhaseChanged(GameMatchPhase previousPhase, GameMatchPhase newPhase)
@@ -2175,6 +2660,9 @@ namespace Steelbond.Combat
             _stumbleLockTimer = 0f;
             _guardCrushTimer = 0f;
             _counterStaggerTimer = 0f;
+            _shadowWasControllingGuard = false;
+            _lastShadowGuardState = GuardState.None;
+            ClearVoiceTickerState(emitEmpty: true);
             _isReplayPaused = false;
         }
 

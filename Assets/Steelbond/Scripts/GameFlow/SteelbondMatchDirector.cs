@@ -499,12 +499,12 @@ namespace Steelbond.GameFlow
             ShadowController?.SetShadowModeActive(active);
         }
 
-        private void HandleShadowPoseSampled(float leanX, float crouch01, bool highGuard, AttackType? triggeredStrike)
+        private void HandleShadowPoseFrameSampled(ShadowPoseFrame frame)
         {
             if (PlayerFighter == null) return;
             if (CurrentPhase == GameMatchPhase.HangarInspect || CurrentPhase == GameMatchPhase.Fighting)
             {
-                PlayerFighter.ApplyShadowPoseInput(leanX, crouch01, highGuard, triggeredStrike);
+                PlayerFighter.ApplyShadowPoseFrame(frame);
             }
         }
 
@@ -1052,10 +1052,10 @@ namespace Steelbond.GameFlow
 
             if (ShadowController != null)
             {
-                ShadowController.OnShadowPoseSampled -= HandleShadowPoseSampled;
+                ShadowController.OnShadowPoseFrameSampled -= HandleShadowPoseFrameSampled;
                 if (subscribe)
                 {
-                    ShadowController.OnShadowPoseSampled += HandleShadowPoseSampled;
+                    ShadowController.OnShadowPoseFrameSampled += HandleShadowPoseFrameSampled;
                 }
             }
         }

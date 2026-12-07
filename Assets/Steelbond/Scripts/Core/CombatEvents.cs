@@ -42,6 +42,8 @@ namespace Steelbond.Core
         public static event Action<int, Vector3, float> OnFootstepPlanted;
         public static event Action<string[], float> OnRapidVoiceChainQueued;
         public static event Action<bool, string> OnShadowModeStateChanged;
+        public static event Action<VoiceQueueTickerSnapshot> OnVoiceQueueTickerUpdated;
+        public static event Action<ShadowPoseFrame> OnShadowPoseFrameUpdated;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         public static void ClearAllListeners()
@@ -83,6 +85,8 @@ namespace Steelbond.Core
             OnFootstepPlanted = null;
             OnRapidVoiceChainQueued = null;
             OnShadowModeStateChanged = null;
+            OnVoiceQueueTickerUpdated = null;
+            OnShadowPoseFrameUpdated = null;
         }
 
         public static void RaiseHitLanded(AttackHitInfo hitInfo) => OnHitLanded?.Invoke(hitInfo);
@@ -122,5 +126,7 @@ namespace Steelbond.Core
         public static void RaiseFootstepPlanted(int fighterIndex, Vector3 footWorldPos, float heaviness01) => OnFootstepPlanted?.Invoke(fighterIndex, footWorldPos, heaviness01);
         public static void RaiseRapidVoiceChainQueued(string[] moveNamesVn, float confidence01) => OnRapidVoiceChainQueued?.Invoke(moveNamesVn, confidence01);
         public static void RaiseShadowModeStateChanged(bool active, string statusText) => OnShadowModeStateChanged?.Invoke(active, statusText);
+        public static void RaiseVoiceQueueTickerUpdated(VoiceQueueTickerSnapshot snapshot) => OnVoiceQueueTickerUpdated?.Invoke(snapshot);
+        public static void RaiseShadowPoseFrameUpdated(ShadowPoseFrame frame) => OnShadowPoseFrameUpdated?.Invoke(frame);
     }
 }
