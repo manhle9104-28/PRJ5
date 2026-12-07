@@ -26,11 +26,17 @@ namespace Steelbond.Arena
         public const float PitFloorY = -0.75f;
         public const float TrussHeightY = 7.5f;
 
-        // "Đêm trăng u tối" (Dark Moonlit Industrial Night) canonical palette shared with SteelbondUrpLightingOptimizer
-        public static readonly Color MoonlitSkyColor = new Color(0.0941f, 0.1490f, 0.2353f, 1f);     // #18263C
-        public static readonly Color MoonlitEquatorColor = new Color(0.0667f, 0.1059f, 0.1686f, 1f); // #111B2B
-        public static readonly Color MoonlitGroundColor = new Color(0.0392f, 0.0510f, 0.0745f, 1f);  // #0A0D13
-        public const float MoonlitFogDensity = 0.013f;
+        // Wave 9 Dark Fantasy Cold Blue-Grey Atmosphere palette shared with SteelbondDarkFantasyLighting
+        public static readonly Color DarkFantasySkyColor = new Color(0.1176f, 0.1686f, 0.2392f, 1f);    // #1E2B3D
+        public static readonly Color DarkFantasyFogColor = new Color(0.1059f, 0.1490f, 0.2039f, 1f);    // #1B2634
+        public static readonly Color DarkFantasyGroundColor = new Color(0.0431f, 0.0588f, 0.0863f, 1f); // #0B0F16
+        public const float DarkFantasyFogDensity = 0.011f;
+
+        // Legacy aliases preserved for backwards compatibility with SteelbondUrpLightingOptimizer
+        public static readonly Color MoonlitSkyColor = DarkFantasySkyColor;
+        public static readonly Color MoonlitEquatorColor = DarkFantasyFogColor;
+        public static readonly Color MoonlitGroundColor = DarkFantasyGroundColor;
+        public const float MoonlitFogDensity = DarkFantasyFogDensity;
 
         private const string GeneratedRootName = "SteelbondArena_Generated";
 
@@ -869,52 +875,51 @@ namespace Steelbond.Arena
                 _mainFillLight.type = LightType.Directional;
             }
 
-            // Balanced supporting Directional Light (soft 4096 diagonal shadows without washing out 3-point rim contrast)
+            // Wave 9 Photorealistic Dark Fantasy Raking Sun: 25° low pitch, -42° yaw, intensity 2.8, 5000K, Soft Shadows
             _mainFillLight.color = Color.white;
             _mainFillLight.useColorTemperature = true;
-            _mainFillLight.colorTemperature = 5200f;
-            _mainFillLight.intensity = 0.65f;
+            _mainFillLight.colorTemperature = 5000f;
+            _mainFillLight.intensity = 2.8f;
             _mainFillLight.shadows = LightShadows.Soft;
-            _mainFillLight.shadowStrength = 0.85f;
-            _mainFillLight.transform.rotation = Quaternion.Euler(40f, -35f, 0f);
+            _mainFillLight.shadowStrength = 0.88f;
+            _mainFillLight.transform.rotation = Quaternion.Euler(25f, -42f, 0f);
             var urpLightData = _mainFillLight.GetComponent<UniversalAdditionalLightData>();
             if (urpLightData == null) urpLightData = _mainFillLight.gameObject.AddComponent<UniversalAdditionalLightData>();
             urpLightData.usePipelineSettings = true;
 
-            // 1. 3-Point Arena Rim Lighting (reuse persistent scene lights if present, else create cleanly)
+            // 1. Subtle Accent Key & Low-Elevation 25° Raking Volumetric God-Ray Shafts matching the sun angle
             Vector3 keyPos = new Vector3(2.45f, 6.45f, 4.60f);
             Vector3 keyTarget = new Vector3(0f, 1.20f, 0f);
             var keySpot = FindOrCreateNamedSpot("Atom_KeySpotLight", group, keyPos, keyTarget,
-                Color.white, intensity: 165f, range: 18f, spotAngle: 56f, innerAngle: 32f, shadows: LightShadows.Soft,
-                useColorTemp: true, colorTempK: 6000f);
+                Color.white, intensity: 68f, range: 18f, spotAngle: 56f, innerAngle: 32f, shadows: LightShadows.None,
+                useColorTemp: true, colorTempK: 5600f);
             _warmKeySpots.Add(keySpot);
 
-            // Subtle overhead warm volumetric shafts for industrial stadium depth
-            CreateDualLayerVolumetricShaft("WarmGodRay_0", group, new Vector3(0f, 7.25f, -1.8f), new Vector3(0f, -0.2f, 0f),
-                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.78f);
-            CreateDualLayerVolumetricShaft("WarmGodRay_1", group, new Vector3(0f, 7.25f, 2.0f), new Vector3(0f, -0.2f, 0f),
+            // Low-angle 25° volumetric god-ray shafts slanting along the -42° directional sun rays
+            Vector3 sunDir = (Quaternion.Euler(25f, -42f, 0f) * Vector3.forward).normalized;
+            CreateDualLayerVolumetricShaft("SunRakingGodRay_0", group, new Vector3(0f, 1.4f, 0f) - sunDir * 10.5f, new Vector3(0f, 0.2f, 0f),
+                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.95f);
+            CreateDualLayerVolumetricShaft("SunRakingGodRay_1", group, new Vector3(-2.6f, 1.6f, 1.8f) - sunDir * 10.0f, new Vector3(-2.6f, 0.2f, 1.8f),
                 _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.72f);
 
-            // 2. Rim Light 1 (Back-Left Cool Cyan-Blue #2AA8FF) + Rim Light 2 (Back-Right Warm Amber-Orange #FF7E24)
+            // 2. Subtle Low-Intensity Cool Fill / Warm Rim Lights preserving deep shadow relief without flattening contrast
             Vector3 rimBluePos = new Vector3(-4.4f, 4.4f, -4.6f);
             var rimBlue = FindOrCreateNamedSpot("Atom_RimBlueLight", group, rimBluePos, new Vector3(0f, 1.35f, 0f),
-                new Color(0.165f, 0.659f, 1.0f, 1f), intensity: 195f, range: 19f, spotAngle: 58f, innerAngle: 28f, shadows: LightShadows.None,
+                new Color(0.24f, 0.62f, 0.95f, 1f), intensity: 72f, range: 19f, spotAngle: 60f, innerAngle: 30f, shadows: LightShadows.None,
                 useColorTemp: false, colorTempK: 6500f);
             _cyanRimSpots.Add(rimBlue);
             CreateDualLayerVolumetricShaft("CyanGodRay_0", group, rimBluePos, new Vector3(0f, 0.45f, 0f),
-                _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.74f);
+                _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.62f);
 
             Vector3 rimOrangePos = new Vector3(4.4f, 4.2f, -4.6f);
             var rimOrange = FindOrCreateNamedSpot("Atom_RimOrangeLight", group, rimOrangePos, new Vector3(0f, 1.35f, 0f),
-                new Color(1.0f, 0.494f, 0.141f, 1f), intensity: 185f, range: 19f, spotAngle: 58f, innerAngle: 28f, shadows: LightShadows.None,
-                useColorTemp: false, colorTempK: 3200f);
+                new Color(1.0f, 0.56f, 0.24f, 1f), intensity: 64f, range: 19f, spotAngle: 60f, innerAngle: 30f, shadows: LightShadows.None,
+                useColorTemp: false, colorTempK: 3400f);
             _amberCornerLights.Add(rimOrange);
-            CreateDualLayerVolumetricShaft("WarmCornerGodRay_B", group, rimOrangePos, new Vector3(0f, 0.35f, 0f),
-                _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.64f);
 
-            // Subtle front-side cool fill rim for combat readability when fighters rotate 180 deg
-            var frontRim = CreateSpotLight("FrontBalanceFillSpot", group, new Vector3(-4.8f, 5.2f, 4.4f), new Vector3(0f, 1.25f, 0f),
-                new Color(0.32f, 0.76f, 1.0f, 1f), intensity: 68f, range: 18f, spotAngle: 64f, innerAngle: 32f, shadows: LightShadows.None);
+            // Soft low-intensity cool shadow fill preserving stone/armor relief in shadowed crevices
+            var frontRim = CreateSpotLight("FrontBalanceFillSpot", group, new Vector3(-4.8f, 4.2f, 4.6f), new Vector3(0f, 1.25f, 0f),
+                new Color(0.32f, 0.56f, 0.85f, 1f), intensity: 36f, range: 18f, spotAngle: 68f, innerAngle: 36f, shadows: LightShadows.None);
             _cyanRimSpots.Add(frontRim);
 
             // Cool-blue upper-deck stadium wash spots bathing the upper arena stands & catwalks in Real Steel blue
