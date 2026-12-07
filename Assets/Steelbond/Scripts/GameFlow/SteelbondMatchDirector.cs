@@ -72,6 +72,9 @@ namespace Steelbond.GameFlow
         private bool _matchEnded;
         private bool _isDualCompareActive;
         private readonly string[] _hotSwapLabelCache = new string[4];
+        private int _lastPlayerFlashKdCount;
+        private int _lastOpponentFlashKdCount;
+        private int _lastPlayerSmotheredCount;
 
         public bool IsDualCompareActive => _isDualCompareActive;
 
@@ -140,6 +143,7 @@ namespace Steelbond.GameFlow
             {
                 case GameMatchPhase.Fighting:
                     UpdateFightingRoundClock(dt);
+                    PollBoxingTacticalAlerts();
                     break;
 
                 case GameMatchPhase.KnockdownCount:
@@ -204,6 +208,8 @@ namespace Steelbond.GameFlow
                 OpponentRig.gameObject.SetActive(false);
             }
 
+            HudController?.SetChinExposedWarning(false);
+            ResetBoxingAlertCounters();
             TransitionPhase(GameMatchPhase.HangarInspect);
 
             if (VoiceManager != null)
@@ -315,6 +321,8 @@ namespace Steelbond.GameFlow
             }
 
             ReplayRecorder?.BeginRecording(PlayerRig, OpponentRig);
+            ResetBoxingAlertCounters();
+            HudController?.SetChinExposedWarning(false);
             _phaseCoroutine = StartCoroutine(RoundIntroSequenceCoroutine(scoreboard.CurrentRound));
         }
 
@@ -478,6 +486,29 @@ namespace Steelbond.GameFlow
             if (_isDualCompareActive && OpponentRig != null && OpponentRig.gameObject.activeInHierarchy)
             {
                 OpponentFighter?.BoxingAnimator?.TriggerHangarShowcaseFlex();
+            }
+        }
+
+        public void TriggerHangarZeusStalkPreview()
+        {
+            if (CurrentPhase != GameMatchPhase.HangarInspect) return;
+
+            if (PlayerRig != null && PlayerRig.gameObject.activeInHierarchy)
+            {
+                Vector3 startPos = _isDualCompareActive ? new Vector3(-1.05f, 0f, 0f) : Vector3.zero;
+                Quaternion startRot = _isDualCompareActive ? Quaternion.Euler(0f, 12f, 0f) : Quaternion.identity;
+                PlayerRig.transform.SetPositionAndRotation(startPos, startRot);
+                Vector3 lookBackTarget = startPos + (startRot * Vector3.forward) * 2.2f;
+                PlayerFighter?.PlayVictoryStalkAndTurnBack(lookBackTarget);
+            }
+
+            if (_isDualCompareActive && OpponentRig != null && OpponentRig.gameObject.activeInHierarchy)
+            {
+                Vector3 oppStart = new Vector3(1.05f, 0f, 0f);
+                Quaternion oppRot = Quaternion.Euler(0f, -12f, 0f);
+                OpponentRig.transform.SetPositionAndRotation(oppStart, oppRot);
+                Vector3 oppLookBack = oppStart + (oppRot * Vector3.forward) * 2.2f;
+                OpponentFighter?.PlayVictoryStalkAndTurnBack(oppLookBack);
             }
         }
 
@@ -721,6 +752,8 @@ namespace Steelbond.GameFlow
         private void HandleFighterKnockdown(FighterController knockedFighter, BodyPartId causePart, AttackHitInfo hitInfo)
         {
             if (_matchEnded || knockedFighter == null) return;
+            PollBoxingTacticalAlerts();
+            HudController?.SetChinExposedWarning(false);
 
             if (knockedFighter.FighterIndex == 0) scoreboard.PlayerKnockdowns++;
             else scoreboard.OpponentKnockdowns++;
@@ -804,6 +837,8 @@ namespace Steelbond.GameFlow
         private void EndMatch(int winnerIndex, FightStoppageReason reason, string summary)
         {
             if (_matchEnded) return;
+            PollBoxingTacticalAlerts();
+            HudController?.SetChinExposedWarning(false);
             _matchEnded = true;
 
             CancelPhaseCoroutine();
@@ -820,11 +855,64 @@ namespace Steelbond.GameFlow
                 PlayerFighter?.LimbDamage?.AwardBondXp(40);
             }
 
+            // Iconic Real Steel Zeus post-fight slow stalk away + 65-deg over-the-shoulder stare!
+            FighterController winnerFighter = winnerIndex == 0 ? PlayerFighter : OpponentFighter;
+            FighterController loserFighter = winnerIndex == 0 ? OpponentFighter : PlayerFighter;
+            if (winnerFighter != null && loserFighter != null)
+            {
+                winnerFighter.PlayVictoryStalkAndTurnBack(loserFighter.transform.position);
+            }
+
             CombatAudio?.PlayBell(isMatchEnd: true);
             CameraDirector?.SetCameraMode(CameraMode.BroadcastTV, instant: false);
 
             TransitionPhase(GameMatchPhase.MatchResult);
             CombatEvents.RaiseMatchEnded(winnerIndex, reason, scoreboard.Clone());
+        }
+
+        private void ResetBoxingAlertCounters()
+        {
+            _lastPlayerFlashKdCount = PlayerFighter != null ? PlayerFighter.FlashKnockdownCount : 0;
+            _lastOpponentFlashKdCount = OpponentFighter != null ? OpponentFighter.FlashKnockdownCount : 0;
+            _lastPlayerSmotheredCount = PlayerFighter != null ? PlayerFighter.SmotheredPunchCount : 0;
+        }
+
+        private void PollBoxingTacticalAlerts()
+        {
+            if (HudController == null) return;
+
+            bool chinExposed = CurrentPhase == GameMatchPhase.Fighting &&
+                               PlayerFighter != null &&
+                               !PlayerFighter.IsKnockedDown &&
+                               PlayerFighter.IsChinExposedInDanger;
+            HudController.SetChinExposedWarning(chinExposed);
+
+            if (PlayerFighter != null)
+            {
+                int pFlash = PlayerFighter.FlashKnockdownCount;
+                if (pFlash > _lastPlayerFlashKdCount)
+                {
+                    _lastPlayerFlashKdCount = pFlash;
+                    HudController.ShowFlashChinKnockdownCallout(0);
+                }
+
+                int pSmother = PlayerFighter.SmotheredPunchCount;
+                if (pSmother > _lastPlayerSmotheredCount)
+                {
+                    _lastPlayerSmotheredCount = pSmother;
+                    HudController.ShowSmotheredPunchAlert();
+                }
+            }
+
+            if (OpponentFighter != null)
+            {
+                int oFlash = OpponentFighter.FlashKnockdownCount;
+                if (oFlash > _lastOpponentFlashKdCount)
+                {
+                    _lastOpponentFlashKdCount = oFlash;
+                    HudController.ShowFlashChinKnockdownCallout(1);
+                }
+            }
         }
 
         private void HandleHitLandedForStats(AttackHitInfo hit)
@@ -1063,6 +1151,7 @@ namespace Steelbond.GameFlow
             HudController.OnCameraInspectPresetSelected -= FocusInspectPreset;
             HudController.OnDualCompareToggled -= SetDualCompareMode;
             HudController.OnHangarShowcaseFlexClicked -= TriggerHangarShowcaseFlex;
+            HudController.OnHangarZeusStalkClicked -= TriggerHangarZeusStalkPreview;
             HudController.OnVoiceStudioToggled -= HandleVoiceStudioToggled;
             HudController.OnShadowCamToggleClicked -= ToggleShadowMode;
             HudController.OnHazardModeSelected -= SetHazardMode;
@@ -1091,6 +1180,7 @@ namespace Steelbond.GameFlow
             HudController.OnCameraInspectPresetSelected += FocusInspectPreset;
             HudController.OnDualCompareToggled += SetDualCompareMode;
             HudController.OnHangarShowcaseFlexClicked += TriggerHangarShowcaseFlex;
+            HudController.OnHangarZeusStalkClicked += TriggerHangarZeusStalkPreview;
             HudController.OnVoiceStudioToggled += HandleVoiceStudioToggled;
             HudController.OnShadowCamToggleClicked += ToggleShadowMode;
             HudController.OnHazardModeSelected += SetHazardMode;

@@ -328,18 +328,27 @@ namespace Steelbond.AI
 
         private void TryReactDefensivelyToPlayer(RobotVitalsSnapshot myVitals)
         {
-            float defenseChance = difficulty == AIDifficultyProfile.Champion ? 0.58f
-                : (difficulty == AIDifficultyProfile.Contender ? 0.38f : 0.20f);
+            float defenseChance = difficulty == AIDifficultyProfile.Champion ? 0.66f
+                : (difficulty == AIDifficultyProfile.Contender ? 0.48f : 0.28f);
 
-            // Defend more carefully when Head or TorsoCore is damaged
-            if (myVitals.Head.CurrentIntegrity < 45f || myVitals.TorsoCore.CurrentIntegrity < 45f)
+            AttackType incoming = targetFighter.CurrentAttackType;
+            bool incomingIsPowerHead = incoming == AttackType.RightCross || incoming == AttackType.LeftHook ||
+                                       incoming == AttackType.RightHook || incoming == AttackType.Uppercut ||
+                                       incoming == AttackType.OverdriveHaymaker || incoming == AttackType.RoundhouseKick;
+
+            // Wave 13 Real-Boxing HighGuard Discipline: protect exposed chin against power head strikes!
+            if (incomingIsPowerHead && selfFighter.IsChinExposedInDanger)
             {
                 defenseChance += 0.18f;
             }
 
-            if (Random.value > defenseChance) return;
+            // Defend more carefully when Head or TorsoCore is damaged
+            if (myVitals.Head.CurrentIntegrity < 55f || myVitals.TorsoCore.CurrentIntegrity < 45f)
+            {
+                defenseChance += 0.16f;
+            }
 
-            AttackType incoming = targetFighter.CurrentAttackType;
+            if (Random.value > Mathf.Clamp(defenseChance, 0f, 0.88f)) return;
             bool incomingIsLow = incoming == AttackType.BodyRip ||
                                  incoming == AttackType.LowLegKick ||
                                  incoming == AttackType.FrontPushKick ||

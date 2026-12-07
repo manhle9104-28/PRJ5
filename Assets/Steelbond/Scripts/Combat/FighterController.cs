@@ -5,6 +5,10 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using Steelbond.Core;
 using Steelbond.RobotArt;
+using Steelbond.Arena;
+using Steelbond.VFX;
+using Steelbond.Audio;
+using Steelbond.Cameras;
 
 namespace Steelbond.Combat
 {
@@ -117,6 +121,8 @@ namespace Steelbond.Combat
 
         private FighterController _opponentController;
         private Vector3 _worldVelocity;
+        private Vector3 _knockbackVelocity;
+        private float _bootScrapeFxCooldown;
         private Vector2 _externalMoveInput;
         private GuardState _activeGuard = GuardState.None;
         private float _slipTimer;
@@ -139,8 +145,14 @@ namespace Steelbond.Combat
         private float _attackPhaseElapsed;
         private bool _hitResolvedThisSwing;
         private bool _wasBlockedThisSwing;
+        private float _activePhaseNormalizedT;
         private float _recoilOverextensionMultiplier = 1f;
         private Vector3 _lungeDirection;
+
+        // Wave 13 Zeus Post-Fight Stalk driver
+        private bool _isVictoryStalkDriving;
+        private float _victoryStalkDriverElapsed;
+        private Vector3 _victoryStalkDir = Vector3.forward;
 
         // Centimetre-accurate 120Hz swept SphereCast strike state
         private StrikeVolume _leftGloveVolume;
@@ -247,6 +259,13 @@ namespace Steelbond.Combat
         public int ShadowStrikesExecutedCount => _shadowStrikesExecutedCount;
         public int ShadowGuardTransitionsCount => _shadowGuardTransitionsCount;
         public int VoiceChainStepsCompletedCount => _voiceChainStepsCompletedCount;
+        public bool LastStrikeWasSmothered { get; private set; }
+        public int SmotheredPunchCount { get; private set; }
+        public bool IsChinExposedInDanger => currentPhase == GameMatchPhase.Fighting && !IsKnockedDown && _activeGuard != GuardState.HighGuard && !IsSlipping && _wakeupInvulnTimer <= 0f;
+        public bool LastKnockdownWasFlashChin { get; private set; }
+        public int FlashKnockdownCount { get; private set; }
+        public bool IsPlayingVictoryStalk => _isVictoryStalkDriving || (boxingAnimator != null && boxingAnimator.IsPlayingVictoryStalk);
+        public float VictoryHeadTurnYawDeg => boxingAnimator != null ? boxingAnimator.VictoryHeadTurnYawDeg : 0f;
         public SelfCollisionCapsule[] OwnSelfCapsules => _ownSelfCapsules;
         public BodyPartHitbox[] OwnArmorHitboxes => _ownArmorHitboxes;
 
@@ -901,8 +920,33 @@ namespace Steelbond.Combat
             if (boxingAnimator != null)
             {
                 boxingAnimator.PauseProceduralOverrides(false);
+                boxingAnimator.CancelVictoryStalk();
                 boxingAnimator.ResetPoseImmediate();
             }
+        }
+
+        /// <summary>
+        /// Wave 13 Zeus Post-Fight Stalk & Over-The-Shoulder Head-Turn Stare:
+        /// Drops guard, stalks slowly away from defeated opponent (0.6-2.4s at ~0.75m/s), then halts
+        /// and slowly swivels head ~65 deg back over trailing shoulder locking onto lookBackTarget!
+        /// </summary>
+        public void PlayVictoryStalkAndTurnBack(Vector3 lookBackTarget)
+        {
+            if (IsKnockedDown || _isReplayPaused) return;
+            CancelCurrentAttack();
+            _attackQueue.Clear();
+            _tacticalQueue.Clear();
+            _activeGuard = GuardState.None;
+            _worldVelocity = Vector3.zero;
+            _knockbackVelocity = Vector3.zero;
+            limbDamage?.SetGuardState(GuardState.None);
+
+            Vector3 away = transform.position - lookBackTarget;
+            away.y = 0f;
+            _victoryStalkDir = away.sqrMagnitude > 0.01f ? away.normalized : -transform.forward;
+            _isVictoryStalkDriving = true;
+            _victoryStalkDriverElapsed = 0f;
+            boxingAnimator?.TriggerVictoryStalkAndTurnBack(lookBackTarget);
         }
 
         // ------------------------------------------------------------------
@@ -1041,6 +1085,7 @@ namespace Steelbond.Combat
             }
 
             if (_servoWhirCooldown > 0f) _servoWhirCooldown -= dt;
+            if (_bootScrapeFxCooldown > 0f) _bootScrapeFxCooldown -= dt;
             if (_slipCooldown > 0f) _slipCooldown -= dt;
             if (_counterBuffTimer > 0f) _counterBuffTimer -= dt;
             if (_wakeupInvulnTimer > 0f) _wakeupInvulnTimer -= dt;
@@ -1108,6 +1153,29 @@ namespace Steelbond.Combat
                         ClearVoiceTickerState(emitEmpty: true);
                     }
                 }
+            }
+
+            if (_isVictoryStalkDriving)
+            {
+                _victoryStalkDriverElapsed += dt;
+                if (_victoryStalkDir.sqrMagnitude > 0.001f)
+                {
+                    Quaternion stalkRot = Quaternion.LookRotation(_victoryStalkDir, Vector3.up);
+                    transform.rotation = Quaternion.RotateTowards(transform.rotation, stalkRot, 210f * dt);
+                }
+                if (_victoryStalkDriverElapsed >= 0.6f && _victoryStalkDriverElapsed <= 2.4f)
+                {
+                    Vector3 nextPos = transform.position + _victoryStalkDir * (0.75f * dt);
+                    nextPos.y = 0f;
+                    nextPos.x = Mathf.Clamp(nextPos.x, -ringHalfExtent, ringHalfExtent);
+                    nextPos.z = Mathf.Clamp(nextPos.z, -ringHalfExtent, ringHalfExtent);
+                    transform.position = nextPos;
+                }
+                if (boxingAnimator == null || !boxingAnimator.IsPlayingVictoryStalk)
+                {
+                    _isVictoryStalkDriving = false;
+                }
+                return;
             }
 
             if (!isEnabled || currentPhase != GameMatchPhase.Fighting || IsKnockedDown)
@@ -1334,7 +1402,33 @@ namespace Steelbond.Combat
 
             _worldVelocity = Vector3.MoveTowards(_worldVelocity, targetVelocity, rate * dt);
 
-            Vector3 pos = transform.position + _worldVelocity * dt;
+            // Wave 13: Integrate smooth physics knockback velocity (Newton 3rd-Law recoil + heavy hit slides + steel cable rebounds!)
+            float kbDrag = currentHazard == ArenaHazardMode.OilSlick ? 5.5f : 9.5f;
+            _knockbackVelocity *= Mathf.Exp(-kbDrag * dt);
+            if (_knockbackVelocity.sqrMagnitude < 0.0004f) _knockbackVelocity = Vector3.zero;
+
+            // Emit boot-scrape metallic sparks & audio when a 1.5-ton robot skids backward across the steel deck!
+            float kbSpeed = _knockbackVelocity.magnitude;
+            if (!IsKnockedDown && kbSpeed > 1.35f && _bootScrapeFxCooldown <= 0f)
+            {
+                _bootScrapeFxCooldown = 0.18f;
+                float scrape01 = Mathf.Clamp01((kbSpeed - 1.0f) / 3.2f);
+                Vector3 slideDir = _knockbackVelocity / kbSpeed;
+                var vfxMgr = ServiceHub.CombatVfx as CombatVfxManager;
+                if (vfxMgr != null)
+                {
+                    Vector3 lPos = rigRefs != null && rigRefs.LeftFoot != null ? rigRefs.LeftFoot.position : transform.position - transform.right * 0.2f;
+                    Vector3 rPos = rigRefs != null && rigRefs.RightFoot != null ? rigRefs.RightFoot.position : transform.position + transform.right * 0.2f;
+                    lPos.y = 0.02f;
+                    rPos.y = 0.02f;
+                    vfxMgr.SpawnBootScrapeSparks(lPos, slideDir, scrape01);
+                    vfxMgr.SpawnBootScrapeSparks(rPos, slideDir, scrape01);
+                }
+                (ServiceHub.CombatAudio as ProceduralCombatAudio)?.PlayBootScrape(transform.position, scrape01);
+            }
+
+            Vector3 totalVelocity = _worldVelocity + _knockbackVelocity;
+            Vector3 pos = transform.position + totalVelocity * dt;
             pos.y = 0f;
 
             // Enforce non-overlapping fighter separation (~0.56m radius -> ~0.92m slim torso clinch separation)
@@ -1354,9 +1448,17 @@ namespace Steelbond.Combat
                 }
             }
 
-            // Clamp strictly inside 8.4m x 8.4m steel ring bounds [-3.75, +3.75]
-            pos.x = Mathf.Clamp(pos.x, -ringHalfExtent, ringHalfExtent);
-            pos.z = Mathf.Clamp(pos.z, -ringHalfExtent, ringHalfExtent);
+            // Wave 13 Dynamic Braided Steel Ring-Cable Collision & Elastic Rebound (allows up to 0.34m physical cable bow!)
+            Vector3 cableImpulse = SteelRingCablePhysics.ResolveFighterRingCableCollision(
+                pos, totalVelocity, separationRadius, 2.25f, out float cableImpact01, out Vector3 _);
+            if (cableImpulse.sqrMagnitude > 1e-5f)
+            {
+                _knockbackVelocity += new Vector3(cableImpulse.x, 0f, cableImpulse.z) * dt;
+            }
+
+            float outerRingLimit = ringHalfExtent + 0.34f;
+            pos.x = Mathf.Clamp(pos.x, -outerRingLimit, outerRingLimit);
+            pos.z = Mathf.Clamp(pos.z, -outerRingLimit, outerRingLimit);
             transform.position = pos;
 
             // Drive procedural footwork stride in local space
@@ -1444,6 +1546,7 @@ namespace Steelbond.Combat
                 {
                     float dur = _currentSpec.ActiveDuration / speedScale;
                     float progress = dur > 0.001f ? Mathf.Clamp01(_attackPhaseElapsed / dur) : 1f;
+                    _activePhaseNormalizedT = progress;
                     UpdateLivePunchAimTarget();
                     boxingAnimator?.SetAttackState(_currentSpec.Type, AttackMotionPhase.Active, progress);
 
@@ -1664,12 +1767,19 @@ namespace Steelbond.Combat
             if (instantSpeedMps > _peakStrikeSpeedMps) _peakStrikeSpeedMps = instantSpeedMps;
 
             bool foundHit = false;
+            bool bestIsHead = false;
             Collider bestCollider = null;
             BodyPartHitbox bestHitbox = null;
             StrikeVolume bestGuardStrikeVol = null;
             Vector3 bestContactPoint = currCenter;
             Vector3 bestContactNormal = -transform.forward;
             float bestSortDist = float.MaxValue;
+
+            FighterController oppForPriority = ResolveOpponent();
+            bool preferUnguardedHead = (_currentSpec.IsHighAttack || (_currentStrike.UseExplicitTarget && _currentStrike.PreferredTarget == BodyPartId.Head)) &&
+                                       oppForPriority != null &&
+                                       oppForPriority.CurrentGuard != GuardState.HighGuard &&
+                                       !oppForPriority.IsSlipping;
 
             // 1. Primary Swept SphereCast from previous physics step to current physics step
             if (sweepDist > 1e-5f)
@@ -1688,6 +1798,12 @@ namespace Steelbond.Combat
                 {
                     RaycastHit rh = _sphereCastBuffer[i];
                     if (rh.collider == null || !TryClassifyOpponentCollider(rh.collider, out BodyPartHitbox hb, out StrikeVolume sv))
+                    {
+                        continue;
+                    }
+
+                    bool isHeadHit = hb != null && hb.Part == BodyPartId.Head;
+                    if (preferUnguardedHead && bestIsHead && !isHeadHit)
                     {
                         continue;
                     }
@@ -1712,9 +1828,11 @@ namespace Steelbond.Combat
                         sortDist = Vector3.Distance(_prevStrikeWorldCenter, surfacePt);
                     }
 
-                    if (sortDist < bestSortDist)
+                    bool upgradesToHead = preferUnguardedHead && isHeadHit && !bestIsHead;
+                    if (upgradesToHead || sortDist < bestSortDist)
                     {
                         bestSortDist = sortDist;
+                        bestIsHead = isHeadHit;
                         bestCollider = rh.collider;
                         bestHitbox = hb;
                         bestGuardStrikeVol = sv;
@@ -1743,13 +1861,21 @@ namespace Steelbond.Combat
                         continue;
                     }
 
+                    bool isHeadHit = hb != null && hb.Part == BodyPartId.Head;
+                    if (preferUnguardedHead && bestIsHead && !isHeadHit)
+                    {
+                        continue;
+                    }
+
                     Vector3 refPt = sweepDist > 1e-4f ? _prevStrikeWorldCenter : (currCenter - transform.forward * (radius + 0.05f));
                     Vector3 surfacePt = col.ClosestPoint(refPt);
                     float distFromIncoming = Vector3.Distance(refPt, surfacePt);
 
-                    if (distFromIncoming < bestSortDist)
+                    bool upgradesToHead = preferUnguardedHead && isHeadHit && !bestIsHead;
+                    if (upgradesToHead || distFromIncoming < bestSortDist)
                     {
                         bestSortDist = distFromIncoming;
+                        bestIsHead = isHeadHit;
                         bestCollider = col;
                         bestHitbox = hb;
                         bestGuardStrikeVol = sv;
@@ -1874,10 +2000,30 @@ namespace Steelbond.Combat
                 ? hitbox.Part
                 : (guardStrikeVol != null ? guardStrikeVol.SourceLimb : BodyPartId.TorsoCore);
 
-            // Physical guard check: meeting a glove/forearm surface counts as a clean Guard Block!
+            // Physical guard check: active HighGuard / LowGuard blocks cleanly!
+            // Passive unguarded lowered arms (GuardState.None) do NOT count as an active HighGuard block!
             bool wasBlocked = hitGuardVolume && (defender.CurrentGuard == GuardState.HighGuard ||
-                                                 defender.CurrentGuard == GuardState.LowGuard ||
-                                                 !defender.IsAttacking);
+                                                 defender.CurrentGuard == GuardState.LowGuard);
+
+            // Wave 13 Final Polish: Unguarded-Chin Clean Hit Priority!
+            // If defender drops HighGuard (!HighGuard && !IsSlipping) and a head-targeted strike clips
+            // a passive lowered forearm/arm near head/jaw height, punch straight through into BodyPartId.Head!
+            bool headTargetedStrike = _currentSpec.IsHighAttack ||
+                                      (_currentStrike.UseExplicitTarget && _currentStrike.PreferredTarget == BodyPartId.Head);
+            if (headTargetedStrike && !wasBlocked &&
+                defender.CurrentGuard != GuardState.HighGuard && !defender.IsSlipping &&
+                (targetPart == BodyPartId.LeftArm || targetPart == BodyPartId.RightArm || hitGuardVolume))
+            {
+                Transform defHead = defender.Rig != null ? defender.Rig.Head : null;
+                Vector3 headPos = defHead != null ? defHead.position : defender.transform.position + Vector3.up * 1.95f;
+                float horizDistToHead = Vector2.Distance(new Vector2(exactContactPoint.x, exactContactPoint.z), new Vector2(headPos.x, headPos.z));
+                if (exactContactPoint.y >= headPos.y - 0.36f || horizDistToHead <= 0.45f)
+                {
+                    targetPart = BodyPartId.Head;
+                    wasBlocked = false;
+                    exactContactPoint = Vector3.Lerp(exactContactPoint, headPos + contactNormal * 0.12f, 0.55f);
+                }
+            }
             _wasBlockedThisSwing = wasBlocked;
 
             // STOP THE STRIKING GLOVE FLUSH OUTSIDE THE CONTACT SURFACE (STRICT ZERO PENETRATION!)
@@ -1890,6 +2036,19 @@ namespace Steelbond.Combat
             // Transition immediately into HitHold on contact so glove freezes on surface then recoils!
             _attackPhase = AttackMotionPhase.HitHold;
             _attackPhaseElapsed = 0f;
+
+            // Wave 13 Pillar 1: Close-Range Physical Punch Smothering & Tangential Deflection
+            // Straight linear punches (LeftJab / RightCross) need >= 0.92m to extend; short interior strikes NEVER smother!
+            Vector3 horizToDef = defender.transform.position - transform.position;
+            horizToDef.y = 0f;
+            float centerDist = horizToDef.magnitude;
+            bool isStraightLinear = _currentSpec.Type == AttackType.LeftJab || _currentSpec.Type == AttackType.RightCross;
+            bool isSmothered = isStraightLinear && (centerDist < 0.92f || (_activePhaseNormalizedT < 0.42f && centerDist < 1.12f));
+            LastStrikeWasSmothered = isSmothered;
+            if (isSmothered)
+            {
+                SmotheredPunchCount++;
+            }
 
             // Damage scales physically with glove/shin speed at contact + limb condition + armor + counter window!
             float limbDmgMult = limbDamage != null ? limbDamage.GetAttackDamageMultiplier(_currentSpec.AttackingArm) : 1f;
@@ -1905,14 +2064,22 @@ namespace Steelbond.Combat
             float mArmor = defender.limbDamage != null ? defender.limbDamage.GetArmorDamageMultiplier(targetPart) : 1f;
 
             // Wave 5 Real-Steel Mechanic #1: Twin-Cities Counter-Breaker (⚡ PHÁ ĐÒN!)
-            bool wasCounterBreaker = !wasBlocked && defender.IsInHeavyWindup;
-            bool isCounter = wasCounterBreaker || defender.IsInCounterWindow || _counterBuffTimer > 0f;
+            bool wasCounterBreaker = !wasBlocked && !isSmothered && defender.IsInHeavyWindup;
+            bool isCounter = wasCounterBreaker || (!isSmothered && (defender.IsInCounterWindow || _counterBuffTimer > 0f));
             float mCounter = wasCounterBreaker ? 1.35f : (isCounter ? 1.30f : 1.0f);
-            if (_counterBuffTimer > 0f) _counterBuffTimer = 0f;
+            if (_counterBuffTimer > 0f && !isSmothered) _counterBuffTimer = 0f;
+
+            // Wave 13 Pillar 3: Real Boxing / Real Steel Unguarded-Chin Flash Knockdown & One-Punch KO!
+            bool isFlashChinBomb = !wasBlocked && !isSmothered &&
+                                   targetPart == BodyPartId.Head &&
+                                   IsPowerHeadStrike(_currentSpec.Type) &&
+                                   defender.CurrentGuard != GuardState.HighGuard &&
+                                   !defender.IsSlipping &&
+                                   defender._wakeupInvulnTimer <= 0f;
 
             // Wave 5 Real-Steel Mechanic #2: Guard Stability Drain & Guard Crush (💥 VỠ THỦ!)
             bool causedGuardCrush = false;
-            if (wasBlocked && defender.limbDamage != null)
+            if (wasBlocked && !isSmothered && defender.limbDamage != null)
             {
                 float baseGuardDrain = _currentSpec.Type == AttackType.OverdriveHaymaker ? 44f
                     : (_currentSpec.IsHeavy ? 28f : 13f);
@@ -1925,29 +2092,72 @@ namespace Steelbond.Combat
             float balanceDmg = _currentSpec.BalanceDamage * speedFactor * (wasBlocked ? (causedGuardCrush ? 1.0f : 0.35f) : (wasCounterBreaker ? 1.55f : (isCounter ? 1.35f : 1.0f)));
             float heatAdded = _currentSpec.HeatGenerated * (wasBlocked ? 0.4f : 1.0f);
 
+            if (isSmothered)
+            {
+                finalDamage *= 0.28f;
+                balanceDmg = 0f;
+            }
+            else if (isFlashChinBomb)
+            {
+                finalDamage *= 1.45f;
+                balanceDmg *= 1.65f;
+            }
+
             Vector3 flatNormal = new Vector3(contactNormal.x, 0f, contactNormal.z);
             flatNormal = flatNormal.sqrMagnitude > 1e-4f ? flatNormal.normalized : -transform.forward;
             Vector3 impactImpulse = (-flatNormal * (_currentSpec.IsHeavy ? 6.8f : 4.2f) * speedFactor) +
                                     Vector3.up * (_currentSpec.Type == AttackType.Uppercut ? 4.8f : 2.1f);
+
+            float defenderHeadBeforeHit = defender.limbDamage != null && defender.limbDamage.Vitals != null
+                ? defender.limbDamage.Vitals.Head.CurrentIntegrity
+                : 100f;
 
             // Apply damage directly to the geometrically impacted limb!
             LimbDamageResult dmgResult = defender.limbDamage != null
                 ? defender.limbDamage.ApplyDamage(targetPart, finalDamage, heatAdded, balanceDmg, impactImpulse, wasBlocked)
                 : default;
 
-            // Evaluate Knockdown condition
-            bool triggersKnockdown = false;
-            if (!wasBlocked && defender.limbDamage != null && dmgResult.TriggeredStoppage == FightStoppageReason.None)
+            if (isFlashChinBomb && defender.limbDamage != null)
             {
-                bool balanceDepleted = defender.limbDamage.Vitals.BalanceStability <= 0.01f;
-                bool legsCollapsed = defender.limbDamage.Vitals.Legs.CurrentIntegrity <= 0.01f;
-                bool heavyCriticalDrop = (_currentSpec.Type == AttackType.OverdriveHaymaker || (isCounter && _currentSpec.IsHeavy)) &&
-                                         (defender.limbDamage.Vitals.Legs.CurrentIntegrity < 28f || defender.limbDamage.Vitals.Head.CurrentIntegrity < 22f);
-
-                triggersKnockdown = balanceDepleted || legsCollapsed || heavyCriticalDrop;
+                // Apply +65% bonus Head Overload trauma on an unguarded chin bomb!
+                defender.limbDamage.ApplyHeadOverloadBonus(finalDamage * 0.65f);
             }
 
-            bool isCritical = dmgResult.NewIntegrity <= 25f || _currentSpec.Type == AttackType.OverdriveHaymaker || isCounter || causedGuardCrush;
+            // Evaluate Knockdown / Instant Flash KO condition
+            bool triggersKnockdown = false;
+            bool triggersInstantFlashKO = false;
+            if (!wasBlocked && !isSmothered && defender.limbDamage != null && dmgResult.TriggeredStoppage == FightStoppageReason.None)
+            {
+                if (isFlashChinBomb)
+                {
+                    defender.LastKnockdownWasFlashChin = true;
+                    defender.FlashKnockdownCount++;
+                    if (defenderHeadBeforeHit < 45f || dmgResult.NewIntegrity < 45f ||
+                        defender.limbDamage.Vitals.KnockdownCount >= LimbDamageController.MaxAllowedKnockdowns)
+                    {
+                        triggersInstantFlashKO = true;
+                    }
+                    else
+                    {
+                        triggersKnockdown = true;
+                    }
+                }
+                else
+                {
+                    bool balanceDepleted = defender.limbDamage.Vitals.BalanceStability <= 0.01f;
+                    bool legsCollapsed = defender.limbDamage.Vitals.Legs.CurrentIntegrity <= 0.01f;
+                    bool heavyCriticalDrop = (_currentSpec.Type == AttackType.OverdriveHaymaker || (isCounter && _currentSpec.IsHeavy)) &&
+                                             (defender.limbDamage.Vitals.Legs.CurrentIntegrity < 28f || defender.limbDamage.Vitals.Head.CurrentIntegrity < 22f);
+
+                    triggersKnockdown = balanceDepleted || legsCollapsed || heavyCriticalDrop;
+                    if (triggersKnockdown)
+                    {
+                        defender.LastKnockdownWasFlashChin = false;
+                    }
+                }
+            }
+
+            bool isCritical = !isSmothered && (dmgResult.NewIntegrity <= 25f || _currentSpec.Type == AttackType.OverdriveHaymaker || isCounter || causedGuardCrush || isFlashChinBomb);
 
             var hitInfo = new AttackHitInfo
             {
@@ -1965,7 +2175,7 @@ namespace Steelbond.Combat
                 WasCounterBreaker = wasCounterBreaker,
                 CausedGuardCrush = causedGuardCrush,
                 CausedArmorDetach = dmgResult.CausedArmorDetach,
-                CausedKnockdown = triggersKnockdown,
+                CausedKnockdown = triggersKnockdown || triggersInstantFlashKO,
                 HitPoint = exactContactPoint,
                 HitNormal = contactNormal,
                 ImpactImpulse = impactImpulse,
@@ -1976,9 +2186,9 @@ namespace Steelbond.Combat
             // Update attacker stats, overdrive meter, and Coach-Robot Bond XP
             if (limbDamage != null)
             {
-                limbDamage.RecordOffensiveStats(dmgResult.EffectiveDamage, !wasBlocked, dmgResult.CausedArmorDetach);
+                limbDamage.RecordOffensiveStats(dmgResult.EffectiveDamage, !wasBlocked && !isSmothered, dmgResult.CausedArmorDetach);
                 limbDamage.AddOverdriveCharge(wasBlocked ? (causedGuardCrush ? 18f : 4f) : (_currentSpec.IsHeavy ? 14f : 9f));
-                if (wasCounterBreaker)
+                if (wasCounterBreaker || isFlashChinBomb)
                 {
                     limbDamage.AwardBondXp(18);
                 }
@@ -1986,26 +2196,48 @@ namespace Steelbond.Combat
                 {
                     limbDamage.AwardBondXp(16);
                 }
-                else if (!wasBlocked && (_currentStrike.FromVoiceCommand || isCounter))
+                else if (!wasBlocked && !isSmothered && (_currentStrike.FromVoiceCommand || isCounter))
                 {
                     limbDamage.AwardBondXp(_currentStrike.FromVoiceCommand ? 14 : 8);
                 }
             }
 
-            // Apply crisp Hit-Stop freeze (45ms-85ms) to both fighters!
-            float hitStop = wasBlocked ? 0.032f : _currentSpec.HitStopSeconds;
-            if (dmgResult.CausedArmorDetach || isCounter) hitStop = Mathf.Max(hitStop, 0.075f);
+            // Apply crisp Hit-Stop freeze (25ms smothered, 45ms-85ms solid/flash!) to both fighters!
+            float hitStop = isSmothered ? 0.025f : (wasBlocked ? 0.032f : _currentSpec.HitStopSeconds);
+            if (!isSmothered && (dmgResult.CausedArmorDetach || isCounter)) hitStop = Mathf.Max(hitStop, 0.075f);
+            if (isFlashChinBomb) hitStop = Mathf.Max(hitStop, 0.080f);
             if (wasCounterBreaker) hitStop = Mathf.Max(hitStop, 0.085f);
             if (causedGuardCrush) hitStop = Mathf.Max(hitStop, 0.080f);
             ApplyHitStop(hitStop);
             defender.ApplyHitStop(hitStop);
 
-            // Defender directional hit-flinch, Counter-Breaker interrupt, Guard Crush shatter & pushback
+            // Wave 13 Pillar 1 & 2: Attacker tangential wrap deflection (smothered) OR Newton's 3rd Law impact recoil!
             float sideSign = _currentSpec.AttackingArm == BodyPartId.LeftArm ? 1f : -1f;
-            float flinchIntensity = wasBlocked ? (causedGuardCrush ? 0.95f : 0.30f) : (_currentSpec.IsHeavy || wasCounterBreaker ? 0.98f : 0.62f);
-            float knockbackDist = _currentSpec.Type == AttackType.FrontPushKick
-                ? (wasBlocked ? 0.26f : 0.68f)
-                : (wasBlocked ? (causedGuardCrush ? 0.36f : 0.10f) : (_currentSpec.IsHeavy || wasCounterBreaker ? 0.38f : 0.18f));
+            bool isRightArm = _currentSpec.AttackingArm == BodyPartId.RightArm;
+            if (isSmothered)
+            {
+                boxingAnimator?.TriggerPunchDeflection(isRightArm, sideSign, 0.95f);
+            }
+            else
+            {
+                float heavy01 = _currentSpec.Type == AttackType.OverdriveHaymaker ? 1.0f : (_currentSpec.IsHeavy ? 0.78f : 0.45f);
+                if (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm)
+                {
+                    boxingAnimator?.TriggerAttackerImpactRecoil(isRightArm, heavy01);
+                }
+                ApplyKnockbackVelocity(flatNormal * Mathf.Lerp(0.45f, 0.85f, heavy01));
+            }
+
+            // Defender directional hit-flinch, Counter-Breaker interrupt, Guard Crush shatter & physics knockback slide!
+            float flinchIntensity = isSmothered ? 0.18f
+                : (isFlashChinBomb ? 1.0f
+                : (wasBlocked ? (causedGuardCrush ? 0.95f : 0.34f)
+                : (_currentSpec.IsHeavy || wasCounterBreaker ? 0.98f : 0.65f)));
+            float knockbackDist = isSmothered ? 0.08f
+                : (_currentSpec.Type == AttackType.FrontPushKick ? (wasBlocked ? 0.26f : 0.68f)
+                : (_currentSpec.Type == AttackType.BodyRip ? (wasBlocked ? 0.14f : 0.48f)
+                : (wasBlocked ? (causedGuardCrush ? 0.38f : 0.12f)
+                : (_currentSpec.IsHeavy || wasCounterBreaker || isFlashChinBomb ? 0.45f : 0.22f))));
 
             if (wasCounterBreaker)
             {
@@ -2023,13 +2255,18 @@ namespace Steelbond.Combat
             }
             defender.ApplyKnockback(-flatNormal * knockbackDist);
 
-            // VFX sparks spawn at the EXACT swept contact point (Image 6!), Audio, Camera Shake, Screen Feedback
+            // VFX sparks spawn at the EXACT swept contact point, Audio, Camera Shake, Flash Chin Jaw Shockwave!
             ServiceHub.CombatVfx?.SpawnHitSparks(hitInfo);
             ServiceHub.CombatAudio?.PlayImpact(hitInfo);
+            if (isFlashChinBomb)
+            {
+                (ServiceHub.CombatAudio as ProceduralCombatAudio)?.PlayJawShockwave(exactContactPoint, 1.0f);
+                (ServiceHub.CameraDirector as SteelbondCameraDirector)?.TriggerFlashKnockdownCameraPunch(exactContactPoint);
+            }
 
-            float shakeAmp = wasBlocked ? 0.08f : (_currentSpec.IsHeavy ? 0.28f : 0.14f);
-            if (wasCounterBreaker || causedGuardCrush) shakeAmp = Mathf.Max(shakeAmp, 0.38f);
-            if (dmgResult.CausedArmorDetach || triggersKnockdown) shakeAmp = 0.42f;
+            float shakeAmp = isSmothered ? 0.04f : (wasBlocked ? 0.08f : (_currentSpec.IsHeavy ? 0.28f : 0.14f));
+            if (wasCounterBreaker || causedGuardCrush || isFlashChinBomb) shakeAmp = Mathf.Max(shakeAmp, 0.40f);
+            if (dmgResult.CausedArmorDetach || triggersKnockdown || triggersInstantFlashKO) shakeAmp = 0.44f;
             ServiceHub.CameraDirector?.TriggerCameraShake(shakeAmp, wasBlocked && !causedGuardCrush ? 0.10f : 0.24f);
             ServiceHub.CombatVfx?.TriggerImpactScreenFeedback(wasBlocked && !causedGuardCrush ? 0.2f : (isCritical ? 0.85f : 0.45f), defender.FighterIndex == 0);
 
@@ -2055,7 +2292,11 @@ namespace Steelbond.Combat
 
             CombatEvents.RaiseHitLanded(hitInfo);
 
-            if (triggersKnockdown)
+            if (triggersInstantFlashKO)
+            {
+                defender.limbDamage?.ForceInstantFlashKO(BodyPartId.Head);
+            }
+            else if (triggersKnockdown)
             {
                 BodyPartId kdCause = defender.limbDamage.Vitals.Legs.CurrentIntegrity <= 0.01f ? BodyPartId.Legs : targetPart;
                 defender.TriggerKnockdownOnSelf(kdCause, hitInfo);
@@ -2140,10 +2381,28 @@ namespace Steelbond.Combat
         private void ApplyKnockback(Vector3 displacement)
         {
             displacement.y = 0f;
-            Vector3 next = transform.position + displacement;
-            next.x = Mathf.Clamp(next.x, -ringHalfExtent, ringHalfExtent);
-            next.z = Mathf.Clamp(next.z, -ringHalfExtent, ringHalfExtent);
-            transform.position = next;
+            // Convert target slide distance into smooth physics velocity (damped at ~9.5/s -> genuine heavy titanium skid!)
+            ApplyKnockbackVelocity(displacement * 9.5f);
+        }
+
+        public void ApplyKnockbackVelocity(Vector3 velocityImpulse)
+        {
+            velocityImpulse.y = 0f;
+            _knockbackVelocity += velocityImpulse;
+            if (_knockbackVelocity.magnitude > 8.5f)
+            {
+                _knockbackVelocity = _knockbackVelocity.normalized * 8.5f;
+            }
+        }
+
+        private static bool IsPowerHeadStrike(AttackType type)
+        {
+            return type == AttackType.RightCross ||
+                   type == AttackType.LeftHook ||
+                   type == AttackType.RightHook ||
+                   type == AttackType.Uppercut ||
+                   type == AttackType.OverdriveHaymaker ||
+                   type == AttackType.RoundhouseKick;
         }
 
         private void ApplyHitStop(float seconds)
@@ -2649,6 +2908,10 @@ namespace Steelbond.Combat
             _pendingVoiceSlot = null;
             _voiceExecutionDelayTimer = 0f;
             _worldVelocity = Vector3.zero;
+            _knockbackVelocity = Vector3.zero;
+            _bootScrapeFxCooldown = 0f;
+            _isVictoryStalkDriving = false;
+            _victoryStalkDriverElapsed = 0f;
             _externalMoveInput = Vector2.zero;
             _activeGuard = GuardState.None;
             _slipTimer = 0f;

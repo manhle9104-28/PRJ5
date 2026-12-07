@@ -134,10 +134,10 @@ Shader "Steelbond/ReactorCore"
                 half ndotv = saturate(dot(nWS, vWS));
                 half fresnel = pow(1.0h - ndotv, _FresnelPower);
 
-                // Concentric turbine plasma vortex + turbulent arc filaments (zero beach-ball rectangular UV grid!)
+                // Concentric turbine plasma vortex + turbulent arc filaments (zero NaN at center pole!)
                 float2 centered = input.positionOS.xy * 11.0;
-                float angle = atan2(centered.y, centered.x);
                 float radius = length(centered);
+                float angle = atan2(centered.y, centered.x + 1e-5);
 
                 float swirl1 = sin(angle * 6.0 + radius * _BandFrequency - t * (_SwirlSpeed + heat * 4.5));
                 float swirl2 = cos(angle * 3.0 - radius * (_BandFrequency * 0.85) + t * (_SwirlSpeed * 1.55));

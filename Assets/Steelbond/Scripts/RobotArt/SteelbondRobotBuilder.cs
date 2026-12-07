@@ -68,12 +68,12 @@ namespace Steelbond.RobotArt
                     Head = new Vector3(0.00f, 2.16f, 0.02f),
                     CockpitCam = new Vector3(0.00f, 2.19f, 0.17f),
 
-                    // Collinear down -Y: upper=0.42m, fore=0.44m -> Fist at Y=1.02m, glove tip at Y=0.77m!
-                    Shoulder = new Vector3(0.37f, 1.88f, 0.00f),
-                    UpperArm = new Vector3(0.37f, 1.67f, 0.00f),
-                    Elbow = new Vector3(0.37f, 1.46f, 0.00f),
-                    Forearm = new Vector3(0.37f, 1.24f, 0.00f),
-                    Fist = new Vector3(0.37f, 1.02f, 0.00f),
+                    // Collinear down -Y: upper=0.42m, fore=0.44m -> Fist at Y=1.02m, glove tip at Y=0.77m! (Tucked cleanly at X=0.34m!)
+                    Shoulder = new Vector3(0.34f, 1.88f, 0.00f),
+                    UpperArm = new Vector3(0.34f, 1.67f, 0.00f),
+                    Elbow = new Vector3(0.34f, 1.46f, 0.00f),
+                    Forearm = new Vector3(0.34f, 1.24f, 0.00f),
+                    Fist = new Vector3(0.34f, 1.02f, 0.00f),
 
                     // Collinear down -Y: thigh=0.54m, shin=0.53m -> Hip at 1.155m (49.4% height!), Foot at 0.085m (sole at Y>=0.007m!)
                     Hip = new Vector3(0.175f, 1.155f, 0.00f),
@@ -103,12 +103,12 @@ namespace Steelbond.RobotArt
                     Head = new Vector3(0.00f, 2.26f, 0.02f),
                     CockpitCam = new Vector3(0.00f, 2.29f, 0.18f),
 
-                    // Collinear down -Y: upperLen=0.44m, forearmLen=0.46m -> Fist at Y=1.06m, glove tip at Y=0.79m (mid-thigh!)
-                    Shoulder = new Vector3(0.41f, 1.96f, 0.00f),
-                    UpperArm = new Vector3(0.41f, 1.74f, 0.00f),
-                    Elbow = new Vector3(0.41f, 1.52f, 0.00f),
-                    Forearm = new Vector3(0.41f, 1.29f, 0.00f),
-                    Fist = new Vector3(0.41f, 1.06f, 0.00f),
+                    // Collinear down -Y: upperLen=0.44m, forearmLen=0.46m -> Fist at Y=1.06m (Tucked cleanly at X=0.37m, zero floating gap!)
+                    Shoulder = new Vector3(0.37f, 1.96f, 0.00f),
+                    UpperArm = new Vector3(0.37f, 1.74f, 0.00f),
+                    Elbow = new Vector3(0.37f, 1.52f, 0.00f),
+                    Forearm = new Vector3(0.37f, 1.29f, 0.00f),
+                    Fist = new Vector3(0.37f, 1.06f, 0.00f),
 
                     // Collinear down -Y: thighLen=0.57m, shinLen=0.55m -> Hip at 1.21m (48.8% height!), Foot at 0.09m (sole at Y=0.00!)
                     Hip = new Vector3(0.19f, 1.21f, 0.00f),
@@ -136,12 +136,12 @@ namespace Steelbond.RobotArt
                 Head = new Vector3(0.00f, 2.08f, 0.02f),
                 CockpitCam = new Vector3(0.00f, 2.11f, 0.16f),
 
-                // Collinear down -Y: upperLen=0.40m, forearmLen=0.42m -> Fist at Y=0.98m, glove tip at Y=0.73m (mid-thigh!)
-                Shoulder = new Vector3(0.34f, 1.80f, 0.00f),
-                UpperArm = new Vector3(0.34f, 1.60f, 0.00f),
-                Elbow = new Vector3(0.34f, 1.40f, 0.00f),
-                Forearm = new Vector3(0.34f, 1.19f, 0.00f),
-                Fist = new Vector3(0.34f, 0.98f, 0.00f),
+                // Collinear down -Y: upperLen=0.40m, forearmLen=0.42m -> Fist at Y=0.98m (Tucked cleanly at X=0.31m, zero floating gap!)
+                Shoulder = new Vector3(0.31f, 1.80f, 0.00f),
+                UpperArm = new Vector3(0.31f, 1.60f, 0.00f),
+                Elbow = new Vector3(0.31f, 1.40f, 0.00f),
+                Forearm = new Vector3(0.31f, 1.19f, 0.00f),
+                Fist = new Vector3(0.31f, 0.98f, 0.00f),
 
                 // Collinear down -Y: thighLen=0.52m, shinLen=0.51m -> Hip at 1.11m (48.7% height!), Foot at 0.08m (sole at Y=0.00!)
                 Hip = new Vector3(0.16f, 1.11f, 0.00f),
@@ -330,6 +330,21 @@ namespace Steelbond.RobotArt
 
             AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ClavicleYoke", rig.ChestCore, MechaMeshId.EndoClavicleYoke, matDarkAlloy,
                 new Vector3(0, 0.185f * s, -0.008f), Quaternion.identity, new Vector3(m.IsObsidian ? 1.12f : 0.94f, s, s));
+
+            // Wave 13 Solid Continuous Torso-to-Shoulder Ball-Socket Axle Bridges + Scapular Hydraulic Struts (ZERO floating arm gaps!)
+            float shLocalY = m.Shoulder.y - m.ChestCore.y;
+            float shLocalZ = m.Shoulder.z - m.ChestCore.z;
+            float shSpanX = m.Shoulder.x;
+            AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ShoulderBridgeL", rig.ChestCore, MechaMeshId.EndoShoulderSocketBridge, matDarkAlloy,
+                new Vector3(0f, shLocalY, shLocalZ), Quaternion.identity, new Vector3(-shSpanX, s, s));
+            AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ShoulderBridgeR", rig.ChestCore, MechaMeshId.EndoShoulderSocketBridge, matDarkAlloy,
+                new Vector3(0f, shLocalY, shLocalZ), Quaternion.identity, new Vector3( shSpanX, s, s));
+
+            // Live chrome scapular damper sleeve + braided armpit conduit bridging ribcage to shoulder drums on both sides!
+            AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ArmpitCableL", rig.ChestCore, MechaMeshId.EndoBraidedHoseLoop, matHose,
+                new Vector3(-shSpanX * 0.72f, shLocalY - 0.04f, -0.025f), Quaternion.Euler(0, -18f, 52f), Vector3.one * (0.95f * s));
+            AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ArmpitCableR", rig.ChestCore, MechaMeshId.EndoBraidedHoseLoop, matHose,
+                new Vector3( shSpanX * 0.72f, shLocalY - 0.04f, -0.025f), Quaternion.Euler(0,  18f, -52f), Vector3.one * (0.95f * s));
             AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ThoracicCoilL", rig.ChestCore, MechaMeshId.EndoCopperCoil, matCopper,
                 new Vector3(-0.17f * s, 0.13f * s, 0.015f), Quaternion.Euler(0, 0, 90f), new Vector3(0.66f, 0.80f, 0.80f) * s);
             AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ThoracicCoilR", rig.ChestCore, MechaMeshId.EndoCopperCoil, matCopper,
@@ -623,11 +638,11 @@ namespace Steelbond.RobotArt
             Transform forearm = isLeft ? rig.LeftForearm : rig.RightForearm;
             Transform fist = isLeft ? rig.LeftFist : rig.RightFist;
 
-            // --- LAYER 1: ENDOSKELETON (SLIMMER, LONG ATHLETIC REACH ALONG -Y!) ---
+            // --- LAYER 1: ENDOSKELETON (SLIMMER, LONG ATHLETIC REACH ALONG -Y, FUSED SHOULDER SOCKET!) ---
             AddPartMesh(rig, part, LayerKind.Endo, $"Endo_{prefix}_ShoulderServo", shoulder, MechaMeshId.EndoServoDrum, matDarkAlloy,
-                Vector3.zero, Quaternion.identity, Vector3.one * (0.96f * s));
+                new Vector3(-side * 0.022f * s, 0f, 0f), Quaternion.identity, new Vector3(1.28f * s, 1.04f * s, 1.04f * s));
             AddPartMesh(rig, part, LayerKind.Endo, $"Endo_{prefix}_ShoulderCoil", shoulder, MechaMeshId.EndoCopperCoil, matCopper,
-                Vector3.zero, Quaternion.identity, Vector3.one * (0.96f * s));
+                new Vector3(-side * 0.014f * s, 0f, 0f), Quaternion.identity, new Vector3(1.18f * s, 1.00f * s, 1.00f * s));
 
             float upperLen = Vector3.Distance(shoulder.position, elbow.position);
             AddPartMesh(rig, part, LayerKind.Endo, $"Endo_{prefix}_UpperTruss", upperArm, MechaMeshId.EndoLimbTruss, matEndo,

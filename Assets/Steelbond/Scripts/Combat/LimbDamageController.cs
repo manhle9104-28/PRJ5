@@ -646,6 +646,32 @@ namespace Steelbond.Combat
             return count;
         }
 
+        public void ForceInstantFlashKO(BodyPartId causePart = BodyPartId.Head)
+        {
+            if (vitals == null) return;
+            vitals.Head.CurrentIntegrity = 0f;
+            headOverload = 100f;
+            vitals.Head.Heat = 100f;
+            vitals.SetPart(vitals.Head);
+            SyncCockpitCrackLevel();
+            CombatEvents.RaiseLimbDamageUpdated(FighterIndex, vitals.Head);
+            CombatEvents.RaiseVitalsUpdated(vitals.Clone());
+
+            if (!_stoppageSignaled)
+            {
+                _stoppageSignaled = true;
+                OnStoppageConditionMet?.Invoke(FighterIndex, FightStoppageReason.HeadOverloadKO);
+            }
+        }
+
+        public void ApplyHeadOverloadBonus(float extraOverload)
+        {
+            if (vitals == null || extraOverload <= 0f) return;
+            headOverload = Mathf.Clamp(headOverload + extraOverload, 0f, 100f);
+            vitals.Head.Heat = Mathf.Max(vitals.Head.Heat, headOverload);
+            vitals.SetPart(vitals.Head);
+        }
+
         public FightStoppageReason EvaluateStoppage(bool failedTenCount = false, bool lethalTorsoHit = false)
         {
             if (vitals == null) return FightStoppageReason.None;

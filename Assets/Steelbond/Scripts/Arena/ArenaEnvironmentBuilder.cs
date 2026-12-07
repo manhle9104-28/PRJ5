@@ -462,43 +462,28 @@ namespace Steelbond.Arena
                 for (int r = 0; r < ropeHeights.Length; r++)
                 {
                     Vector3 tbPos = dirToCenter * 0.22f + Vector3.up * ropeHeights[r];
+                    Quaternion tbRot = Quaternion.LookRotation(dirToCenter) * Quaternion.Euler(90f, 0f, 0f);
                     var tb = CreateCylinder($"HydraulicTurnbuckle_{r}", postRoot,
                         tbPos,
-                        Quaternion.LookRotation(dirToCenter) * Quaternion.Euler(90f, 0f, 0f),
-                        new Vector3(0.065f, 0.18f, 0.065f),
+                        tbRot,
+                        new Vector3(0.068f, 0.19f, 0.068f),
                         _materials.ChromeMaterial, false);
                     tb.name = $"HydraulicTurnbuckle_{r}";
-                }
-            }
 
-            // 3 tiers of taut steel ring cables spanning all 4 sides
-            for (int side = 0; side < 4; side++)
-            {
-                Vector3 a = corners[side];
-                Vector3 b = corners[(side + 1) % 4];
-                Vector3 mid = (a + b) * 0.5f;
-                Vector3 span = b - a;
-                float len = span.magnitude - 0.30f;
-                Quaternion rot = Quaternion.LookRotation(span.normalized) * Quaternion.Euler(90f, 0f, 0f);
-
-                for (int r = 0; r < ropeHeights.Length; r++)
-                {
-                    CreateCylinder($"SteelCable_S{side}_T{r}", group,
-                        new Vector3(mid.x, ropeHeights[r], mid.z),
-                        rot,
-                        new Vector3(0.036f, len * 0.5f, 0.036f),
-                        _materials.CableMaterial, false);
-                }
-
-                for (int t = 1; t <= 2; t++)
-                {
-                    Vector3 p = Vector3.Lerp(a, b, t / 3f);
-                    CreateBox($"CableSpacer_S{side}_{t}", group,
-                        new Vector3(p.x, 1.20f, p.z),
-                        new Vector3(0.045f, 1.18f, 0.045f),
+                    // Heavy bolted turnbuckle tension-spring collar + clevis bracket on stanchion
+                    CreateCylinder($"TurnbuckleSpringCollar_{r}", postRoot,
+                        dirToCenter * 0.15f + Vector3.up * ropeHeights[r],
+                        tbRot,
+                        new Vector3(0.092f, 0.085f, 0.092f),
                         _materials.BrushedSteelMaterial, false);
                 }
             }
+
+            // 12 dynamic 16-segment braided steel ring cables (4 sides x 3 tiers) with live spring-wave physics
+            var cablePhysics = GetComponent<SteelRingCablePhysics>();
+            if (cablePhysics == null)
+                cablePhysics = gameObject.AddComponent<SteelRingCablePhysics>();
+            cablePhysics.InitializeCables(group, corners, ropeHeights, _materials.CableMaterial, _materials.BrushedSteelMaterial);
         }
 
         private void BuildOuterChainLinkCage()

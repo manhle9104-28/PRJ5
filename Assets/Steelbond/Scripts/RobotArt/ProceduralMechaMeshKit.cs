@@ -97,7 +97,10 @@ namespace Steelbond.RobotArt
         ArmorSpThigh = 72,
         FuncSpKneeGuard = 73,
         ArmorSpShinCalf = 74,
-        FuncSpCyberBoot = 75
+        FuncSpCyberBoot = 75,
+
+        // Wave 13 Continuous Torso-to-Shoulder Mechanical Linkage (Eliminates Floating Arms!)
+        EndoShoulderSocketBridge = 76
     }
 
     /// <summary>
@@ -754,6 +757,27 @@ namespace Steelbond.RobotArt
                 case MechaMeshId.ArmorSpShinCalf:
                 case MechaMeshId.FuncSpCyberBoot:
                     b.AddBeveledBox(Vector3.zero, new Vector3(0.14f, 0.14f, 0.08f), 0.01f);
+                    break;
+
+                case MechaMeshId.EndoShoulderSocketBridge:
+                    // Continuous heavy mechanical Clavicle-to-Shoulder Ball-Socket Bridge spanning X = 0.08 .. 1.04 (normalized to shoulderX!)
+                    // 1. Primary thick titanium clavicle-to-shoulder horizontal axle shaft
+                    b.AddCylinder(new Vector3(0.10f, 0.00f, 0.00f), new Vector3(1.04f, 0.00f, 0.00f), 0.044f, 0.046f, 18, true, 0.005f);
+                    // 2. Stepped flanged structural collar bearings + outer rotator-cuff ball-socket housing
+                    b.AddHollowRing(new Vector3(0.56f, 0.00f, 0.00f), Vector3.right, 0.036f, 0.068f, 0.085f, 18);
+                    b.AddHollowRing(new Vector3(0.84f, 0.00f, 0.00f), Vector3.right, 0.040f, 0.076f, 0.110f, 18);
+                    b.AddBeveledBox(new Vector3(0.68f, 0.015f, -0.005f), new Vector3(0.46f, 0.095f, 0.125f), 0.014f, default, 0.92f, 0.88f);
+                    // 3. Heavy angled rear scapular truss beam + hydraulic damper anchoring upper dorsal spine/ribcage to back of shoulder socket!
+                    b.AddBeveledBox(new Vector3(0.58f, -0.065f, -0.078f), new Vector3(0.62f, 0.068f, 0.056f), 0.010f, Quaternion.Euler(0, 12f, 20f));
+                    b.AddCylinder(new Vector3(0.28f, -0.155f, -0.105f), new Vector3(0.95f, -0.015f, -0.048f), 0.024f, 0.022f, 12, true, 0.003f);
+                    // 4. Lower lat / armpit structural diagonal strut + curved braided power cable bundle bridging ribcage to shoulder underside!
+                    b.AddCylinder(new Vector3(0.34f, -0.165f, 0.028f), new Vector3(0.96f, -0.042f, 0.018f), 0.022f, 0.020f, 12, true, 0.003f);
+                    b.AddBezierTube(
+                        new Vector3(0.32f, -0.130f, -0.055f),
+                        new Vector3(0.56f, -0.115f, -0.095f),
+                        new Vector3(0.78f, -0.075f, -0.075f),
+                        new Vector3(0.96f, -0.030f, -0.025f),
+                        0.016f, 12, 8);
                     break;
             }
 

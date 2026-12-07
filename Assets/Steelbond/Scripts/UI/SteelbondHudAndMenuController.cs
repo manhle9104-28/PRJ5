@@ -65,6 +65,7 @@ namespace Steelbond.UI
         public event Action<string> OnCameraInspectPresetSelected;
         public event Action<bool> OnDualCompareToggled;
         public event Action OnHangarShowcaseFlexClicked;
+        public event Action OnHangarZeusStalkClicked;
         public event Action<bool> OnVoiceStudioToggled;
         public event Action OnShadowCamToggleClicked;
         public event Action<ArenaHazardMode> OnHazardModeSelected;
@@ -140,6 +141,14 @@ namespace Steelbond.UI
         private UnityEngine.UI.Image _combatCalloutBg;
         private UnityEngine.UI.Text _combatCalloutText;
         private float _combatCalloutTimer;
+
+        // Wave 13 Tactical Boxing Alerts (Chin Exposed Warning + Smothered Close-Range Micro-Callout)
+        private GameObject _chinExposedBadgeGo;
+        private UnityEngine.UI.Image _chinExposedBadgeBg;
+        private UnityEngine.UI.Text _chinExposedBadgeText;
+        private CanvasGroup _smotheredAlertGroup;
+        private UnityEngine.UI.Text _smotheredAlertText;
+        private float _smotheredAlertTimer;
 
         // Wave 11 Noisy-Boy Live Combo Queue Ticker (visible in BOTH Hangar Showcase & Fighting!)
         private const int MaxTickerChips = 8;
@@ -259,6 +268,8 @@ namespace Steelbond.UI
         public int NoisyBoyTickerStepCount => _lastTickerSnapshot.TotalCount;
         public GameObject NoisyBoyTickerRoot => _noisyBoyTickerRoot;
         public GameObject ShadowPipRoot => _shadowPipRoot;
+        public bool IsChinExposedBadgeVisible => _chinExposedBadgeGo != null && _chinExposedBadgeGo.activeSelf;
+        public bool IsSmotheredAlertVisible => _smotheredAlertGroup != null && _smotheredAlertGroup.alpha > 0.05f;
 
         private void Awake()
         {
@@ -310,6 +321,7 @@ namespace Steelbond.UI
             UpdateNoisyBoyTickerPulse();
             UpdateShadowPipMonitor(dt);
             UpdateCombatCalloutBanner(dt);
+            UpdateBoxingTacticalAlerts(dt);
             UpdateCockpitVisorVisuals(dt);
             UpdateOverheatPulses();
             HandleGlobalHudShortcuts();
@@ -1208,6 +1220,68 @@ namespace Steelbond.UI
             if (_combatCalloutGroup != null) _combatCalloutGroup.alpha = 1f;
         }
 
+        public void SetChinExposedWarning(bool active)
+        {
+            if (_chinExposedBadgeGo == null) return;
+            bool show = active && _currentPhase == GameMatchPhase.Fighting;
+            if (_chinExposedBadgeGo.activeSelf != show)
+            {
+                _chinExposedBadgeGo.SetActive(show);
+            }
+        }
+
+        public void ShowFlashChinKnockdownCallout(int victimFighterIndex)
+        {
+            string victim = victimFighterIndex == 0 ? "BẠN" : "ĐỐI THỦ";
+            ShowCombatCallout(
+                $"» KNOCKDOWN HỞ MẶT!  (CHIN FLASH KD — {victim})",
+                new Color(0.46f, 0.06f, 0.08f, 0.96f),
+                new Color(1f, 0.84f, 0.24f, 1f),
+                2.2f);
+        }
+
+        public void ShowSmotheredPunchAlert()
+        {
+            if (_smotheredAlertText != null)
+            {
+                _smotheredAlertText.text = "⚠ KẸT TẦM ĐẤM GẦN  (SMOTHERED — DÙNG MÓC / THƯỢNG ĐÀI)";
+            }
+            _smotheredAlertTimer = 1.2f;
+            if (_smotheredAlertGroup != null) _smotheredAlertGroup.alpha = 1f;
+        }
+
+        private void UpdateBoxingTacticalAlerts(float dt)
+        {
+            if (_chinExposedBadgeGo != null && _chinExposedBadgeGo.activeSelf)
+            {
+                if (_currentPhase != GameMatchPhase.Fighting)
+                {
+                    _chinExposedBadgeGo.SetActive(false);
+                }
+                else if (_chinExposedBadgeBg != null)
+                {
+                    float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 11f);
+                    _chinExposedBadgeBg.color = Color.Lerp(
+                        new Color(0.48f, 0.14f, 0.04f, 0.94f),
+                        new Color(0.76f, 0.12f, 0.12f, 0.98f),
+                        pulse);
+                }
+            }
+
+            if (_smotheredAlertGroup != null)
+            {
+                if (_smotheredAlertTimer > 0f)
+                {
+                    _smotheredAlertTimer -= dt;
+                    _smotheredAlertGroup.alpha = Mathf.Clamp01(_smotheredAlertTimer / 0.30f);
+                }
+                else if (_smotheredAlertGroup.alpha > 0f)
+                {
+                    _smotheredAlertGroup.alpha = 0f;
+                }
+            }
+        }
+
         private void UpdateCombatCalloutBanner(float dt)
         {
             if (_combatCalloutGroup == null) return;
@@ -1559,8 +1633,8 @@ namespace Steelbond.UI
             if (_dualCompareBtnText != null)
             {
                 _dualCompareBtnText.text = _isDualCompareActive
-                    ? "✓ ĐANG SO SÁNH 2 MẪU"
-                    : "SO SÁNH 2 MẪU (DUAL)";
+                    ? "✓ SO SÁNH 2"
+                    : "SO SÁNH 2 MẪU";
             }
 
             SteelbondUiPrimitives.SetButtonSelectedVisual(_opponentModeBtnBgs[0], _opponentModeBtnTexts[0], !_isDummyOpponent, SteelbondUiTheme.BgButtonActive, SteelbondUiTheme.BgButton);
@@ -1799,11 +1873,11 @@ namespace Steelbond.UI
                     OnCameraInspectPresetSelected?.Invoke(presets[idx]);
                 });
 
-            // Showcase actions row: Dual Compare & Piston Flex Shadowbox
+            // Showcase actions row: Dual Compare | Piston Flex | Zeus Victory Stalk Preview
             var showRow = SteelbondUiPrimitives.CreateRect("ShowcaseActionsRow", dock.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y), new Vector2(-28f, 40f));
             var dualBtn = SteelbondUiPrimitives.CreateButton(
                 "DualCompareBtn", showRow,
-                "SO SÁNH 2 MẪU (DUAL)", 12,
+                "SO SÁNH 2 MẪU", 11,
                 SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary,
                 () =>
                 {
@@ -1814,27 +1888,48 @@ namespace Steelbond.UI
                 out _dualCompareBtnBg, out _dualCompareBtnText);
             var dualRt = dualBtn.GetComponent<RectTransform>();
             dualRt.anchorMin = new Vector2(0f, 0f);
-            dualRt.anchorMax = new Vector2(0.50f, 1f);
+            dualRt.anchorMax = new Vector2(0.333f, 1f);
             dualRt.offsetMin = Vector2.zero;
-            dualRt.offsetMax = new Vector2(-3f, 0f);
+            dualRt.offsetMax = new Vector2(-2f, 0f);
+            _dualCompareBtnText.rectTransform.offsetMin = new Vector2(3f, 2f);
+            _dualCompareBtnText.rectTransform.offsetMax = new Vector2(-3f, -2f);
             _dualCompareBtnText.resizeTextForBestFit = true;
-            _dualCompareBtnText.resizeTextMinSize = 10;
-            _dualCompareBtnText.resizeTextMaxSize = 12;
+            _dualCompareBtnText.resizeTextMinSize = 9;
+            _dualCompareBtnText.resizeTextMaxSize = 11;
 
             var flexBtn = SteelbondUiPrimitives.CreateButton(
                 "ShowcaseFlexBtn", showRow,
-                "▶ ĐẤM THỬ PÍT-TÔNG", 12,
+                "▶ ĐẤM PÍT-TÔNG", 11,
                 SteelbondUiTheme.AccentCobalt, Color.white,
                 () => OnHangarShowcaseFlexClicked?.Invoke(),
                 out _, out var flexTxt);
             var flexRt = flexBtn.GetComponent<RectTransform>();
-            flexRt.anchorMin = new Vector2(0.50f, 0f);
-            flexRt.anchorMax = new Vector2(1f, 1f);
-            flexRt.offsetMin = new Vector2(3f, 0f);
-            flexRt.offsetMax = Vector2.zero;
+            flexRt.anchorMin = new Vector2(0.333f, 0f);
+            flexRt.anchorMax = new Vector2(0.667f, 1f);
+            flexRt.offsetMin = new Vector2(2f, 0f);
+            flexRt.offsetMax = new Vector2(-2f, 0f);
+            flexTxt.rectTransform.offsetMin = new Vector2(3f, 2f);
+            flexTxt.rectTransform.offsetMax = new Vector2(-3f, -2f);
             flexTxt.resizeTextForBestFit = true;
-            flexTxt.resizeTextMinSize = 10;
-            flexTxt.resizeTextMaxSize = 12;
+            flexTxt.resizeTextMinSize = 9;
+            flexTxt.resizeTextMaxSize = 11;
+
+            var zeusBtn = SteelbondUiPrimitives.CreateButton(
+                "ZeusStalkPreviewBtn", showRow,
+                "▶ BƯỚC ĐI ZEUS", 11,
+                new Color(0.56f, 0.34f, 0.08f, 0.96f), new Color(1f, 0.94f, 0.76f, 1f),
+                () => OnHangarZeusStalkClicked?.Invoke(),
+                out _, out var zeusTxt);
+            var zeusRt = zeusBtn.GetComponent<RectTransform>();
+            zeusRt.anchorMin = new Vector2(0.667f, 0f);
+            zeusRt.anchorMax = new Vector2(1f, 1f);
+            zeusRt.offsetMin = new Vector2(2f, 0f);
+            zeusRt.offsetMax = Vector2.zero;
+            zeusTxt.rectTransform.offsetMin = new Vector2(3f, 2f);
+            zeusTxt.rectTransform.offsetMax = new Vector2(-3f, -2f);
+            zeusTxt.resizeTextForBestFit = true;
+            zeusTxt.resizeTextMinSize = 9;
+            zeusTxt.resizeTextMaxSize = 11;
             y -= 44f;
 
             y -= 14f;
@@ -1983,6 +2078,43 @@ namespace Steelbond.UI
 
             BuildVoiceDeckHud(rootRt);
             BuildControlsAndQuickTestHud(rootRt);
+
+            // Wave 13 Chin-Exposed Danger Micro-Badge (anchored cleanly 8px below PlayerVitalsPanel at y=-294)
+            _chinExposedBadgeBg = SteelbondUiPrimitives.CreatePanel(
+                "ChinExposedBadge", rootRt,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(24f, -294f), new Vector2(332f, 32f),
+                new Color(0.62f, 0.14f, 0.06f, 0.96f), true, false);
+            _chinExposedBadgeGo = _chinExposedBadgeBg.gameObject;
+            _chinExposedBadgeText = SteelbondUiPrimitives.CreateText(
+                "Txt", _chinExposedBadgeBg.rectTransform,
+                "⚠ HỞ MẶT!  GIỮ [SHIFT] CHE MẶT", 12,
+                new Color(1f, 0.94f, 0.72f, 1f), TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            _chinExposedBadgeText.rectTransform.offsetMin = new Vector2(8f, 2f);
+            _chinExposedBadgeText.rectTransform.offsetMax = new Vector2(-8f, -2f);
+            _chinExposedBadgeText.resizeTextForBestFit = true;
+            _chinExposedBadgeText.resizeTextMinSize = 10;
+            _chinExposedBadgeText.resizeTextMaxSize = 12;
+            _chinExposedBadgeGo.SetActive(false);
+
+            // Wave 13 Smothered Close-Range Punch Micro-Callout (bottom-center clear of VoiceDeck & BottomRightControls)
+            var smotherBg = SteelbondUiPrimitives.CreatePanel(
+                "SmotheredPunchAlert", rootRt,
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(0f, 162f), new Vector2(490f, 32f),
+                new Color(0.18f, 0.14f, 0.04f, 0.92f), true, false);
+            _smotheredAlertGroup = smotherBg.gameObject.AddComponent<CanvasGroup>();
+            _smotheredAlertGroup.alpha = 0f;
+            _smotheredAlertGroup.blocksRaycasts = false;
+            _smotheredAlertText = SteelbondUiPrimitives.CreateText(
+                "Txt", smotherBg.rectTransform,
+                "⚠ KẸT TẦM ĐẤM GẦN  (SMOTHERED — DÙNG MÓC / THƯỢNG ĐÀI)", 12,
+                SteelbondUiTheme.AccentAmber, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            _smotheredAlertText.rectTransform.offsetMin = new Vector2(10f, 2f);
+            _smotheredAlertText.rectTransform.offsetMax = new Vector2(-10f, -2f);
+            _smotheredAlertText.resizeTextForBestFit = true;
+            _smotheredAlertText.resizeTextMinSize = 9;
+            _smotheredAlertText.resizeTextMaxSize = 12;
         }
 
         private FighterHudWidgets BuildFighterVitalsPanel(string name, Transform parent, bool isLeft)

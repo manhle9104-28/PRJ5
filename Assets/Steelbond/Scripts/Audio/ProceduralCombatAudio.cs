@@ -42,6 +42,9 @@ namespace Steelbond.Audio
         private AudioClip _clipCounterBreakerClang;
         private AudioClip _clipGuardCrushShatter;
         private AudioClip _clipKnockdownThud;
+        private AudioClip _clipSteelCableTwang;
+        private AudioClip _clipBootScrape;
+        private AudioClip _clipJawShockwave;
         private AudioClip _clipBellSingle;
         private AudioClip _clipBellTriple;
         private AudioClip _clipRefCountBeep;
@@ -244,6 +247,24 @@ namespace Steelbond.Audio
             PlayClip(_clipGuardCrushShatter, position, 0.96f, UnityEngine.Random.Range(0.95f, 1.03f));
         }
 
+        public void PlaySteelCableTwang(Vector3 position, float intensity01 = 1f)
+        {
+            float t = Mathf.Clamp01(intensity01);
+            PlayClip(_clipSteelCableTwang, position, Mathf.Lerp(0.42f, 0.92f, t), UnityEngine.Random.Range(0.90f, 1.10f));
+        }
+
+        public void PlayBootScrape(Vector3 position, float intensity01 = 1f)
+        {
+            float t = Mathf.Clamp01(intensity01);
+            PlayClip(_clipBootScrape, position, Mathf.Lerp(0.35f, 0.78f, t), UnityEngine.Random.Range(0.92f, 1.12f));
+        }
+
+        public void PlayJawShockwave(Vector3 position, float intensity01 = 1f)
+        {
+            float t = Mathf.Clamp01(intensity01);
+            PlayClip(_clipJawShockwave, position, Mathf.Lerp(0.75f, 1.0f, t), UnityEngine.Random.Range(0.95f, 1.03f));
+        }
+
         public void PlayOverheatAlarm(Vector3 position, float heat01)
         {
             if (Time.unscaledTime - _lastKlaxonTime < 2.2f) return;
@@ -386,6 +407,9 @@ namespace Steelbond.Audio
             _clipCounterBreakerClang = Track(BuildCounterBreakerClangClip());
             _clipGuardCrushShatter = Track(BuildGuardCrushShatterClip());
             _clipKnockdownThud = Track(BuildKnockdownThudClip());
+            _clipSteelCableTwang = Track(BuildSteelCableTwangClip());
+            _clipBootScrape = Track(BuildBootScrapeClip());
+            _clipJawShockwave = Track(BuildJawShockwaveClip());
             _clipBellSingle = Track(BuildRingBellClip(rings: 1));
             _clipBellTriple = Track(BuildRingBellClip(rings: 3));
             _clipRefCountBeep = Track(BuildRefCountClip());
@@ -916,6 +940,94 @@ namespace Steelbond.Audio
                 data[i] = SoftLimit(buzz);
             }
             return CreateClip("SFX_RepairFail", data);
+        }
+
+        private AudioClip BuildSteelCableTwangClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.62f);
+            float[] data = new float[len];
+            var rng = new System.Random(1301);
+            float bp = 0f;
+            float phase1 = 0f;
+            float phase2 = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                // High-tension steel wire pitch bend (tension spike settles to fundamental ~108 Hz)
+                float f0 = 108f + 56f * Mathf.Exp(-t * 16f);
+                phase1 += 2f * Mathf.PI * f0 / SampleRate;
+                phase2 += 2f * Mathf.PI * (f0 * 2.74f) / SampleRate;
+
+                float bassTwang = Mathf.Sin(phase1) * Mathf.Exp(-t * 4.8f) * 0.62f;
+                float wireMode1 = Mathf.Sin(phase2) * Mathf.Exp(-t * 7.2f) * 0.36f;
+                float wireMode2 = Mathf.Sin(2f * Mathf.PI * 815f * t + Mathf.Sin(2f * Mathf.PI * 190f * t) * 1.1f)
+                    * Mathf.Exp(-t * 11.5f) * 0.24f;
+                float wireRing = Mathf.Sin(2f * Mathf.PI * 1940f * t) * Mathf.Exp(-t * 18f) * 0.16f;
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                bp = bp * 0.68f + white * 0.32f;
+                float rubGrit = (white - bp) * Mathf.Exp(-t * 28f) * 0.38f;
+
+                data[i] = SoftLimit((bassTwang + wireMode1 + wireMode2 + wireRing + rubGrit) * 1.15f);
+            }
+            return CreateClip("SFX_SteelCableTwang", data);
+        }
+
+        private AudioClip BuildBootScrapeClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.34f);
+            float[] data = new float[len];
+            var rng = new System.Random(1302);
+            float lp = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                float env = Mathf.SmoothStep(0f, 1f, t / 0.015f) * Mathf.Exp(-t * 8.5f);
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.72f + white * 0.28f;
+                float grit = (white - lp) * 0.55f;
+
+                // Steel-on-steel diamond-plate screech formants
+                float screech = (Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(1780f, 1340f, t * 2.8f) * t) * 0.30f
+                               + Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(2960f, 2240f, t * 2.8f) * t) * 0.22f
+                               + Mathf.Sin(2f * Mathf.PI * 610f * t) * 0.18f) * (0.55f + 0.45f * grit);
+                float deckRumble = lp * 0.42f;
+
+                data[i] = SoftLimit((grit * 0.52f + screech + deckRumble) * env * 1.35f);
+            }
+            return CreateClip("SFX_BootScrape", data);
+        }
+
+        private AudioClip BuildJawShockwaveClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.78f);
+            float[] data = new float[len];
+            var rng = new System.Random(1303);
+            float lp = 0f;
+            float subPhase = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                // Visceral bone-rattling flash-knockdown chin bomb: sub-bass drop + metallic skull gong + shock crack
+                float subFreq = 44f + 115f * Mathf.Exp(-t * 14f);
+                subPhase += 2f * Mathf.PI * subFreq / SampleRate;
+                float subBoom = Mathf.Sin(subPhase) * Mathf.Exp(-t * 3.8f) * 0.92f;
+
+                float jawCrack = (Mathf.Sin(2f * Mathf.PI * 410f * t) * 0.48f
+                                + Mathf.Sin(2f * Mathf.PI * 1085f * t) * 0.34f
+                                + Mathf.Sin(2f * Mathf.PI * 2460f * t) * 0.20f) * Mathf.Exp(-t * 16f);
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.80f + white * 0.20f;
+                float transientSnap = (white - lp) * Mathf.Exp(-t * 55f) * 0.72f;
+                float shockTail = lp * Mathf.Exp(-t * 6.5f) * 0.45f;
+
+                data[i] = SoftLimit((subBoom + jawCrack + transientSnap + shockTail) * 1.25f);
+            }
+            return CreateClip("SFX_JawShockwave", data);
         }
 
         private AudioClip BuildVoiceAckClip()

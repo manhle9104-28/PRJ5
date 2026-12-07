@@ -123,6 +123,7 @@ namespace Steelbond.Cameras
         private float _vignetteSpike;
         private float _bloomSpike;
         private float _hitTintRed;
+        private float _flashFovPunch;
 
         private CameraMode _lastCombatMode = CameraMode.ThirdPersonFighter;
 
@@ -413,6 +414,26 @@ namespace Steelbond.Cameras
             PulsePostProcessingImpact(clamped, isPlayerHit: false);
         }
 
+        /// <summary>
+        /// Wave 13 — Dramatic brief FOV punch + crisp directional camera recoil + CA/vignette flash
+        /// for unguarded flash-knockdown chin bombs (Zeus vs Atom feel).
+        /// </summary>
+        public void TriggerFlashKnockdownCameraPunch(Vector3 hitPoint)
+        {
+            _flashFovPunch = Mathf.Max(_flashFovPunch, 7.5f);
+            TriggerCameraShake(0.42f, 0.38f);
+            PulsePostProcessingImpact(1.0f, isPlayerHit: false);
+            _caSpike = Mathf.Max(_caSpike, 0.78f);
+
+            if (TargetCamera != null)
+            {
+                Vector3 toHit = hitPoint - TargetCamera.transform.position;
+                Vector3 recoilDir = toHit.sqrMagnitude > 0.01f ? -toHit.normalized : -TargetCamera.transform.forward;
+                _directionalKickOffset += recoilDir * 0.24f + Vector3.up * 0.06f;
+                _directionalKickRoll = Mathf.Clamp(_directionalKickRoll + (UnityEngine.Random.value < 0.5f ? -3.4f : 3.4f), -5.0f, 5.0f);
+            }
+        }
+
         public void PulsePostProcessingImpact(float intensity01, bool isPlayerHit)
         {
             float t = Mathf.Clamp01(intensity01);
@@ -523,10 +544,11 @@ namespace Steelbond.Cameras
             Vector3 shakeOffset = EvaluateScreenShake(dt, out Vector3 shakeEuler);
             Vector3 totalOffset = shakeOffset + _massTremorOffset + _directionalKickOffset;
             Vector3 totalEuler = shakeEuler + new Vector3(0f, 0f, _directionalKickRoll);
+            _flashFovPunch = Mathf.MoveTowards(_flashFovPunch, 0f, dt * 18.5f);
             TargetCamera.transform.SetPositionAndRotation(
                 _smoothedPos + totalOffset,
                 _smoothedRot * Quaternion.Euler(totalEuler));
-            TargetCamera.fieldOfView = _smoothedFov;
+            TargetCamera.fieldOfView = Mathf.Clamp(_smoothedFov - _flashFovPunch, 24f, 90f);
         }
 
         private void ComputeCockpitPose(out Vector3 pos, out Quaternion rot, out float fov)

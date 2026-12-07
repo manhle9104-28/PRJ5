@@ -287,6 +287,63 @@ namespace Steelbond.VFX
         }
 
         /// <summary>
+        /// Wave 13 — Sprays low metallic sparks when a 1.5-ton robot's steel boots violently
+        /// skid or slide backward across the diamond-plate ring deck from a heavy impact.
+        /// </summary>
+        public void SpawnBootScrapeSparks(Vector3 footPos, Vector3 slideDir, float intensity01)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            float t = Mathf.Clamp01(intensity01);
+            Vector3 floorPos = new Vector3(footPos.x, Mathf.Max(0.035f, footPos.y), footPos.z);
+            Vector3 sprayDir = slideDir.sqrMagnitude > 0.001f ? -slideDir.normalized : Vector3.forward;
+            sprayDir = (sprayDir + Vector3.up * 0.28f).normalized;
+            Quaternion orient = Quaternion.LookRotation(sprayDir, Vector3.up);
+
+            int count = Mathf.RoundToInt(Mathf.Lerp(10f, 34f, t));
+            float speed = Mathf.Lerp(3.2f, 6.8f, t);
+            EmitSparks(
+                floorPos,
+                orient,
+                count,
+                new Color(1.0f, 0.90f, 0.56f, 1f),
+                new Color(1.0f, 0.42f, 0.08f, 1f),
+                speed);
+        }
+
+        /// <summary>
+        /// Wave 13 — Emits hot steel-on-steel grinding sparks when a robot body slams or rubs
+        /// against the taut braided steel ring cables.
+        /// </summary>
+        public void SpawnCableRubSparks(Vector3 pos, Vector3 normal, float intensity01)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            float t = Mathf.Clamp01(intensity01);
+            Vector3 dir = normal.sqrMagnitude > 0.001f ? normal.normalized : Vector3.up;
+            dir = (dir + Vector3.up * 0.22f).normalized;
+            Quaternion orient = Quaternion.LookRotation(dir, Vector3.up);
+
+            int count = Mathf.RoundToInt(Mathf.Lerp(12f, 42f, t));
+            float speed = Mathf.Lerp(3.6f, 7.4f, t);
+            EmitSparks(
+                pos,
+                orient,
+                count,
+                new Color(1.0f, 0.95f, 0.72f, 1f),
+                new Color(1.0f, 0.55f, 0.14f, 1f),
+                speed);
+
+            if (t >= 0.45f)
+            {
+                var flash = _flashPool[_sparkCursor];
+                _sparkCursor = (_sparkCursor + 1) % SparkPoolSize;
+                flash.transform.SetPositionAndRotation(pos, Quaternion.identity);
+                flash.Emit(1);
+            }
+        }
+
+        /// <summary>
         /// Spawns crisp kinetic strike flash &amp; spark arc feedback during Hangar / Voice Studio move showcases
         /// (works in any GameMatchPhase even with no opponent hit target).
         /// </summary>

@@ -503,7 +503,48 @@ namespace Steelbond.Arena
             ConfigureAlphaClipCutout(CatwalkGrateMaterial, 0.5f, true);
 
             ChromeMaterial = CreateLitMaterial("Mat_Arena_HydraulicChrome", new Color(0.76f, 0.81f, 0.86f, 1f), 0.95f, 0.82f);
-            CableMaterial = CreateLitMaterial("Mat_Arena_SteelCable", new Color(0.54f, 0.59f, 0.65f, 1f), 0.90f, 0.68f);
+
+            // High-res twisted diagonal braided galvanized steel-wire cable albedo + normal map
+            var cableAlbedo = Track(new Texture2D(size, size, TextureFormat.RGBA32, true, false));
+            var cableNormal = Track(new Texture2D(size, size, TextureFormat.RGBA32, true, true));
+            cableAlbedo.name = "Tex_Arena_BraidedSteelCable_Albedo";
+            cableNormal.name = "Tex_Arena_BraidedSteelCable_Normal";
+            var cableH = new float[size * size];
+            var cablePx = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (float)y / size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (float)x / size;
+                    // 6-strand helical steel rope lay + fine individual wire sub-strands
+                    float majorPhase = (u * 6f + v * 6f) * Mathf.PI * 2f;
+                    float subPhase = (u * 24f - v * 12f) * Mathf.PI * 2f;
+                    float majorRidge = 0.5f + 0.5f * Mathf.Cos(majorPhase);
+                    float majorRounded = Mathf.Pow(majorRidge, 0.65f);
+                    float wireMicro = 0.5f + 0.5f * Mathf.Cos(subPhase);
+                    float groove = Mathf.SmoothStep(0.05f, 0.35f, majorRidge);
+                    float wear = Fbm(u * 10f + 1.7f, v * 10f + 3.1f, 2);
+
+                    float h = majorRounded * 0.72f + wireMicro * 0.22f + (wear - 0.5f) * 0.08f;
+                    cableH[y * size + x] = Mathf.Clamp01(h);
+
+                    // Galvanized steel highlights on strand crowns, dark grease/oxide in twisted grooves
+                    float lum = Mathf.Lerp(0.18f, 0.78f, groove * (0.70f + 0.30f * wireMicro)) * Mathf.Lerp(0.88f, 1.08f, wear);
+                    cablePx[y * size + x] = new Color(lum * 0.94f, lum * 0.98f, lum * 1.04f, 1f);
+                }
+            }
+            cableAlbedo.SetPixels32(cablePx);
+            cableAlbedo.wrapMode = TextureWrapMode.Repeat;
+            cableAlbedo.anisoLevel = 8;
+            cableAlbedo.Apply(true, false);
+            BakeNormalFromHeight(cableH, size, 4.2f, cableNormal);
+
+            CableMaterial = CreateLitMaterial("Mat_Arena_SteelCable", Color.white, 0.92f, 0.65f);
+            CableMaterial.SetTexture("_BaseMap", cableAlbedo);
+            CableMaterial.EnableKeyword("_NORMALMAP");
+            CableMaterial.SetTexture("_BumpMap", cableNormal);
+            CableMaterial.SetFloat("_BumpScale", 1.35f);
 
             StadiumWallMaterial = CreateLitMaterial("Mat_Arena_StadiumWall", Color.white, 0.45f, 0.34f);
             StadiumWallMaterial.SetTexture("_BaseMap", corrugated);
