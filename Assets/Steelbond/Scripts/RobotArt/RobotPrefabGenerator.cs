@@ -30,10 +30,11 @@ namespace Steelbond.RobotArt
                 ProceduralPbrTextureBaker.BakeAndImportSet(texIds[i], ProceduralPbrTextureBaker.DefaultResolution);
             }
 
-            // 2. Bake all 47 procedural hard-surface mecha meshes to .asset files
+            // 2. Configure Blender 5.3 FBX packs + bake remaining internal endoskeleton meshes
+            AssetDatabase.Refresh();
             Dictionary<MechaMeshId, Mesh> meshes = ProceduralMechaMeshKit.BakeAllMeshesToAssets();
 
-            // 3. Bake all 14 custom URP 17.6 PBR materials to .mat files
+            // 3. Bake all custom URP 17.6 PBR materials to .mat files
             Dictionary<RobotMaterialId, Material> materials = RobotMaterialLibrary.BakeAllMaterialsToAssets(rebakeTextures: false);
 
             // 4. Build, validate, and save both robot prefabs
@@ -46,7 +47,7 @@ namespace Steelbond.RobotArt
             string summary =
                 $"STEELBOND Robot Art Bake Complete!\n" +
                 $"- Textures: {texIds.Length * 3} PNGs ({texIds.Length} PBR sets @ {ProceduralPbrTextureBaker.DefaultResolution}px)\n" +
-                $"- Meshes: {meshes.Count} hard-surface .asset meshes\n" +
+                $"- Meshes: {meshes.Count} total ({ProceduralMechaMeshKit.LastConfiguredBlenderMeshCount} Blender 5.3 FBX cinema meshes + procedural endo kit)\n" +
                 $"- Materials: {materials.Count} URP 17.6 PBR .mat assets\n" +
                 $"- {icReport}\n" +
                 $"- {orReport}";

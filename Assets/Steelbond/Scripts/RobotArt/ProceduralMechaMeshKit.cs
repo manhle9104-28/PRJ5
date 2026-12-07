@@ -90,7 +90,13 @@ namespace Steelbond.RobotArt
     public static class ProceduralMechaMeshKit
     {
         public const string MeshesFolder = "Assets/Steelbond/Meshes";
+        public const string ModelsFolder = "Assets/Steelbond/Models";
+        public const string IroncladBlenderFbxPath = ModelsFolder + "/IroncladMkIV_BlenderParts.fbx";
+        public const string ObsidianBlenderFbxPath = ModelsFolder + "/ObsidianRex_BlenderParts.fbx";
+
         private static readonly Dictionary<MechaMeshId, Mesh> RuntimeCache = new Dictionary<MechaMeshId, Mesh>();
+        private static readonly Dictionary<string, Mesh> BlenderFbxCache = new Dictionary<string, Mesh>();
+        private static bool BlenderFbxCacheLoaded;
 
         public static string GetMeshName(MechaMeshId id) => "Mesh_" + id.ToString();
 
@@ -100,6 +106,15 @@ namespace Steelbond.RobotArt
                 return cached;
 
 #if UNITY_EDITOR
+            if (!BlenderFbxCacheLoaded)
+                LoadBlenderFbxCacheOnly();
+
+            if (BlenderFbxCache.TryGetValue(GetMeshName(id), out var fbxMesh) && fbxMesh != null)
+            {
+                RuntimeCache[id] = fbxMesh;
+                return fbxMesh;
+            }
+
             string path = $"{MeshesFolder}/{GetMeshName(id)}.asset";
             var asset = AssetDatabase.LoadAssetAtPath<Mesh>(path);
             if (asset != null)
@@ -114,23 +129,103 @@ namespace Steelbond.RobotArt
         }
 
 #if UNITY_EDITOR
+        public static int LastConfiguredBlenderMeshCount { get; private set; }
+
+        /// <summary>
+        /// Configures both Blender 5.3 FBX model packs (readWriteEnabled=true, MikkTSpace tangents,
+        /// imported Weighted Normals, no dummy Blender materials) and caches all sub-asset Mesh references
+        /// so prefabs bind directly to the Blender-sculpted meshes!
+        /// </summary>
+        public static Dictionary<string, Mesh> ConfigureAndLoadBlenderFbxMeshes()
+        {
+            BlenderFbxCache.Clear();
+            BlenderFbxCacheLoaded = true;
+
+            string[] fbxPaths = { IroncladBlenderFbxPath, ObsidianBlenderFbxPath };
+            for (int f = 0; f < fbxPaths.Length; f++)
+            {
+                string fbxPath = fbxPaths[f];
+                var importer = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
+                if (importer == null)
+                {
+                    AssetDatabase.ImportAsset(fbxPath, ImportAssetOptions.ForceUpdate);
+                    importer = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
+                }
+                if (importer == null) continue;
+
+                bool dirty = false;
+                if (!importer.isReadable) { importer.isReadable = true; dirty = true; }
+                if (importer.importNormals != ModelImporterNormals.Import) { importer.importNormals = ModelImporterNormals.Import; dirty = true; }
+                if (importer.importTangents != ModelImporterTangents.CalculateMikk) { importer.importTangents = ModelImporterTangents.CalculateMikk; dirty = true; }
+                if (importer.importAnimation) { importer.importAnimation = false; dirty = true; }
+                if (importer.importBlendShapes) { importer.importBlendShapes = false; dirty = true; }
+                if (importer.importCameras) { importer.importCameras = false; dirty = true; }
+                if (importer.importLights) { importer.importLights = false; dirty = true; }
+                if (importer.materialImportMode != ModelImporterMaterialImportMode.None) { importer.materialImportMode = ModelImporterMaterialImportMode.None; dirty = true; }
+                if (importer.meshOptimizationFlags != MeshOptimizationFlags.Everything) { importer.meshOptimizationFlags = MeshOptimizationFlags.Everything; dirty = true; }
+
+                if (dirty)
+                    importer.SaveAndReimport();
+
+                LoadMeshesFromFbx(fbxPath);
+            }
+
+            LastConfiguredBlenderMeshCount = BlenderFbxCache.Count;
+            return BlenderFbxCache;
+        }
+
+        private static void LoadBlenderFbxCacheOnly()
+        {
+            BlenderFbxCache.Clear();
+            BlenderFbxCacheLoaded = true;
+            LoadMeshesFromFbx(IroncladBlenderFbxPath);
+            LoadMeshesFromFbx(ObsidianBlenderFbxPath);
+            LastConfiguredBlenderMeshCount = BlenderFbxCache.Count;
+        }
+
+        private static void LoadMeshesFromFbx(string fbxPath)
+        {
+            var subAssets = AssetDatabase.LoadAllAssetsAtPath(fbxPath);
+            if (subAssets == null) return;
+            for (int i = 0; i < subAssets.Length; i++)
+            {
+                if (subAssets[i] is Mesh m && !string.IsNullOrEmpty(m.name))
+                {
+                    if (!BlenderFbxCache.ContainsKey(m.name))
+                        BlenderFbxCache[m.name] = m;
+                }
+            }
+        }
+
         public static Dictionary<MechaMeshId, Mesh> BakeAllMeshesToAssets()
         {
             EnsureFolder(MeshesFolder);
             RuntimeCache.Clear();
+
+            var blenderMeshes = ConfigureAndLoadBlenderFbxMeshes();
 
             var result = new Dictionary<MechaMeshId, Mesh>();
             var values = (MechaMeshId[])Enum.GetValues(typeof(MechaMeshId));
             for (int i = 0; i < values.Length; i++)
             {
                 MechaMeshId id = values[i];
-                string assetPath = $"{MeshesFolder}/{GetMeshName(id)}.asset";
+                string meshName = GetMeshName(id);
+
+                // Prefer direct Blender 5.3 FBX sub-asset mesh whenever present!
+                if (blenderMeshes.TryGetValue(meshName, out Mesh fbxMesh) && fbxMesh != null)
+                {
+                    result[id] = fbxMesh;
+                    RuntimeCache[id] = fbxMesh;
+                    continue;
+                }
+
+                string assetPath = $"{MeshesFolder}/{meshName}.asset";
                 Mesh fresh = BuildMesh(id);
 
                 Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
                 if (existing != null)
                 {
-                    // Direct mesh buffer overwrite preserves .meta GUIDs and guarantees fresh Wave 4 geometry on Unity 6
+                    // Direct mesh buffer overwrite preserves .meta GUIDs and guarantees fresh geometry on Unity 6
                     existing.Clear(false);
                     existing.indexFormat = fresh.indexFormat;
                     existing.vertices = fresh.vertices;

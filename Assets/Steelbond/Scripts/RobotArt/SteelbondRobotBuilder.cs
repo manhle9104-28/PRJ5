@@ -348,10 +348,10 @@ namespace Steelbond.RobotArt
                     MechaMeshId.FuncSubframeGlowBar, matCore,
                     new Vector3( 0.080f * s, 0.060f * s, 0.112f * s), Quaternion.Euler(0,  18f, -82f), new Vector3(1.25f, 0.65f, 0.75f) * s);
 
-                // Original Steelbond glowing cyan "K-04" geometric anvil-chevron chest crest centered in the upper chest notch!
+                // Original Steelbond glowing cyan "K-04" geometric anvil-chevron chest crest prominent in the upper sternum notch!
                 AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Func, "Func_ChestCrestK04", rig.ChestCore,
                     MechaMeshId.ArmorDecalBadge, matDecal,
-                    new Vector3(0f, 0.056f * s, 0.150f * s), Quaternion.Euler(6f, 0f, 0f), new Vector3(0.76f, 0.72f, 0.52f) * s);
+                    new Vector3(0f, 0.072f * s, 0.172f * s), Quaternion.Euler(7f, 0f, 0f), new Vector3(0.76f, 0.72f, 0.50f) * s);
             }
             else
             {
@@ -601,6 +601,10 @@ namespace Steelbond.RobotArt
                     Transform rPauldron = CreateArmorPlateRoot("Armor_RightArm_Pauldron", shoulder, Vector3.zero, Quaternion.identity);
                     AddChildMesh("Mesh", rPauldron, MechaMeshId.ArmorIcRightPauldron, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
                     rig.RegisterArmorPlate(part, rPauldron, detachTier: 2, "Armor_RightArm_Pauldron");
+
+                    Transform rBicep = CreateArmorPlateRoot("Armor_RightArm_BicepGuard", upperArm, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", rBicep, MechaMeshId.ArmorIcBicepGuard, matPrimary, Vector3.zero, Quaternion.Euler(0, 90f, 0), Vector3.one * s);
+                    rig.RegisterArmorPlate(part, rBicep, detachTier: 1, "Armor_RightArm_BicepGuard");
 
                     Transform elbowCap = CreateArmorPlateRoot("Armor_RightArm_ElbowCap", elbow, Vector3.zero, Quaternion.identity);
                     AddChildMesh("Mesh", elbowCap, MechaMeshId.ArmorIcElbowCap, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
