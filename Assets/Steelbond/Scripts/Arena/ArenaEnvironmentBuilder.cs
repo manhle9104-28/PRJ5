@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Steelbond.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Steelbond.Arena
 {
@@ -25,6 +26,12 @@ namespace Steelbond.Arena
         public const float PitFloorY = -0.75f;
         public const float TrussHeightY = 7.5f;
 
+        // "Đêm trăng u tối" (Dark Moonlit Industrial Night) canonical palette shared with SteelbondUrpLightingOptimizer
+        public static readonly Color MoonlitSkyColor = new Color(0.0941f, 0.1490f, 0.2353f, 1f);     // #18263C
+        public static readonly Color MoonlitEquatorColor = new Color(0.0667f, 0.1059f, 0.1686f, 1f); // #111B2B
+        public static readonly Color MoonlitGroundColor = new Color(0.0392f, 0.0510f, 0.0745f, 1f);  // #0A0D13
+        public const float MoonlitFogDensity = 0.013f;
+
         private const string GeneratedRootName = "SteelbondArena_Generated";
 
         [Header("Build & Hazard Settings")]
@@ -46,6 +53,7 @@ namespace Steelbond.Arena
         private ParticleSystem _rainSplashPs;
         private ParticleSystem _floorMistPs;
         private ReflectionProbe _reflectionProbe;
+        private ReflectionProbe _floorReflectionProbe;
         private Light _mainFillLight;
         private float _bannerScrollOffset;
         private readonly List<Light> _warmKeySpots = new List<Light>(2);
@@ -169,8 +177,10 @@ namespace Steelbond.Arena
                     SetParticleEmission(_rainCurtainPs, false);
                     SetParticleEmission(_rainSplashPs, false);
                     SetParticleEmission(_floorMistPs, false);
-                    RenderSettings.fogDensity = 0.014f;
-                    RenderSettings.fogColor = new Color(0.036f, 0.050f, 0.072f, 1f);
+                    RenderSettings.fog = true;
+                    RenderSettings.fogMode = FogMode.ExponentialSquared;
+                    RenderSettings.fogDensity = MoonlitFogDensity;
+                    RenderSettings.fogColor = MoonlitEquatorColor;
                     break;
 
                 case ArenaHazardMode.OilSlick:
@@ -185,8 +195,10 @@ namespace Steelbond.Arena
                     SetParticleEmission(_rainCurtainPs, false);
                     SetParticleEmission(_rainSplashPs, false);
                     SetParticleEmission(_floorMistPs, false);
-                    RenderSettings.fogDensity = 0.016f;
-                    RenderSettings.fogColor = new Color(0.030f, 0.044f, 0.068f, 1f);
+                    RenderSettings.fog = true;
+                    RenderSettings.fogMode = FogMode.ExponentialSquared;
+                    RenderSettings.fogDensity = MoonlitFogDensity + 0.001f;
+                    RenderSettings.fogColor = MoonlitEquatorColor;
                     break;
 
                 case ArenaHazardMode.Rain:
@@ -201,8 +213,10 @@ namespace Steelbond.Arena
                     SetParticleEmission(_rainCurtainPs, true);
                     SetParticleEmission(_rainSplashPs, true);
                     SetParticleEmission(_floorMistPs, true);
-                    RenderSettings.fogDensity = 0.020f;
-                    RenderSettings.fogColor = new Color(0.045f, 0.068f, 0.102f, 1f);
+                    RenderSettings.fog = true;
+                    RenderSettings.fogMode = FogMode.ExponentialSquared;
+                    RenderSettings.fogDensity = 0.017f;
+                    RenderSettings.fogColor = new Color(0.074f, 0.122f, 0.196f, 1f);
                     break;
             }
 
@@ -214,6 +228,10 @@ namespace Steelbond.Arena
             if (_reflectionProbe != null && _reflectionProbe.isActiveAndEnabled)
             {
                 _reflectionProbe.RenderProbe();
+            }
+            if (_floorReflectionProbe != null && _floorReflectionProbe.isActiveAndEnabled)
+            {
+                _floorReflectionProbe.RenderProbe();
             }
         }
 
@@ -240,6 +258,7 @@ namespace Steelbond.Arena
             _rainSplashPs = null;
             _floorMistPs = null;
             _reflectionProbe = null;
+            _floorReflectionProbe = null;
 
             for (int i = transform.childCount - 1; i >= 0; i--)
             {
@@ -278,16 +297,17 @@ namespace Steelbond.Arena
         {
             RenderSettings.skybox = null;
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            // Cool steel-blue stadium sky fill matching cinematic Real Steel championship lighting
-            RenderSettings.ambientSkyColor = new Color(0.110f, 0.172f, 0.285f, 1f);
-            RenderSettings.ambientEquatorColor = new Color(0.068f, 0.102f, 0.160f, 1f);
-            RenderSettings.ambientGroundColor = new Color(0.042f, 0.052f, 0.068f, 1f);
+            // "Đêm trăng u tối" (Dark Moonlit Industrial Night) 3-color Trilight Gradient
+            RenderSettings.ambientSkyColor = MoonlitSkyColor;
+            RenderSettings.ambientEquatorColor = MoonlitEquatorColor;
+            RenderSettings.ambientGroundColor = MoonlitGroundColor;
             RenderSettings.ambientIntensity = 1.0f;
 
+            // Exponential Squared fog matched identically to Equator/Horizon (#111B2B)
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.028f, 0.046f, 0.078f, 1f);
-            RenderSettings.fogDensity = 0.014f;
+            RenderSettings.fogColor = MoonlitEquatorColor;
+            RenderSettings.fogDensity = MoonlitFogDensity;
         }
 
         private void BuildRingDeckAndApron()
@@ -849,16 +869,19 @@ namespace Steelbond.Arena
                 _mainFillLight.type = LightType.Directional;
             }
 
-            // Balanced cool-neutral main directional light so metallic titanium & obsidian read crisply with zero glare blowout
-            _mainFillLight.color = new Color(0.95f, 0.96f, 1.0f, 1f);
-            _mainFillLight.intensity = 0.78f;
+            // Modern URP Key Directional Light: 40° pitch / -35° yaw, 5200K warm-white, Soft Shadows 0.85, URP pipeline bias
+            _mainFillLight.color = Color.white;
+            _mainFillLight.useColorTemperature = true;
+            _mainFillLight.colorTemperature = 5200f;
+            _mainFillLight.intensity = 1.22f;
             _mainFillLight.shadows = LightShadows.Soft;
-            _mainFillLight.shadowStrength = 0.76f;
-            _mainFillLight.shadowBias = 0.04f;
-            _mainFillLight.shadowNormalBias = 0.35f;
-            _mainFillLight.transform.rotation = Quaternion.Euler(54f, -30f, 0f);
+            _mainFillLight.shadowStrength = 0.85f;
+            _mainFillLight.transform.rotation = Quaternion.Euler(40f, -35f, 0f);
+            var urpLightData = _mainFillLight.GetComponent<UniversalAdditionalLightData>();
+            if (urpLightData == null) urpLightData = _mainFillLight.gameObject.AddComponent<UniversalAdditionalLightData>();
+            urpLightData.usePipelineSettings = true;
 
-            // 1. Overhead Warm-Neutral Key Spotlights (controlled intensity — zero washed-out shoulder/chest specular glare!)
+            // 1. Overhead Warm-Neutral Key Spotlights (balanced cleanly with 5200K directional key — zero glare blowout!)
             Vector3[] warmSpotPositions =
             {
                 new Vector3(0f, 7.25f, -1.8f),
@@ -870,7 +893,7 @@ namespace Steelbond.Arena
                     $"OverheadSodiumKey_{i}", group,
                     warmSpotPositions[i], new Vector3(0f, 0.9f, 0f),
                     new Color(1.0f, 0.89f, 0.76f, 1f),
-                    intensity: i == 0 ? 95f : 78f,
+                    intensity: i == 0 ? 74f : 62f,
                     range: 17f,
                     spotAngle: 64f,
                     innerAngle: 32f,
@@ -937,23 +960,49 @@ namespace Steelbond.Arena
             CreateSpotLight("UpperDeckBlueWash_S", group, new Vector3(0f, 11.2f, 9.5f), new Vector3(0f, 3.0f, -12.0f),
                 new Color(0.14f, 0.58f, 1.0f, 1f), intensity: 210f, range: 32f, spotAngle: 95f, innerAngle: 48f, shadows: LightShadows.None);
 
-            // 4. Centered Box-Projected ReflectionProbe over the ring
-            var probeGo = new GameObject("RingReflectionProbe");
-            probeGo.transform.SetParent(group, false);
-            probeGo.transform.localPosition = new Vector3(0f, 1.85f, 0f);
-            _reflectionProbe = probeGo.AddComponent<ReflectionProbe>();
-            _reflectionProbe.mode = ReflectionProbeMode.Realtime;
-            _reflectionProbe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
-            _reflectionProbe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
-            _reflectionProbe.boxProjection = true;
-            _reflectionProbe.size = new Vector3(16f, 9f, 16f);
-            _reflectionProbe.resolution = 256;
-            _reflectionProbe.hdr = true;
-            _reflectionProbe.intensity = 1.35f;
-            _reflectionProbe.nearClipPlane = 0.2f;
-            _reflectionProbe.farClipPlane = 38f;
-            _reflectionProbe.clearFlags = ReflectionProbeClearFlags.SolidColor;
-            _reflectionProbe.backgroundColor = new Color(0.025f, 0.038f, 0.062f, 1f);
+            // 4. Bind or create Dual Box-Projected HDR ReflectionProbes (Metallic Center + Low Floor/Oil)
+            var existingProbes = Object.FindObjectsByType<ReflectionProbe>();
+            for (int i = 0; i < existingProbes.Length; i++)
+            {
+                var p = existingProbes[i];
+                if (p == null || p.transform.IsChildOf(_arenaRoot)) continue;
+                if (p.name == "RingCenterMetalReflectionProbe") _reflectionProbe = p;
+                else if (p.name == "RingFloorOilReflectionProbe") _floorReflectionProbe = p;
+            }
+
+            if (_reflectionProbe == null)
+            {
+                var probeGo = new GameObject("RingCenterMetalReflectionProbe");
+                probeGo.transform.SetParent(group, false);
+                probeGo.transform.localPosition = new Vector3(0f, 1.65f, 0f);
+                _reflectionProbe = probeGo.AddComponent<ReflectionProbe>();
+                ConfigureBoxReflectionProbe(_reflectionProbe, new Vector3(11f, 6f, 11f), 1.25f);
+            }
+
+            if (_floorReflectionProbe == null)
+            {
+                var floorProbeGo = new GameObject("RingFloorOilReflectionProbe");
+                floorProbeGo.transform.SetParent(group, false);
+                floorProbeGo.transform.localPosition = new Vector3(0f, 0.45f, 0f);
+                _floorReflectionProbe = floorProbeGo.AddComponent<ReflectionProbe>();
+                ConfigureBoxReflectionProbe(_floorReflectionProbe, new Vector3(9.2f, 2.4f, 9.2f), 1.20f);
+            }
+        }
+
+        private static void ConfigureBoxReflectionProbe(ReflectionProbe probe, Vector3 size, float intensity)
+        {
+            probe.mode = ReflectionProbeMode.Realtime;
+            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+            probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+            probe.boxProjection = true;
+            probe.size = size;
+            probe.resolution = 256;
+            probe.hdr = true;
+            probe.intensity = intensity;
+            probe.nearClipPlane = 0.2f;
+            probe.farClipPlane = 38f;
+            probe.clearFlags = ReflectionProbeClearFlags.SolidColor;
+            probe.backgroundColor = MoonlitEquatorColor;
         }
 
         private void BuildOilSlickPuddles()
