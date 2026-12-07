@@ -999,6 +999,8 @@ namespace Steelbond.Audio
 
         private void HandleHitLanded(AttackHitInfo hit)
         {
+            // Sample-based MetalCombatAudioManager owns impacts for its fighter -> avoid doubled impact SFX.
+            if (MetalCombatAudioManager.HandlesHit(hit)) return;
             PlayImpact(hit);
         }
 
@@ -1055,6 +1057,11 @@ namespace Steelbond.Audio
                         || kind == VoiceActionKind.RoundhouseKick || kind == VoiceActionKind.FrontPushKick
                         || kind == VoiceActionKind.LeftHook || kind == VoiceActionKind.RightHook;
 
+            // Player showcase attack whooshes are voiced by MetalCombatAudioManager when it is active on fighter 0.
+            if (!isDefense && MetalCombatAudioManager.IsActiveForFighter(0)
+                && VoiceActionBinding.TryGetAttackType(kind, out _))
+                return;
+
             PlayShowcaseMoveCue(Vector3.zero, isKick, isDefense, isHeavy);
         }
 
@@ -1078,6 +1085,7 @@ namespace Steelbond.Audio
 
         private void HandleFootstepPlanted(int fighterIndex, Vector3 footWorldPos, float heaviness01)
         {
+            if (MetalCombatAudioManager.IsActiveForFighter(fighterIndex)) return;
             int slot = fighterIndex == 0 ? 0 : 1;
             if (Time.unscaledTime - _lastFootstepTime[slot] < 0.13f) return;
             _lastFootstepTime[slot] = Time.unscaledTime;

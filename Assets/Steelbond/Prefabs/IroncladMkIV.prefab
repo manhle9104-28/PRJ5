@@ -9506,6 +9506,7 @@ GameObject:
   - component: {fileID: 8370168074298930341}
   - component: {fileID: 9190743352245762985}
   - component: {fileID: 4503190688804397084}
+  - component: {fileID: 8435545139267723902}
   m_Layer: 0
   m_Name: IroncladMkIV
   m_TagString: Untagged
@@ -10096,6 +10097,43 @@ MonoBehaviour:
   FlashDuration: 0.22
   ShardPoolSize: 18
   FloorY: 0.015
+--- !u!114 &8435545139267723902
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5559171418029552848}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 88a6e5d5541b7a34fb849c339fece368, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Steelbond.Audio.MetalCombatAudioManager
+  heavyPunchClips:
+  - {fileID: 8300000, guid: 7f599c648c56f3443a90e5fb852ccd0a, type: 3}
+  - {fileID: 8300000, guid: 009fce8007f6a9a498b8e0508e7d9f29, type: 3}
+  - {fileID: 8300000, guid: cde588ebd5cba88478303c4d7c771a13, type: 3}
+  metalBlockClips:
+  - {fileID: 8300000, guid: 88cb909bb063fca40a7915183719491f, type: 3}
+  - {fileID: 8300000, guid: e2e4959fe9fd69a4b838e6b70d938816, type: 3}
+  - {fileID: 8300000, guid: 377902ed4b138d049871bbcffcf5c861, type: 3}
+  servoWhooshClips:
+  - {fileID: 8300000, guid: 0f13c737837ff7e439842452768a432c, type: 3}
+  - {fileID: 8300000, guid: eee6aea2e7b7f184c9b02c766a441855, type: 3}
+  - {fileID: 8300000, guid: d76aeebfa4fe5d449a1f85170cf21994, type: 3}
+  mechFootstepClips:
+  - {fileID: 8300000, guid: 011d4d77504fb3a4898ba91152b6abe1, type: 3}
+  - {fileID: 8300000, guid: 62021072c50130546a3253357c90625c, type: 3}
+  - {fileID: 8300000, guid: 1bdb7ac0df252f149941e4513f8676de, type: 3}
+  fallbackFighterIndex: 0
+  masterVolume: 1
+  minDistance: 2.5
+  maxDistance: 28
+  reverbZoneMix: 1
+  poolSize: 10
+  listenToCombatEvents: 1
+  whooshWindupFraction: 0.65
+  footstepMinInterval: 0.12
 --- !u!1 &5562468430247611271
 GameObject:
   m_ObjectHideFlags: 0
