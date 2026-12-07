@@ -376,18 +376,9 @@ namespace Steelbond.RobotArt
             AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Func, "Func_ReactorContainmentCage", rig.ChestCore,
                 MechaMeshId.EndoReactorCage, matDarkAlloy, new Vector3(0, -0.01f, 0.056f * s), Quaternion.identity, Vector3.one * (0.86f * s));
 
-            var lightObj = new GameObject("Func_CorePointLight");
-            lightObj.transform.SetParent(rig.ChestCore, false);
-            // Tucked INSIDE chest cavity (never outside sternum clearcoat!) so ZERO bright white sternum glare spot!
-            lightObj.transform.localPosition = new Vector3(0, -0.01f, 0.055f * s);
-            var coreLight = lightObj.AddComponent<Light>();
-            coreLight.type = LightType.Point;
-            coreLight.color = driver.CoolCoreLightColor;
-            coreLight.intensity = driver.BaseCoreLightIntensity;
-            coreLight.range = 0.42f;
-            coreLight.shadows = LightShadows.None;
-            driver.CorePointLight = coreLight;
-            rig.GetOrCreatePartGroup(BodyPartId.TorsoCore).PartEmissiveLight = coreLight;
+            // Wave 16 NaN/Inf Fix: Remove embedded sternum PointLight (1/d^2 -> +Inf singularity right on chest!)
+            // Emissive HDR shaders provide clean core radiance at zero per-pixel point-light cost.
+            driver.CorePointLight = null;
 
             // Wave 14 Concept-Specific Functional Inserts & Razor-Thin Crisp Micro-LED Slits (NO giant glow blobs!)
             if (m.IsShogun)
@@ -554,17 +545,8 @@ namespace Steelbond.RobotArt
                 driver.VisorRenderer = visorRend;
             }
 
-            var visorLightObj = new GameObject("Func_VisorPointLight");
-            visorLightObj.transform.SetParent(rig.Head, false);
-            visorLightObj.transform.localPosition = new Vector3(0, 0.042f, 0.125f);
-            var visorLight = visorLightObj.AddComponent<Light>();
-            visorLight.type = LightType.Point;
-            visorLight.color = m.IsShogun ? new Color(0.28f, 0.93f, 1.0f) : m.IsObsidian ? new Color(1.0f, 0.55f, 0.10f) : new Color(0.18f, 0.92f, 1.0f);
-            visorLight.intensity = driver.BaseVisorLightIntensity;
-            visorLight.range = 0.22f;
-            visorLight.shadows = LightShadows.None;
-            driver.VisorPointLight = visorLight;
-            rig.GetOrCreatePartGroup(BodyPartId.Head).PartEmissiveLight = visorLight;
+            // Wave 16 NaN/Inf Fix: Remove embedded visor PointLight (rely cleanly on HDR visor shader, zero 1/d^2 Inf risk!)
+            driver.VisorPointLight = null;
 
             if (m.IsShogun)
             {

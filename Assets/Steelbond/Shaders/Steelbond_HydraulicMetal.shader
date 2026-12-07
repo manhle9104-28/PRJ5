@@ -154,19 +154,23 @@ Shader "Steelbond/HydraulicMetal"
                 half damage = saturate(max(_Damage, _DamageLevel));
                 half heat = saturate(max(_Heat, _HeatLevel));
 
-                half3 nWS = normalize(input.normalWS);
-                half3 tWS = normalize(input.tangentWS.xyz);
-                half3 bWS = normalize(cross(nWS, tWS) * input.tangentWS.w);
+                half3 nWS = SafeNormalize(input.normalWS);
+                half3 rawT = input.tangentWS.xyz;
+                half3 orthoT = rawT - nWS * dot(nWS, rawT);
+                half3 fallbackAxis = (abs(nWS.y) < 0.99h) ? half3(0.0h, 1.0h, 0.0h) : half3(1.0h, 0.0h, 0.0h);
+                half3 tWS = (dot(orthoT, orthoT) > 1e-6h) ? SafeNormalize(orthoT) : SafeNormalize(cross(fallbackAxis, nWS));
+                half tSign = (input.tangentWS.w < 0.0h) ? -1.0h : 1.0h;
+                half3 bWS = SafeNormalize(cross(nWS, tWS) * tSign);
                 half3x3 TBN = half3x3(tWS, bWS, nWS);
-                half3 worldNormal = normalize(mul(normalTS, TBN));
-                half3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                half3 worldNormal = SafeNormalize(mul(normalTS, TBN));
+                half3 viewDirWS = SafeNormalize(GetWorldSpaceViewDir(input.positionWS));
 
-                // Kajiya-Kay-inspired brushed anisotropic sheen along tangent axis
+                // Kajiya-Kay-inspired brushed anisotropic sheen along tangent axis (NaN-proof!)
                 Light mainLight = GetMainLight();
-                half3 halfVec = normalize(mainLight.direction + viewDirWS);
-                half tdoth = dot(tWS, halfVec);
-                half sinTH = sqrt(saturate(1.0h - tdoth * tdoth));
-                half anisoSpec = pow(sinTH, 24.0h) * _AnisoStrength * _Metallic * saturate(dot(worldNormal, mainLight.direction) * 0.5h + 0.5h);
+                half3 halfVec = SafeNormalize(mainLight.direction + viewDirWS);
+                half tdoth = clamp(dot(tWS, halfVec), -1.0h, 1.0h);
+                half sinTH = sqrt(max(1.0h - tdoth * tdoth, 0.0h));
+                half anisoSpec = pow(max(sinTH, 1e-4h), 24.0h) * _AnisoStrength * _Metallic * saturate(dot(worldNormal, mainLight.direction) * 0.5h + 0.5h);
 
                 // Oil grime & scorch darkening on damaged internals
                 half3 albedo = baseSample.rgb * _BaseColor.rgb;
@@ -178,7 +182,7 @@ Shader "Steelbond/HydraulicMetal"
 
                 // Subtle grazing glint & crevice-masked thermal glow (zero specular bloom glare on chrome/titanium!)
                 half ndotv = saturate(dot(worldNormal, viewDirWS));
-                half fresnel = pow(1.0h - ndotv, 3.6h);
+                half fresnel = pow(max(1.0h - ndotv, 1e-4h), 3.6h);
                 half creviceMask = saturate((1.0h - maskSample.g) * 1.35h + maskSample.b * 0.25h);
                 half3 rimSpec = albedo * fresnel * _RimHighlight * metallic * 0.08h;
                 half3 thermalGlow = _HeatColor.rgb * (heat * heat * creviceMask * 0.28h) * (0.82h + 0.18h * sin(_Time.y * 5.0h));
@@ -211,6 +215,9 @@ Shader "Steelbond/HydraulicMetal"
 
                 half4 color = UniversalFragmentPBR(inputData, surfaceData);
                 color.rgb = MixFog(color.rgb, inputData.fogCoord);
+                color.r = isfinite(color.r) ? clamp(color.r, 0.0h, 16.0h) : 0.0h;
+                color.g = isfinite(color.g) ? clamp(color.g, 0.0h, 16.0h) : 0.0h;
+                color.b = isfinite(color.b) ? clamp(color.b, 0.0h, 16.0h) : 0.0h;
                 color.a = 1.0h;
                 return color;
             }
@@ -371,11 +378,11 @@ Shader "Steelbond/HydraulicMetal"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 #if defined(_GBUFFER_NORMALS_OCT)
-                    float3 nWS = normalize(input.normalWS);
+                    float3 nWS = SafeNormalize(input.normalWS);
                     float2 octN = PackNormalOctQuadEncode(nWS);
                     return half4(PackFloat2To888(saturate(octN * 0.5 + 0.5)), 0.0);
                 #else
-                    return half4(NormalizeNormalPerPixel(input.normalWS), 0.0);
+                    return half4(SafeNormalize(input.normalWS), 0.0);
                 #endif
             }
             ENDHLSL

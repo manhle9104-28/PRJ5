@@ -207,18 +207,23 @@ Shader "Steelbond/RobotArmor"
                 half damage = saturate(max(_Damage, _DamageLevel));
                 half heat = saturate(max(_Heat, _HeatLevel));
 
-                // Reconstruct tangent-to-world normal
-                half3 nWS = normalize(input.normalWS);
-                half3 tWS = normalize(input.tangentWS.xyz);
-                half3 bWS = normalize(cross(nWS, tWS) * input.tangentWS.w);
+                // Reconstruct NaN-proof orthonormal tangent-to-world normal
+                half3 nWS = SafeNormalize(input.normalWS);
+                half3 rawT = input.tangentWS.xyz;
+                half3 orthoT = rawT - nWS * dot(nWS, rawT);
+                half3 fallbackAxis = (abs(nWS.y) < 0.99h) ? half3(0.0h, 1.0h, 0.0h) : half3(1.0h, 0.0h, 0.0h);
+                half3 tWS = (dot(orthoT, orthoT) > 1e-6h) ? SafeNormalize(orthoT) : SafeNormalize(cross(fallbackAxis, nWS));
+                half tSign = (input.tangentWS.w < 0.0h) ? -1.0h : 1.0h;
+                half3 bWS = SafeNormalize(cross(nWS, tWS) * tSign);
                 half3x3 TBN = half3x3(tWS, bWS, nWS);
-                half3 worldNormal = normalize(mul(normalTS, TBN));
-                half3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                half3 worldNormal = SafeNormalize(mul(normalTS, TBN));
+                half3 viewDirWS = SafeNormalize(GetWorldSpaceViewDir(input.positionWS));
 
                 // Geometric bevel curvature from screen-space normal derivatives + mask B channel
-                half geomEdge = saturate(length(fwidth(input.normalWS)) * 1.85);
+                half3 dN = fwidth(input.normalWS);
+                half geomEdge = saturate(sqrt(max(dot(dN, dN), 0.0h)) * 1.85h);
                 half texEdge = saturate(maskSample.b);
-                half edgeMask = saturate(max(texEdge * 0.85, geomEdge * 0.90) * _EdgeWear);
+                half edgeMask = saturate(max(texEdge * 0.85h, geomEdge * 0.90h) * _EdgeWear);
 
                 // Procedural battle-scarred damage: charred dark soot, thin brushed silver micro-scratches, and razor-thin molten ember hairlines
                 float2 dmgCoordA = input.positionOS.xy * (_ScratchScale * 1.65) + input.positionOS.zy * (_ScratchScale * 1.15);
@@ -231,13 +236,13 @@ Shader "Steelbond/RobotArmor"
                 // Thin, sharp metallic paint-chip scratches (high-frequency ridges, low subtle blend)
                 float ridgeA = 1.0 - abs(Noise2D(dmgCoordA * float2(3.2, 19.0)) * 2.0 - 1.0);
                 float ridgeB = 1.0 - abs(Noise2D(dmgCoordB * float2(17.0, 2.8) + float2(4.1, 7.3)) * 2.0 - 1.0);
-                float thinScratch = max(pow(saturate(ridgeA), 14.0), pow(saturate(ridgeB), 14.0));
+                float thinScratch = max(pow(max(saturate(ridgeA), 1e-4), 14.0), pow(max(saturate(ridgeB), 1e-4), 14.0));
                 float scratchCluster = smoothstep(0.42, 0.72, Fbm2(dmgCoordA * 1.6 + float2(11.3, 2.7)));
                 half scratchMask = saturate(thinScratch * scratchCluster * damage * 1.35h);
 
                 // Razor-thin fracture cracks (pow 6 tight hairlines — never smeared patches)
                 float crackDist = abs(Fbm2(dmgCoordA * 2.45 + float2(1.9, 6.1)) - 0.5) * 2.0;
-                half crackCore = pow(saturate(1.0 - smoothstep(0.0, 0.048 + damage * 0.018, crackDist)), 6.0);
+                half crackCore = pow(max(saturate(1.0 - smoothstep(0.0, 0.048 + damage * 0.018, crackDist)), 1e-4), 6.0);
                 half crackLine = crackCore * smoothstep(0.30, 0.88, damage);
 
                 // Albedo composition: base armor -> subtle bevel edge wear -> charred dark soot -> thin gunmetal silver scratches -> charred crack center
@@ -254,7 +259,7 @@ Shader "Steelbond/RobotArmor"
 
                 // Subtle Fresnel metallic rim boost so dark obsidian & gunmetal silhouettes always read sharply
                 half ndotv = saturate(dot(worldNormal, viewDirWS));
-                half fresnel = pow(1.0h - ndotv, 3.4h);
+                half fresnel = pow(max(1.0h - ndotv, 1e-4h), 3.4h);
 
                 // Razor-thin ember cracks & tight panel-seam thermal glow (strictly capped <= 0.72 so NO blinding glare!)
                 half pulse = 0.88h + 0.12h * sin(_Time.y * (4.0h + heat * 7.0h));
@@ -273,8 +278,8 @@ Shader "Steelbond/RobotArmor"
                 half3 emission = totalThermal + rimGlow + crestGlow;
 
                 // Perturb normal cleanly along thin scratches & fracture hairlines
-                normalTS = normalize(normalTS + half3(scratchMask * 0.18h, -crackLine * 0.42h, 0.0h));
-                worldNormal = normalize(mul(normalTS, TBN));
+                normalTS = SafeNormalize(normalTS + half3(scratchMask * 0.18h, -crackLine * 0.42h, 0.0h));
+                worldNormal = SafeNormalize(mul(normalTS, TBN));
 
                 // Assemble URP 17.6 InputData & SurfaceData
                 InputData inputData = (InputData)0;
@@ -301,6 +306,9 @@ Shader "Steelbond/RobotArmor"
 
                 half4 color = UniversalFragmentPBR(inputData, surfaceData);
                 color.rgb = MixFog(color.rgb, inputData.fogCoord);
+                color.r = isfinite(color.r) ? clamp(color.r, 0.0h, 16.0h) : 0.0h;
+                color.g = isfinite(color.g) ? clamp(color.g, 0.0h, 16.0h) : 0.0h;
+                color.b = isfinite(color.b) ? clamp(color.b, 0.0h, 16.0h) : 0.0h;
                 color.a = 1.0h;
                 return color;
             }
@@ -467,12 +475,12 @@ Shader "Steelbond/RobotArmor"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
                 #if defined(_GBUFFER_NORMALS_OCT)
-                    float3 nWS = normalize(input.normalWS);
+                    float3 nWS = SafeNormalize(input.normalWS);
                     float2 octN = PackNormalOctQuadEncode(nWS);
                     float2 remapped = saturate(octN * 0.5 + 0.5);
                     return half4(PackFloat2To888(remapped), 0.0);
                 #else
-                    return half4(NormalizeNormalPerPixel(input.normalWS), 0.0);
+                    return half4(SafeNormalize(input.normalWS), 0.0);
                 #endif
             }
             ENDHLSL

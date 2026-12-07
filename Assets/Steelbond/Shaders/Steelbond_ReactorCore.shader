@@ -129,15 +129,15 @@ Shader "Steelbond/ReactorCore"
                 half damage = saturate(max(_Damage, _DamageLevel));
                 float t = _Time.y;
 
-                half3 nWS = normalize(input.normalWS);
-                half3 vWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                half3 nWS = SafeNormalize(input.normalWS);
+                half3 vWS = SafeNormalize(GetWorldSpaceViewDir(input.positionWS));
                 half ndotv = saturate(dot(nWS, vWS));
-                half fresnel = pow(1.0h - ndotv, _FresnelPower);
+                half fresnel = pow(max(1.0h - ndotv, 1e-4h), max(_FresnelPower, 0.01h));
 
                 // Concentric turbine plasma vortex + turbulent arc filaments (zero NaN at center pole!)
                 float2 centered = input.positionOS.xy * 11.0;
-                float radius = length(centered);
-                float angle = atan2(centered.y, centered.x + 1e-5);
+                float radius = sqrt(max(dot(centered, centered), 0.0));
+                float angle = (abs(centered.x) + abs(centered.y) > 1e-5) ? atan2(centered.y, centered.x) : 0.0;
 
                 float swirl1 = sin(angle * 6.0 + radius * _BandFrequency - t * (_SwirlSpeed + heat * 4.5));
                 float swirl2 = cos(angle * 3.0 - radius * (_BandFrequency * 0.85) + t * (_SwirlSpeed * 1.55));
@@ -170,6 +170,9 @@ Shader "Steelbond/ReactorCore"
                 half maxCap = lerp(1.08h, 1.32h, heat);
                 half3 hdrColor = min(finalRadiance * emissionTint * boost, half3(maxCap, maxCap, maxCap));
                 hdrColor = MixFog(hdrColor, input.fogFactor);
+                hdrColor.r = isfinite(hdrColor.r) ? clamp(hdrColor.r, 0.0h, 16.0h) : 0.0h;
+                hdrColor.g = isfinite(hdrColor.g) ? clamp(hdrColor.g, 0.0h, 16.0h) : 0.0h;
+                hdrColor.b = isfinite(hdrColor.b) ? clamp(hdrColor.b, 0.0h, 16.0h) : 0.0h;
                 return half4(hdrColor, 1.0h);
             }
             ENDHLSL
@@ -270,11 +273,11 @@ Shader "Steelbond/ReactorCore"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 #if defined(_GBUFFER_NORMALS_OCT)
-                    float3 nWS = normalize(input.normalWS);
+                    float3 nWS = SafeNormalize(input.normalWS);
                     float2 octN = PackNormalOctQuadEncode(nWS);
                     return half4(PackFloat2To888(saturate(octN * 0.5 + 0.5)), 0.0);
                 #else
-                    return half4(NormalizeNormalPerPixel(input.normalWS), 0.0);
+                    return half4(SafeNormalize(input.normalWS), 0.0);
                 #endif
             }
             ENDHLSL

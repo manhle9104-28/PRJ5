@@ -166,20 +166,23 @@ Shader "Steelbond/MechaArmor"
                 return 0.62 * Noise2D(p) + 0.38 * Noise2D(p * 2.13 + float2(17.1, 31.7));
             }
 
-            // Crisp analytic GGX secondary specular lobe for true automotive clearcoat lacquer (zero extra passes!)
+            // Crisp analytic GGX secondary specular lobe for true automotive clearcoat lacquer (NaN/Inf-proof!)
             half ClearcoatGGX(half3 N, half3 V, half3 L, half rough)
             {
                 half ndotl = saturate(dot(N, L));
                 if (ndotl <= 0.001h) return 0.0h;
-                half3 H = normalize(L + V);
+                half3 H = SafeNormalize(L + V);
                 half ndoth = saturate(dot(N, H));
                 half vdoth = saturate(dot(V, H));
-                half a = max(0.03h, rough * rough);
+                half r = max(rough, 0.045h);
+                half a = max(0.045h, r * r);
                 half a2 = a * a;
                 half d = (ndoth * ndoth) * (a2 - 1.0h) + 1.0h;
-                half D = a2 / max(0.0005h, PI * d * d);
-                half F = 0.04h + 0.96h * pow(1.0h - vdoth, 5.0h);
-                return min(D * F * ndotl * 0.20h, 0.85h);
+                half denom = max(PI * d * d, 1e-4h);
+                half D = a2 / denom;
+                half F = 0.04h + 0.96h * pow(max(1.0h - vdoth, 1e-4h), 5.0h);
+                half spec = D * F * ndotl * 0.20h;
+                return clamp(spec, 0.0h, 0.85h);
             }
 
             Varyings MechaVert(Attributes input)
@@ -219,16 +222,21 @@ Shader "Steelbond/MechaArmor"
                 half damage = saturate(max(_Damage, _DamageLevel));
                 half heat = saturate(max(_Heat, _HeatLevel));
 
-                // Smooth geometric normal (for unperturbed clearcoat varnish layer) + detailed base normal
-                half3 geomN = normalize(input.normalWS);
-                half3 tWS = normalize(input.tangentWS.xyz);
-                half3 bWS = normalize(cross(geomN, tWS) * input.tangentWS.w);
+                // Smooth geometric normal + NaN-proof orthonormal TBN construction (handles zero/collinear tangents safely!)
+                half3 geomN = SafeNormalize(input.normalWS);
+                half3 rawT = input.tangentWS.xyz;
+                half3 orthoT = rawT - geomN * dot(geomN, rawT);
+                half3 fallbackAxis = (abs(geomN.y) < 0.99h) ? half3(0.0h, 1.0h, 0.0h) : half3(1.0h, 0.0h, 0.0h);
+                half3 tWS = (dot(orthoT, orthoT) > 1e-6h) ? SafeNormalize(orthoT) : SafeNormalize(cross(fallbackAxis, geomN));
+                half tSign = (input.tangentWS.w < 0.0h) ? -1.0h : 1.0h;
+                half3 bWS = SafeNormalize(cross(geomN, tWS) * tSign);
                 half3x3 TBN = half3x3(tWS, bWS, geomN);
-                half3 worldNormal = normalize(mul(normalTS, TBN));
-                half3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                half3 worldNormal = SafeNormalize(mul(normalTS, TBN));
+                half3 viewDirWS = SafeNormalize(GetWorldSpaceViewDir(input.positionWS));
 
                 // Crisp bevel edge wear from screen-space normal curvature + mask B
-                half geomEdge = saturate(length(fwidth(input.normalWS)) * 1.95h);
+                half3 dN = fwidth(input.normalWS);
+                half geomEdge = saturate(sqrt(max(dot(dN, dN), 0.0h)) * 1.95h);
                 half edgeMask = saturate(max(maskSample.b * 0.85h, geomEdge * 0.92h) * _EdgeWear);
 
                 // Subtle automotive metallic flake shimmer in paint coat
@@ -241,11 +249,11 @@ Shader "Steelbond/MechaArmor"
 
                 float ridgeA = 1.0 - abs(Noise2D(dmgCoordA * float2(3.4, 18.0)) * 2.0 - 1.0);
                 float ridgeB = 1.0 - abs(Noise2D(dmgCoordB * float2(16.0, 3.0) + float2(3.7, 6.2)) * 2.0 - 1.0);
-                half thinScratch = max(pow(saturate(ridgeA), 14.0), pow(saturate(ridgeB), 14.0));
+                half thinScratch = max(pow(max(saturate(ridgeA), 1e-4), 14.0), pow(max(saturate(ridgeB), 1e-4), 14.0));
                 half scratchMask = saturate(thinScratch * damage * 1.35h);
 
                 float crackDist = abs(Fbm2(dmgCoordA * 2.4 + float2(1.9, 5.7)) - 0.5) * 2.0;
-                half crackLine = pow(saturate(1.0 - smoothstep(0.0, 0.044 + damage * 0.016, crackDist)), 6.0) * smoothstep(0.32, 0.88, damage);
+                half crackLine = pow(max(saturate(1.0 - smoothstep(0.0, 0.044 + damage * 0.016, crackDist)), 1e-4), 6.0) * smoothstep(0.32, 0.88, damage);
 
                 // Albedo composition: rich automotive basecoat + metallic bevel edge chips + deep crevice contrast
                 half3 albedo = baseSample.rgb * _BaseColor.rgb;
@@ -262,16 +270,16 @@ Shader "Steelbond/MechaArmor"
                 half occlusion = lerp(1.0h, creviceAO, _OcclusionStrength) * (1.0h - scorchMask * 0.24h);
 
                 // Perturb detail normal for scratches/cracks
-                normalTS = normalize(normalTS + half3(scratchMask * 0.18h, -crackLine * 0.40h, 0.0h));
-                worldNormal = normalize(mul(normalTS, TBN));
+                normalTS = SafeNormalize(normalTS + half3(scratchMask * 0.18h, -crackLine * 0.40h, 0.0h));
+                worldNormal = SafeNormalize(mul(normalTS, TBN));
 
                 // Clearcoat layer uses smoother blended normal so paint reflections flow cleanly over panel curves!
-                half3 coatNormal = normalize(lerp(geomN, worldNormal, 0.35h));
+                half3 coatNormal = SafeNormalize(lerp(geomN, worldNormal, 0.35h));
                 half coatWeight = saturate(_ClearCoatMask * (1.0h - scorchMask * 0.75h) * smoothstep(0.25h, 0.70h, creviceAO));
-                half coatRough = saturate(1.0h - _ClearCoatSmoothness);
+                half coatRough = max(saturate(1.0h - _ClearCoatSmoothness), 0.045h);
 
                 half ndotv = saturate(dot(coatNormal, viewDirWS));
-                half fresnel = pow(1.0h - ndotv, 3.2h);
+                half fresnel = pow(max(1.0h - ndotv, 1e-4h), 3.2h);
 
                 // Analytic Dual-Lobe Clearcoat specular from Main Light + crisp studio/arena sky reflection glint
                 float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
@@ -319,6 +327,9 @@ Shader "Steelbond/MechaArmor"
 
                 half4 color = UniversalFragmentPBR(inputData, surfaceData);
                 color.rgb = MixFog(color.rgb, inputData.fogCoord);
+                color.r = isfinite(color.r) ? clamp(color.r, 0.0h, 16.0h) : 0.0h;
+                color.g = isfinite(color.g) ? clamp(color.g, 0.0h, 16.0h) : 0.0h;
+                color.b = isfinite(color.b) ? clamp(color.b, 0.0h, 16.0h) : 0.0h;
                 color.a = 1.0h;
                 return color;
             }
@@ -479,11 +490,11 @@ Shader "Steelbond/MechaArmor"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 #if defined(_GBUFFER_NORMALS_OCT)
-                    float3 nWS = normalize(input.normalWS);
+                    float3 nWS = SafeNormalize(input.normalWS);
                     float2 octN = PackNormalOctQuadEncode(nWS);
                     return half4(PackFloat2To888(saturate(octN * 0.5 + 0.5)), 0.0);
                 #else
-                    return half4(NormalizeNormalPerPixel(input.normalWS), 0.0);
+                    return half4(SafeNormalize(input.normalWS), 0.0);
                 #endif
             }
             ENDHLSL

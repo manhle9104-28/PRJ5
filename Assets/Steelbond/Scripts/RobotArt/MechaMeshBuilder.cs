@@ -34,12 +34,42 @@ namespace Steelbond.RobotArt
             if (_verts.Count > 65000)
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
 
+            // Sanitize normals before assigning so zero/NaN normals can never occur
+            for (int i = 0; i < _norms.Count; i++)
+            {
+                Vector3 n = _norms[i];
+                if (!float.IsFinite(n.x) || !float.IsFinite(n.y) || !float.IsFinite(n.z) || n.sqrMagnitude < 1e-8f)
+                    _norms[i] = Vector3.up;
+                else
+                    _norms[i] = n.normalized;
+            }
+
             mesh.SetVertices(_verts);
             mesh.SetNormals(_norms);
             mesh.SetUVs(0, _uvs);
             mesh.SetTriangles(_tris, 0);
             mesh.RecalculateBounds();
             mesh.RecalculateTangents();
+
+            // Sanitize tangents (especially at sphere/ellipsoid poles where RecalculateTangents can emit zero vectors)
+            Vector4[] tangents = mesh.tangents;
+            if (tangents != null && tangents.Length == _norms.Count)
+            {
+                bool dirty = false;
+                for (int i = 0; i < tangents.Length; i++)
+                {
+                    Vector4 t = tangents[i];
+                    float sq = t.x * t.x + t.y * t.y + t.z * t.z;
+                    if (!float.IsFinite(t.x) || !float.IsFinite(t.y) || !float.IsFinite(t.z) || !float.IsFinite(t.w) || sq < 1e-6f)
+                    {
+                        Vector3 n = _norms[i];
+                        Vector3 fallback = Vector3.Cross(Mathf.Abs(n.y) < 0.99f ? Vector3.up : Vector3.right, n).normalized;
+                        tangents[i] = new Vector4(fallback.x, fallback.y, fallback.z, 1f);
+                        dirty = true;
+                    }
+                }
+                if (dirty) mesh.tangents = tangents;
+            }
             return mesh;
         }
 

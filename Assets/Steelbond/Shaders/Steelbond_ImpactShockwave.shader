@@ -74,13 +74,16 @@ Shader "Steelbond/VFX/ImpactShockwave"
                 float wake = exp(-(innerDelta * innerDelta) / (thickness * thickness * 3.8)) * step(dist, targetRadius) * 0.24;
 
                 float outerClip = 1.0 - smoothstep(0.90, 1.0, dist);
-                float fadeOut = pow(saturate(1.0 - _Progress), 1.45);
+                float fadeOut = pow(max(saturate(1.0 - _Progress), 1e-4), 1.45) * step(0.001, 1.0 - _Progress);
 
                 float alpha = saturate((coreBand + wake) * outerClip * fadeOut * _Color.a);
                 alpha = min(alpha, 0.36);
 
-                half3 rgb = _Color.rgb * (0.95 + coreBand * 0.35);
-                return half4(rgb, alpha);
+                half3 rgb = _Color.rgb * (0.95h + (half)coreBand * 0.35h);
+                rgb.r = isfinite(rgb.r) ? clamp(rgb.r, 0.0h, 16.0h) : 0.0h;
+                rgb.g = isfinite(rgb.g) ? clamp(rgb.g, 0.0h, 16.0h) : 0.0h;
+                rgb.b = isfinite(rgb.b) ? clamp(rgb.b, 0.0h, 16.0h) : 0.0h;
+                return half4(rgb, (half)alpha);
             }
             ENDHLSL
         }
