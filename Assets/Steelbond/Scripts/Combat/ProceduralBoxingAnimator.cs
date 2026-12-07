@@ -116,16 +116,20 @@ namespace Steelbond.Combat
         private SelfCollisionCapsule[] _opponentCapsules = Array.Empty<SelfCollisionCapsule>();
         private BodyPartHitbox[] _opponentArmorHitboxes = Array.Empty<BodyPartHitbox>();
 
-        // Wave 16 Solid-Body 13-Capsule Hulls, Swept Strike Hard-Stop & Post-IK Re-Projection Caches
+        // Wave 16/17 Solid-Body 18-OBB Hulls, 8-Substep Monotonic Swept Hard-Stop (Punches + Kicks) & Post-IK Caches
         private FighterController _ownerFighter;
         private RobotSolidBodyHull _ownSolidHull;
         private RobotSolidBodyHull _opponentSolidHull;
         private bool _strikePhysicallyBlocked;
         private bool _strikeBlockedIsLeftArm;
+        private bool _strikeBlockedIsKick;
         private float _strikeBlockCompressionTimer;
-        private Vector3 _prevActiveGloveWorldLeft, _prevActiveElbowWorldLeft;
-        private Vector3 _prevActiveGloveWorldRight, _prevActiveElbowWorldRight;
-        private bool _hasPrevActiveLeft, _hasPrevActiveRight;
+        private Vector3 _prevSafeHandWorldLeft, _prevSafePoleWorldLeft;
+        private Vector3 _prevSafeHandWorldRight, _prevSafePoleWorldRight;
+        private bool _hasPrevSafeLeft, _hasPrevSafeRight;
+        private Vector3 _prevSafeKickHip, _prevSafeKickKnee, _prevSafeKickFoot;
+        private Vector3 _lockedKickHip, _lockedKickKnee, _lockedKickFoot;
+        private bool _hasPrevSafeKick;
         private Vector3 _lastSolvedHandWorldLeft, _lastSolvedPoleWorldLeft;
         private Vector3 _lastSolvedHandWorldRight, _lastSolvedPoleWorldRight;
         private float _lastPronationLeft, _lastPronationRight;
@@ -176,7 +180,6 @@ namespace Steelbond.Combat
         private bool _hasContactClamp;
         private bool _contactClampIsLeftArm;
         private Vector3 _contactClampGloveWorld;
-        private float _contactClampReleaseBlend = 1f;
 
         // Directional Hit Flinch, Heavy Counter-Breaker/Guard-Crush Stagger, OilSlick Stumble,
         // Wave 13 Smothered Punch Deflection & Attacker Newton-3rd-Law Impact Recoil
@@ -330,10 +333,11 @@ namespace Steelbond.Combat
         /// Wave 16 Swept Hard-Stop Lock: pins striking fist flush against opponent outer armor for
         /// ~45ms compression hold before clean recoil (NEVER drives through the opponent!).
         /// </summary>
-        public void LockStrikeHardStop(bool isLeftArm, Vector3 stoppedGloveWorld, float compressionSeconds = 0.045f)
+        public void LockStrikeHardStop(bool isLeftArm, Vector3 stoppedGloveWorld, float compressionSeconds = 0.055f)
         {
             _strikePhysicallyBlocked = true;
             _strikeBlockedIsLeftArm = isLeftArm;
+            _strikeBlockedIsKick = false;
             _strikeBlockCompressionTimer = Mathf.Max(_strikeBlockCompressionTimer, compressionSeconds);
             LockArmToContactPoint(isLeftArm, stoppedGloveWorld);
         }
@@ -357,6 +361,9 @@ namespace Steelbond.Combat
                 }
                 SolveTwoBoneArmIK(ref _leftArmChain, _lastSolvedHandWorldLeft, _lastSolvedPoleWorldLeft, _lastPronationLeft, out float angle);
                 _leftArmSpring.LastElbowAngleDeg = angle;
+                _prevSafeHandWorldLeft = _lastSolvedHandWorldLeft;
+                _prevSafePoleWorldLeft = _lastSolvedPoleWorldLeft;
+                _hasPrevSafeLeft = true;
                 _liveShadowLeftHandWorld = _leftArmChain.GloveVolume != null
                     ? _leftArmChain.GloveVolume.WorldCenter
                     : _leftArmChain.Fist.TransformPoint(_leftArmChain.GloveLocalCenter);
@@ -372,6 +379,9 @@ namespace Steelbond.Combat
                 }
                 SolveTwoBoneArmIK(ref _rightArmChain, _lastSolvedHandWorldRight, _lastSolvedPoleWorldRight, _lastPronationRight, out float angle);
                 _rightArmSpring.LastElbowAngleDeg = angle;
+                _prevSafeHandWorldRight = _lastSolvedHandWorldRight;
+                _prevSafePoleWorldRight = _lastSolvedPoleWorldRight;
+                _hasPrevSafeRight = true;
                 _liveShadowRightHandWorld = _rightArmChain.GloveVolume != null
                     ? _rightArmChain.GloveVolume.WorldCenter
                     : _rightArmChain.Fist.TransformPoint(_rightArmChain.GloveLocalCenter);
@@ -679,9 +689,9 @@ namespace Steelbond.Combat
             if (phase == AttackMotionPhase.Telegraph || phase == AttackMotionPhase.None)
             {
                 _strikePhysicallyBlocked = false;
+                _strikeBlockedIsKick = false;
                 _strikeBlockCompressionTimer = 0f;
-                _hasPrevActiveLeft = false;
-                _hasPrevActiveRight = false;
+                _hasPrevSafeKick = false;
                 ClearContactClamp();
             }
         }
@@ -691,9 +701,9 @@ namespace Steelbond.Combat
             _attackPhase = AttackMotionPhase.None;
             _attackPhaseProgress01 = 0f;
             _strikePhysicallyBlocked = false;
+            _strikeBlockedIsKick = false;
             _strikeBlockCompressionTimer = 0f;
-            _hasPrevActiveLeft = false;
-            _hasPrevActiveRight = false;
+            _hasPrevSafeKick = false;
             ClearContactClamp();
         }
 
@@ -702,13 +712,11 @@ namespace Steelbond.Combat
             _hasContactClamp = true;
             _contactClampIsLeftArm = isLeftArm;
             _contactClampGloveWorld = stoppedGloveCenterWorld;
-            _contactClampReleaseBlend = 1f;
         }
 
         public void ClearContactClamp()
         {
             _hasContactClamp = false;
-            _contactClampReleaseBlend = 0f;
         }
 
         public void TriggerTestSelfCollisionImpulse(bool leftArm = true)
@@ -1436,17 +1444,14 @@ namespace Steelbond.Combat
             // Solve Left Leg IK (always planted/stepping with hard floor lock)
             SolveTwoBoneLegIK(ref _leftLegChain, leftTargetWorld, leftKneePoleWorld, leftFootPivotYaw, leftLift <= 0.008f);
 
-            // Solve Right Leg (FK during Kicks, Two-Bone Ground-Locked IK during all punches/guard/walk/crouch!)
+            // Solve Right Leg (8-substep swept OBB blocking during ALL 4 Kicks; Two-Bone Ground-Locked IK otherwise!)
             if (isRightLegKicking)
             {
-                ApplyJointRotation(rigRefs.RightHip, rHipFk, tCore);
-                ApplyJointRotation(rigRefs.RightThigh, rThighFk, tCore);
-                ApplyJointRotation(rigRefs.RightKnee, rKneeFk, tCore);
-                ApplyJointRotation(rigRefs.RightShin, rShinFk, tCore);
-                ApplyJointRotation(rigRefs.RightFoot, rFootFk, tCore);
+                SolveRightLegKickWithSweptObbBlocking(dt, attackPhase, attackProgress01, rHipFk, rThighFk, rKneeFk, rShinFk, rFootFk, tCore);
             }
             else
             {
+                _hasPrevSafeKick = false;
                 SolveTwoBoneLegIK(ref _rightLegChain, rightTargetWorld, rightKneePoleWorld, rightFootPivotYaw, rightLift <= 0.008f);
             }
 
@@ -1461,6 +1466,121 @@ namespace Steelbond.Combat
             _hasLastLegSolve = true;
 
             EnforceHardZeroFloorClamp(rootY, isRightLegKicking, leftTargetWorld, leftKneePoleWorld, leftFootPivotYaw, rightTargetWorld, rightKneePoleWorld, rightFootPivotYaw);
+        }
+
+        /// <summary>
+        /// Wave 17 8-Substep Monotonic Front-Side Swept OBB Blocking for ALL 4 Kicks
+        /// (LowLegKick, FrontPushKick, RoundhouseKick, KneeStrike): sweeps RightThigh + RightShinBoot + RightBoot
+        /// outer-armor OBBs against ALL 18 opponent outer-armor OBBs, hard-locking at the last safe substep on contact!
+        /// </summary>
+        private void SolveRightLegKickWithSweptObbBlocking(
+            float dt,
+            AttackMotionPhase attackPhase,
+            float attackProgress01,
+            Vector3 rHipFk, Vector3 rThighFk, Vector3 rKneeFk, Vector3 rShinFk, Vector3 rFootFk,
+            float tCore)
+        {
+            ApplyJointRotation(rigRefs.RightThigh, rThighFk, tCore);
+            ApplyJointRotation(rigRefs.RightShin, rShinFk, tCore);
+
+            if (_matchPhase != GameMatchPhase.Fighting || _opponentSolidHull == null || _ownSolidHull == null)
+            {
+                ApplyJointRotation(rigRefs.RightHip, rHipFk, tCore);
+                ApplyJointRotation(rigRefs.RightKnee, rKneeFk, tCore);
+                ApplyJointRotation(rigRefs.RightFoot, rFootFk, tCore);
+                return;
+            }
+
+            Vector3 curHip = _currentEulerOffsets.TryGetValue(rigRefs.RightHip, out var ch) ? ch : Vector3.zero;
+            Vector3 curKnee = _currentEulerOffsets.TryGetValue(rigRefs.RightKnee, out var ck) ? ck : Vector3.zero;
+            Vector3 curFoot = _currentEulerOffsets.TryGetValue(rigRefs.RightFoot, out var cf) ? cf : Vector3.zero;
+
+            if (!_hasPrevSafeKick)
+            {
+                _prevSafeKickHip = curHip;
+                _prevSafeKickKnee = curKnee;
+                _prevSafeKickFoot = curFoot;
+                _hasPrevSafeKick = true;
+            }
+
+            Vector3 desiredHip = Vector3.Lerp(curHip, rHipFk, tCore);
+            Vector3 desiredKnee = Vector3.Lerp(curKnee, rKneeFk, tCore);
+            Vector3 desiredFoot = Vector3.Lerp(curFoot, rFootFk, tCore);
+
+            // If kick already contacted opponent outer armor: hold 55ms surface compression, then smoothly recoil straight back!
+            if (_strikePhysicallyBlocked && _strikeBlockedIsKick)
+            {
+                if (attackPhase == AttackMotionPhase.Recoil)
+                {
+                    float recoilT = Mathf.SmoothStep(0f, 1f, attackProgress01);
+                    SetLegKickAnglesImmediate(
+                        Vector3.Lerp(_lockedKickHip, Vector3.zero, recoilT),
+                        Vector3.Lerp(_lockedKickKnee, new Vector3(20f, 0f, 0f), recoilT),
+                        Vector3.Lerp(_lockedKickFoot, Vector3.zero, recoilT));
+                }
+                else
+                {
+                    if (_strikeBlockCompressionTimer > 0f) _strikeBlockCompressionTimer -= dt;
+                    SetLegKickAnglesImmediate(_lockedKickHip, _lockedKickKnee, _lockedKickFoot);
+                }
+                return;
+            }
+
+            if (attackPhase == AttackMotionPhase.Active)
+            {
+                _opponentSolidHull.UpdateWorldObbs();
+                Vector3 lastSafeHip = _prevSafeKickHip;
+                Vector3 lastSafeKnee = _prevSafeKickKnee;
+                Vector3 lastSafeFoot = _prevSafeKickFoot;
+
+                const int substeps = 8;
+                for (int s = 1; s <= substeps; s++)
+                {
+                    float t = s / (float)substeps;
+                    Vector3 testHip = Vector3.Lerp(_prevSafeKickHip, desiredHip, t);
+                    Vector3 testKnee = Vector3.Lerp(_prevSafeKickKnee, desiredKnee, t);
+                    Vector3 testFoot = Vector3.Lerp(_prevSafeKickFoot, desiredFoot, t);
+                    SetLegKickAnglesImmediate(testHip, testKnee, testFoot);
+
+                    if (RobotSolidCollisionSolver.TestRightLegObbsAgainstHull(
+                        _ownSolidHull, _opponentSolidHull,
+                        out Vector3 contactPt, out Vector3 contactNormal,
+                        out BodyPartId hitPart, out SolidHullRegion hitRegion, out _))
+                    {
+                        // HARD-LOCK AT LAST NON-PENETRATING FRONT-SIDE SUBSTEP (impossible to pass through opponent!)
+                        SetLegKickAnglesImmediate(lastSafeHip, lastSafeKnee, lastSafeFoot);
+                        _lockedKickHip = lastSafeHip;
+                        _lockedKickKnee = lastSafeKnee;
+                        _lockedKickFoot = lastSafeFoot;
+                        _strikePhysicallyBlocked = true;
+                        _strikeBlockedIsKick = true;
+                        _strikeBlockCompressionTimer = 0.055f;
+                        _ownerFighter?.NotifySolidHullStrikeContact(hitPart, hitRegion, contactPt, contactNormal, 0.14f);
+                        return;
+                    }
+
+                    lastSafeHip = testHip;
+                    lastSafeKnee = testKnee;
+                    lastSafeFoot = testFoot;
+                }
+
+                _prevSafeKickHip = lastSafeHip;
+                _prevSafeKickKnee = lastSafeKnee;
+                _prevSafeKickFoot = lastSafeFoot;
+                return;
+            }
+
+            SetLegKickAnglesImmediate(desiredHip, desiredKnee, desiredFoot);
+            _prevSafeKickHip = desiredHip;
+            _prevSafeKickKnee = desiredKnee;
+            _prevSafeKickFoot = desiredFoot;
+        }
+
+        private void SetLegKickAnglesImmediate(Vector3 hipEuler, Vector3 kneeEuler, Vector3 footEuler)
+        {
+            ApplyJointRotation(rigRefs.RightHip, hipEuler, 1f);
+            ApplyJointRotation(rigRefs.RightKnee, kneeEuler, 1f);
+            ApplyJointRotation(rigRefs.RightFoot, footEuler, 1f);
         }
 
         private void SolveTwoBoneLegIK(
@@ -1696,6 +1816,10 @@ namespace Steelbond.Combat
             Vector3 desiredRightHandLocal = Vector3.Lerp(hRightHand, gRightHand, hangarToBoxingBlend);
             Vector3 desiredRightPoleLocal = Vector3.Lerp(hRightPole, gRightPole, hangarToBoxingBlend);
 
+            // Capture clean non-penetrating ready guard world targets for post-block smooth recoil!
+            Vector3 readyGuardLeftWorld = chest.TransformPoint(desiredLeftHandLocal);
+            Vector3 readyGuardRightWorld = chest.TransformPoint(desiredRightHandLocal);
+
             float leftPronationDeg = -18f;
             float rightPronationDeg = 18f;
 
@@ -1834,29 +1958,31 @@ namespace Steelbond.Combat
                 rightHandWorld = BlendAndConvertTarget(chest, ref _rightArmSpring, targetR, poleR, rightInstantStrike ? 120f : 24f, dt, out rightPoleWorld);
             }
 
-            // Apply Contact Surface Clamp when glove hits opponent during Hit-Hold / early Recoil
+            // Wave 17 Post-Contact Compression Hold & Clean Guard Recoil:
+            // Once a punch physically contacts opponent outer armor, hold strictly on the front surface during
+            // HitHold and smoothly recoil straight back to ready guard (NEVER re-extending toward deep apexWorld!).
             if (_hasContactClamp)
             {
                 if (attackPhase == AttackMotionPhase.Recoil)
                 {
-                    _contactClampReleaseBlend = Mathf.Clamp01(1f - attackProgress01 * 2.2f);
-                    if (_contactClampReleaseBlend <= 0.01f) _hasContactClamp = false;
+                    float recoilT = Mathf.SmoothStep(0f, 1f, attackProgress01);
+                    if (_contactClampIsLeftArm)
+                        leftHandWorld = Vector3.Lerp(_contactClampGloveWorld, readyGuardLeftWorld, recoilT);
+                    else
+                        rightHandWorld = Vector3.Lerp(_contactClampGloveWorld, readyGuardRightWorld, recoilT);
+
+                    if (attackProgress01 >= 0.98f) _hasContactClamp = false;
                 }
                 else if (attackPhase == AttackMotionPhase.HitHold || attackPhase == AttackMotionPhase.Active)
                 {
-                    _contactClampReleaseBlend = 1f;
+                    if (_contactClampIsLeftArm)
+                        leftHandWorld = _contactClampGloveWorld;
+                    else
+                        rightHandWorld = _contactClampGloveWorld;
                 }
                 else
                 {
                     _hasContactClamp = false;
-                }
-
-                if (_hasContactClamp)
-                {
-                    if (_contactClampIsLeftArm)
-                        leftHandWorld = Vector3.Lerp(leftHandWorld, _contactClampGloveWorld, _contactClampReleaseBlend);
-                    else
-                        rightHandWorld = Vector3.Lerp(rightHandWorld, _contactClampGloveWorld, _contactClampReleaseBlend);
                 }
             }
 
@@ -2278,25 +2404,20 @@ namespace Steelbond.Combat
             Vector3 solvedTargetWorld = targetGloveWorld + springWorldOffset;
             Vector3 solvedPoleWorld = poleWorld + springWorldOffset * 0.65f;
 
-            // 2. First pass Two-Bone Analytic IK solve
+            // 2. Wave 17 8-Substep Monotonic Front-Side Swept OBB Blocking for ALL 7 Punches!
+            //    Sweeps from previous-frame verified safe hand position -> desired target in 8 micro-steps,
+            //    testing Glove + Forearm + UpperArm exact outer-armor OBBs against ALL 18 opponent OBBs via 3D SAT!
+            //    Hard-locks at the LAST NON-PENETRATING FRONT-SIDE SUBSTEP (zero tunneling, zero back-side pop-through!).
             Vector3 finalHandWorld = solvedTargetWorld;
             Vector3 finalPoleWorld = solvedPoleWorld;
-            SolveTwoBoneArmIK(ref arm, finalHandWorld, finalPoleWorld, pronationDeg, out float elbowAngleDeg);
+            float elbowAngleDeg = 90f;
 
-            // 2B. Wave 16 Continuous Swept Strike Hard-Stop against Opponent's 13 Outer-Armor Hull Capsules!
-            //     Guarantees a punching fist/forearm hard-stops flush on the opponent's outermost clearcoat armor
-            //     and triggers physical impulse transfer + compression hold (NEVER passing through the opponent!).
-            if (isActiveStrikeSwing && _matchPhase == GameMatchPhase.Fighting && _opponentSolidHull != null)
+            if (isActiveStrikeSwing && _matchPhase == GameMatchPhase.Fighting && _opponentSolidHull != null && _ownSolidHull != null)
             {
-                _opponentSolidHull.UpdateWorldCapsules();
-                Vector3 currGlove = arm.GloveVolume != null ? arm.GloveVolume.WorldCenter : arm.Fist.TransformPoint(arm.GloveLocalCenter);
-                Vector3 currElbow = arm.Elbow.position;
-                float outerGloveRadius = (_ownSolidHull != null && _ownSolidHull.TryGetWorldCapsule(
-                    isLeft ? SolidHullRegion.LeftForearmGlove : SolidHullRegion.RightForearmGlove, out var ownArmCap))
-                    ? ownArmCap.Radius
-                    : (arm.GloveRadius + RobotSolidBodyHull.ArmorSkinPadding);
+                _opponentSolidHull.UpdateWorldObbs();
+                float gloveRadius = arm.GloveVolume != null ? arm.GloveVolume.WorldRadius : arm.GloveRadius;
 
-                if (_strikePhysicallyBlocked && _strikeBlockedIsLeftArm == isLeft)
+                if (_strikePhysicallyBlocked && !_strikeBlockedIsKick && _strikeBlockedIsLeftArm == isLeft)
                 {
                     if (_strikeBlockCompressionTimer > 0f)
                     {
@@ -2304,48 +2425,70 @@ namespace Steelbond.Combat
                     }
                     else
                     {
-                        // Gentle outward rebound once 45ms compression hold finishes
-                        _contactClampGloveWorld -= transform.forward * (1.2f * dt);
+                        // Smooth elastic rebound backward off steel once 55ms surface compression finishes
+                        _contactClampGloveWorld -= transform.forward * (1.35f * dt);
                     }
                     finalHandWorld = _contactClampGloveWorld;
                     SolveTwoBoneArmIK(ref arm, finalHandWorld, finalPoleWorld, pronationDeg, out elbowAngleDeg);
                 }
                 else
                 {
-                    Vector3 prevElbow = isLeft ? (_hasPrevActiveLeft ? _prevActiveElbowWorldLeft : currElbow) : (_hasPrevActiveRight ? _prevActiveElbowWorldRight : currElbow);
-                    Vector3 prevGlove = isLeft ? (_hasPrevActiveLeft ? _prevActiveGloveWorldLeft : currGlove - transform.forward * 0.08f) : (_hasPrevActiveRight ? _prevActiveGloveWorldRight : currGlove - transform.forward * 0.08f);
+                    Vector3 prevSafeHand = isLeft
+                        ? (_hasPrevSafeLeft ? _prevSafeHandWorldLeft : (arm.GloveVolume != null ? arm.GloveVolume.WorldCenter : arm.Fist.TransformPoint(arm.GloveLocalCenter)))
+                        : (_hasPrevSafeRight ? _prevSafeHandWorldRight : (arm.GloveVolume != null ? arm.GloveVolume.WorldCenter : arm.Fist.TransformPoint(arm.GloveLocalCenter)));
+                    Vector3 prevSafePole = isLeft
+                        ? (_hasPrevSafeLeft ? _prevSafePoleWorldLeft : solvedPoleWorld)
+                        : (_hasPrevSafeRight ? _prevSafePoleWorldRight : solvedPoleWorld);
 
-                    if (RobotSolidCollisionSolver.SweepCapsuleAgainstHull(
-                        prevElbow, prevGlove, currElbow, currGlove, outerGloveRadius, _opponentSolidHull, -transform.forward,
-                        out Vector3 hardStopShift, out Vector3 contactPt, out Vector3 contactNormal,
-                        out BodyPartId hitPart, out SolidHullRegion hitRegion))
+                    Vector3 lastSafeHand = prevSafeHand;
+                    Vector3 lastSafePole = prevSafePole;
+                    bool hitDuringSweep = false;
+
+                    const int substeps = 8;
+                    for (int s = 1; s <= substeps; s++)
                     {
-                        finalHandWorld = currGlove + hardStopShift;
-                        finalPoleWorld = solvedPoleWorld + hardStopShift * 0.65f;
-                        LockStrikeHardStop(isLeft, finalHandWorld, 0.045f);
-                        SolveTwoBoneArmIK(ref arm, finalHandWorld, finalPoleWorld, pronationDeg, out elbowAngleDeg);
-                        _ownerFighter?.NotifySolidHullStrikeContact(hitPart, hitRegion, contactPt, contactNormal, outerGloveRadius);
-                    }
-                }
+                        float t = s / (float)substeps;
+                        Vector3 testHand = Vector3.Lerp(prevSafeHand, solvedTargetWorld, t);
+                        Vector3 testPole = Vector3.Lerp(prevSafePole, solvedPoleWorld, t);
+                        SolveTwoBoneArmIK(ref arm, testHand, testPole, pronationDeg, out elbowAngleDeg);
 
-                Vector3 postGlove = arm.GloveVolume != null ? arm.GloveVolume.WorldCenter : arm.Fist.TransformPoint(arm.GloveLocalCenter);
-                if (isLeft)
-                {
-                    _prevActiveElbowWorldLeft = arm.Elbow.position;
-                    _prevActiveGloveWorldLeft = postGlove;
-                    _hasPrevActiveLeft = true;
-                }
-                else
-                {
-                    _prevActiveElbowWorldRight = arm.Elbow.position;
-                    _prevActiveGloveWorldRight = postGlove;
-                    _hasPrevActiveRight = true;
+                        if (RobotSolidCollisionSolver.TestArmObbsAgainstHull(
+                            _ownSolidHull, isLeft, _opponentSolidHull,
+                            out Vector3 contactPt, out Vector3 contactNormal,
+                            out BodyPartId hitPart, out SolidHullRegion hitRegion, out float penDepth))
+                        {
+                            // HARD-LOCK AT LAST NON-PENETRATING FRONT-SIDE SUBSTEP!
+                            // If already touching at substep 1 (ultra-close start), nudge strictly backward along front normal!
+                            if (s == 1)
+                            {
+                                Vector3 awayFromOpp = -transform.forward;
+                                Vector3 safePushDir = Vector3.Dot(contactNormal, awayFromOpp) > 0.1f ? contactNormal : awayFromOpp;
+                                lastSafeHand = prevSafeHand + safePushDir * (penDepth + 0.006f);
+                            }
+
+                            finalHandWorld = lastSafeHand;
+                            finalPoleWorld = lastSafePole;
+                            LockStrikeHardStop(isLeft, finalHandWorld, 0.055f);
+                            SolveTwoBoneArmIK(ref arm, finalHandWorld, finalPoleWorld, pronationDeg, out elbowAngleDeg);
+                            _ownerFighter?.NotifySolidHullStrikeContact(hitPart, hitRegion, contactPt, contactNormal, gloveRadius);
+                            hitDuringSweep = true;
+                            break;
+                        }
+
+                        lastSafeHand = testHand;
+                        lastSafePole = testPole;
+                    }
+
+                    if (!hitDuringSweep)
+                    {
+                        finalHandWorld = lastSafeHand;
+                        finalPoleWorld = lastSafePole;
+                    }
                 }
             }
             else
             {
-                if (isLeft) _hasPrevActiveLeft = false;
-                else _hasPrevActiveRight = false;
+                SolveTwoBoneArmIK(ref arm, finalHandWorld, finalPoleWorld, pronationDeg, out elbowAngleDeg);
             }
 
             // 3. Test OWN SelfCollisionCapsules (arm-body self-collision + bounce!)
@@ -2401,18 +2544,24 @@ namespace Steelbond.Combat
                 }
             }
 
-            // Cache final arm solve so RobotSolidCollisionSolver's 4-pass post-IK solver can re-project cleanly!
+            // Cache final arm solve & verified safe hand/pole for next frame's 8-substep sweep & post-IK solver!
             if (isLeft)
             {
                 _lastSolvedHandWorldLeft = finalHandWorld;
                 _lastSolvedPoleWorldLeft = finalPoleWorld;
                 _lastPronationLeft = pronationDeg;
+                _prevSafeHandWorldLeft = finalHandWorld;
+                _prevSafePoleWorldLeft = finalPoleWorld;
+                _hasPrevSafeLeft = true;
             }
             else
             {
                 _lastSolvedHandWorldRight = finalHandWorld;
                 _lastSolvedPoleWorldRight = finalPoleWorld;
                 _lastPronationRight = pronationDeg;
+                _prevSafeHandWorldRight = finalHandWorld;
+                _prevSafePoleWorldRight = finalPoleWorld;
+                _hasPrevSafeRight = true;
             }
 
             spring.LastElbowAngleDeg = elbowAngleDeg;

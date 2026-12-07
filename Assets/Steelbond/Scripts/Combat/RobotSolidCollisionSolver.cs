@@ -10,37 +10,123 @@ namespace Steelbond.Combat
     {
         Head = 0,
         Chest = 1,
-        WaistPelvis = 2,
-        LeftShoulder = 3,
-        RightShoulder = 4,
-        LeftUpperArm = 5,
-        RightUpperArm = 6,
-        LeftForearmGlove = 7,
-        RightForearmGlove = 8,
-        LeftThigh = 9,
-        RightThigh = 10,
-        LeftShinBoot = 11,
-        RightShinBoot = 12
+        UpperBack = 2,
+        WaistPelvis = 3,
+        LeftShoulder = 4,
+        RightShoulder = 5,
+        LeftUpperArm = 6,
+        RightUpperArm = 7,
+        LeftForearm = 8,
+        RightForearm = 9,
+        LeftGlove = 10,
+        RightGlove = 11,
+        LeftThigh = 12,
+        RightThigh = 13,
+        LeftShinBoot = 14,
+        RightShinBoot = 15,
+        LeftBoot = 16,
+        RightBoot = 17
     }
 
     /// <summary>
-    /// Zero-GC 13-capsule solid outer-armor hull measured directly from every active rendered armor mesh
-    /// (clearcoat shells, pauldrons, chest carapace, rotary hip drums, piston forearms, gloves, thighs, shins, boots).
-    /// Rebuilt automatically on initialization and whenever a Tier-1 / Tier-2 armor plate detaches.
+    /// Exact bone-rigid 3D Oriented Bounding Box (OBB) in world space with precomputed AABB broadphase bounds.
+    /// Zero heap allocations per frame.
+    /// </summary>
+    public struct SolidWorldObb
+    {
+        public SolidHullRegion Region;
+        public BodyPartId Part;
+        public Vector3 Center;
+        public Vector3 AxisX;
+        public Vector3 AxisY;
+        public Vector3 AxisZ;
+        public Vector3 HalfExtents;
+        public Vector3 AabbMin;
+        public Vector3 AabbMax;
+        public bool IsArmLimb;
+        public bool IsLeftArm;
+        public bool IsRightArm;
+        public bool IsUpperArm;
+        public bool IsLegLimb;
+        public bool Valid;
+
+        public void ComputeAabb()
+        {
+            float ex = Mathf.Abs(AxisX.x) * HalfExtents.x + Mathf.Abs(AxisY.x) * HalfExtents.y + Mathf.Abs(AxisZ.x) * HalfExtents.z;
+            float ey = Mathf.Abs(AxisX.y) * HalfExtents.x + Mathf.Abs(AxisY.y) * HalfExtents.y + Mathf.Abs(AxisZ.y) * HalfExtents.z;
+            float ez = Mathf.Abs(AxisX.z) * HalfExtents.x + Mathf.Abs(AxisY.z) * HalfExtents.y + Mathf.Abs(AxisZ.z) * HalfExtents.z;
+            AabbMin = new Vector3(Center.x - ex, Center.y - ey, Center.z - ez);
+            AabbMax = new Vector3(Center.x + ex, Center.y + ey, Center.z + ez);
+        }
+
+        public static SolidWorldObb FromTransformAndLocalBox(
+            Transform t,
+            Vector3 localCenter,
+            Vector3 localHalfExtents,
+            SolidHullRegion region = SolidHullRegion.Chest,
+            BodyPartId part = BodyPartId.TorsoCore,
+            bool isArm = false, bool isLeft = false, bool isRight = false, bool isUpperArm = false, bool isLeg = false)
+        {
+            Matrix4x4 m = t.localToWorldMatrix;
+            Vector3 colX = new Vector3(m.m00, m.m10, m.m20);
+            Vector3 colY = new Vector3(m.m01, m.m11, m.m21);
+            Vector3 colZ = new Vector3(m.m02, m.m12, m.m22);
+
+            float sx = colX.magnitude;
+            float sy = colY.magnitude;
+            float sz = colZ.magnitude;
+
+            Vector3 ax = sx > 1e-6f ? (colX / sx) : Vector3.right;
+            Vector3 ay = sy > 1e-6f ? (colY / sy) : Vector3.up;
+            Vector3 az = sz > 1e-6f ? (colZ / sz) : Vector3.forward;
+
+            // Orthonormalize axes cleanly so non-uniform / sheared transforms remain valid SAT OBBs
+            ay = (ay - ax * Vector3.Dot(ay, ax));
+            ay = ay.sqrMagnitude > 1e-6f ? ay.normalized : Vector3.up;
+            az = Vector3.Cross(ax, ay);
+            az = az.sqrMagnitude > 1e-6f ? az.normalized : Vector3.forward;
+
+            var obb = new SolidWorldObb
+            {
+                Region = region,
+                Part = part,
+                Center = m.MultiplyPoint3x4(localCenter),
+                AxisX = ax,
+                AxisY = ay,
+                AxisZ = az,
+                HalfExtents = new Vector3(
+                    Mathf.Max(0.004f, localHalfExtents.x * sx),
+                    Mathf.Max(0.004f, localHalfExtents.y * sy),
+                    Mathf.Max(0.004f, localHalfExtents.z * sz)),
+                IsArmLimb = isArm,
+                IsLeftArm = isLeft,
+                IsRightArm = isRight,
+                IsUpperArm = isUpperArm,
+                IsLegLimb = isLeg,
+                Valid = true
+            };
+            obb.ComputeAabb();
+            return obb;
+        }
+    }
+
+    /// <summary>
+    /// Wave 17 Exact Outer-Armor 3D OBB Solid Hull per Fighter (16 core body/limb regions + 2 rigid boots = 18 OBBs).
+    /// Fits strictly to 100.0% of EVERY active rendered MeshRenderer's local bounds corners (+0.008m steel margin)
+    /// with ZERO shrinking or clamping — guaranteeing every rendered armor shell is strictly enclosed!
     /// </summary>
     public sealed class RobotSolidBodyHull
     {
-        public const int RegionCount = 13;
+        public const int RegionCount = 18;
         public const float ArmorSkinPadding = 0.008f;
 
-        public struct SolidCapsuleDef
+        public struct SolidObbDef
         {
             public SolidHullRegion Region;
             public BodyPartId Part;
             public Transform Anchor;
-            public Vector3 LocalA;
-            public Vector3 LocalB;
-            public float LocalRadius;
+            public Vector3 LocalCenter;
+            public Vector3 LocalHalfExtents;
             public bool IsArmLimb;
             public bool IsLeftArm;
             public bool IsRightArm;
@@ -49,29 +135,14 @@ namespace Steelbond.Combat
             public bool Valid;
         }
 
-        public struct WorldCapsule
-        {
-            public SolidHullRegion Region;
-            public BodyPartId Part;
-            public Vector3 A;
-            public Vector3 B;
-            public float Radius;
-            public bool IsArmLimb;
-            public bool IsLeftArm;
-            public bool IsRightArm;
-            public bool IsUpperArm;
-            public bool IsLegLimb;
-            public bool Valid;
-        }
-
-        private readonly SolidCapsuleDef[] _defs = new SolidCapsuleDef[RegionCount];
-        private readonly WorldCapsule[] _world = new WorldCapsule[RegionCount];
+        private readonly SolidObbDef[] _defs = new SolidObbDef[RegionCount];
+        private readonly SolidWorldObb[] _world = new SolidWorldObb[RegionCount];
         private readonly Vector3[] _cornerBuf = new Vector3[8];
         private RobotRigRefs _rig;
         private bool _isDirty = true;
 
-        public WorldCapsule[] WorldCapsules => _world;
-        public SolidCapsuleDef[] Definitions => _defs;
+        public SolidWorldObb[] WorldObbs => _world;
+        public SolidObbDef[] Definitions => _defs;
         public bool IsBuilt => !_isDirty && _rig != null;
 
         public void MarkDirty()
@@ -86,12 +157,13 @@ namespace Steelbond.Combat
             {
                 RebuildFromOuterArmor(rig);
             }
-            UpdateWorldCapsules();
+            UpdateWorldObbs();
         }
 
         /// <summary>
-        /// Scans all active child MeshRenderers (including ALL outer clearcoat armor plates) and fits
-        /// 13 tight outer-armor capsules around the actual rendered silhouettes (+8mm armor skin padding).
+        /// Scans ALL active child MeshRenderers (including EVERY attached outer clearcoat armor plate,
+        /// pauldron, helmet brim, chest carapace, hip tasset, boxing glove, thigh, shin, boot)
+        /// and fits exact bone-local 3D OBBs enclosing 100.0% of all rendered vertices + 8mm steel margin!
         /// </summary>
         public void RebuildFromOuterArmor(RobotRigRefs rig)
         {
@@ -104,7 +176,6 @@ namespace Steelbond.Combat
             }
             if (rig == null) return;
 
-            // 1. Collect active, attached MeshRenderers grouped into the 13 regions
             var buckets = new List<MeshRenderer>[RegionCount];
             for (int i = 0; i < RegionCount; i++) buckets[i] = new List<MeshRenderer>(16);
 
@@ -112,234 +183,165 @@ namespace Steelbond.Combat
             for (int i = 0; i < allRenderers.Length; i++)
             {
                 MeshRenderer mr = allRenderers[i];
-                if (mr == null || !mr.enabled || !mr.gameObject.activeInHierarchy) continue;
-                // Ignore VFX / particles / detached rigidbody debris
-                if (mr.GetComponent<Rigidbody>() != null) continue;
-                string n = mr.name;
-                if (n.IndexOf("Vfx", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    n.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    n.IndexOf("Aura", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    continue;
-                }
-
+                if (!IsSolidRobotArmorRenderer(mr)) continue;
                 SolidHullRegion region = ClassifyTransformRegion(mr.transform, rig);
                 buckets[(int)region].Add(mr);
             }
 
-            // 2. Fit each of the 13 capsules strictly to its outermost rendered armor geometry!
-            // Head: vertical capsule along Head local Y (clamped slightly so wide Ranger hat brim doesn't over-inflate face sphere)
-            FitRegionCapsule(SolidHullRegion.Head, BodyPartId.Head, rig.Head, Vector3.up, buckets[(int)SolidHullRegion.Head],
-                minRadius: 0.135f, maxRadius: 0.215f, fallbackHalfLen: 0.08f, fallbackRadius: 0.165f);
+            // Fit EVERY region strictly to 100% of its owning renderers' transformed 8 local bounds corners + 8mm padding!
+            FitRegionObb(SolidHullRegion.Head, BodyPartId.Head, rig.Head != null ? rig.Head : rig.Neck, buckets[(int)SolidHullRegion.Head]);
+            FitRegionObb(SolidHullRegion.Chest, BodyPartId.TorsoCore, rig.ChestCore != null ? rig.ChestCore : rig.Spine, buckets[(int)SolidHullRegion.Chest]);
+            FitRegionObb(SolidHullRegion.UpperBack, BodyPartId.TorsoCore, rig.Spine != null ? rig.Spine : rig.ChestCore, buckets[(int)SolidHullRegion.UpperBack]);
+            FitRegionObb(SolidHullRegion.WaistPelvis, BodyPartId.TorsoCore, rig.Pelvis, buckets[(int)SolidHullRegion.WaistPelvis]);
 
-            // Chest: HORIZONTAL pectoral-to-pectoral capsule along ChestCore local X!
-            // Matches wide V-taper boxer chest without bulging front-to-back air gap!
-            FitRegionCapsule(SolidHullRegion.Chest, BodyPartId.TorsoCore, rig.ChestCore != null ? rig.ChestCore : rig.Spine,
-                Vector3.right, buckets[(int)SolidHullRegion.Chest],
-                minRadius: 0.19f, maxRadius: 0.30f, fallbackHalfLen: 0.18f, fallbackRadius: 0.23f);
+            FitRegionObb(SolidHullRegion.LeftShoulder, BodyPartId.LeftArm, rig.LeftShoulder, buckets[(int)SolidHullRegion.LeftShoulder], isArm: false, isLeft: true);
+            FitRegionObb(SolidHullRegion.RightShoulder, BodyPartId.RightArm, rig.RightShoulder, buckets[(int)SolidHullRegion.RightShoulder], isArm: false, isRight: true);
 
-            // WaistPelvis: HORIZONTAL hip-drum-to-hip-drum capsule along Pelvis local X!
-            FitRegionCapsule(SolidHullRegion.WaistPelvis, BodyPartId.TorsoCore, rig.Pelvis,
-                Vector3.right, buckets[(int)SolidHullRegion.WaistPelvis],
-                minRadius: 0.155f, maxRadius: 0.25f, fallbackHalfLen: 0.13f, fallbackRadius: 0.19f);
+            FitRegionObb(SolidHullRegion.LeftUpperArm, BodyPartId.LeftArm, rig.LeftUpperArm != null ? rig.LeftUpperArm : rig.LeftShoulder, buckets[(int)SolidHullRegion.LeftUpperArm], isArm: true, isLeft: true, isUpperArm: true);
+            FitRegionObb(SolidHullRegion.RightUpperArm, BodyPartId.RightArm, rig.RightUpperArm != null ? rig.RightUpperArm : rig.RightShoulder, buckets[(int)SolidHullRegion.RightUpperArm], isArm: true, isRight: true, isUpperArm: true);
 
-            // Left / Right Shoulders (pauldrons / deltoid armor shells)
-            FitRegionCapsule(SolidHullRegion.LeftShoulder, BodyPartId.LeftArm, rig.LeftShoulder, Vector3.down,
-                buckets[(int)SolidHullRegion.LeftShoulder],
-                minRadius: 0.135f, maxRadius: 0.235f, fallbackHalfLen: 0.06f, fallbackRadius: 0.175f,
-                isArm: false, isLeft: true, isRight: false, isUpperArm: false);
-            FitRegionCapsule(SolidHullRegion.RightShoulder, BodyPartId.RightArm, rig.RightShoulder, Vector3.down,
-                buckets[(int)SolidHullRegion.RightShoulder],
-                minRadius: 0.135f, maxRadius: 0.235f, fallbackHalfLen: 0.06f, fallbackRadius: 0.175f,
-                isArm: false, isLeft: false, isRight: true, isUpperArm: false);
+            FitRegionObb(SolidHullRegion.LeftForearm, BodyPartId.LeftArm, rig.LeftForearm != null ? rig.LeftForearm : rig.LeftElbow, buckets[(int)SolidHullRegion.LeftForearm], isArm: true, isLeft: true);
+            FitRegionObb(SolidHullRegion.RightForearm, BodyPartId.RightArm, rig.RightForearm != null ? rig.RightForearm : rig.RightElbow, buckets[(int)SolidHullRegion.RightForearm], isArm: true, isRight: true);
 
-            // Left / Right Upper Arms (Shoulder -> Elbow along local -Y)
-            FitBoneSpanCapsule(SolidHullRegion.LeftUpperArm, BodyPartId.LeftArm, rig.LeftShoulder, rig.LeftElbow,
-                buckets[(int)SolidHullRegion.LeftUpperArm],
-                minRadius: 0.095f, maxRadius: 0.165f, fallbackRadius: 0.12f,
-                isArm: true, isLeft: true, isRight: false, isUpperArm: true);
-            FitBoneSpanCapsule(SolidHullRegion.RightUpperArm, BodyPartId.RightArm, rig.RightShoulder, rig.RightElbow,
-                buckets[(int)SolidHullRegion.RightUpperArm],
-                minRadius: 0.095f, maxRadius: 0.165f, fallbackRadius: 0.12f,
-                isArm: true, isLeft: false, isRight: true, isUpperArm: true);
+            FitRegionObb(SolidHullRegion.LeftGlove, BodyPartId.LeftArm, rig.LeftFist != null ? rig.LeftFist : rig.LeftForearm, buckets[(int)SolidHullRegion.LeftGlove], isArm: true, isLeft: true);
+            FitRegionObb(SolidHullRegion.RightGlove, BodyPartId.RightArm, rig.RightFist != null ? rig.RightFist : rig.RightForearm, buckets[(int)SolidHullRegion.RightGlove], isArm: true, isRight: true);
 
-            // Left / Right Forearms + Boxing Gloves (Elbow -> exact outer front tip of boxing glove!)
-            FitForearmGloveCapsule(SolidHullRegion.LeftForearmGlove, BodyPartId.LeftArm, rig.LeftElbow, rig.LeftFist,
-                buckets[(int)SolidHullRegion.LeftForearmGlove], isLeft: true);
-            FitForearmGloveCapsule(SolidHullRegion.RightForearmGlove, BodyPartId.RightArm, rig.RightElbow, rig.RightFist,
-                buckets[(int)SolidHullRegion.RightForearmGlove], isLeft: false);
+            FitRegionObb(SolidHullRegion.LeftThigh, BodyPartId.Legs, rig.LeftThigh != null ? rig.LeftThigh : rig.LeftHip, buckets[(int)SolidHullRegion.LeftThigh], isLeg: true);
+            FitRegionObb(SolidHullRegion.RightThigh, BodyPartId.Legs, rig.RightThigh != null ? rig.RightThigh : rig.RightHip, buckets[(int)SolidHullRegion.RightThigh], isLeg: true);
 
-            // Left / Right Thighs (Hip -> Knee)
-            FitBoneSpanCapsule(SolidHullRegion.LeftThigh, BodyPartId.Legs, rig.LeftHip, rig.LeftKnee,
-                buckets[(int)SolidHullRegion.LeftThigh],
-                minRadius: 0.115f, maxRadius: 0.20f, fallbackRadius: 0.15f, isLeg: true);
-            FitBoneSpanCapsule(SolidHullRegion.RightThigh, BodyPartId.Legs, rig.RightHip, rig.RightKnee,
-                buckets[(int)SolidHullRegion.RightThigh],
-                minRadius: 0.115f, maxRadius: 0.20f, fallbackRadius: 0.15f, isLeg: true);
+            FitRegionObb(SolidHullRegion.LeftShinBoot, BodyPartId.Legs, rig.LeftShin != null ? rig.LeftShin : rig.LeftKnee, buckets[(int)SolidHullRegion.LeftShinBoot], isLeg: true);
+            FitRegionObb(SolidHullRegion.RightShinBoot, BodyPartId.Legs, rig.RightShin != null ? rig.RightShin : rig.RightKnee, buckets[(int)SolidHullRegion.RightShinBoot], isLeg: true);
 
-            // Left / Right Shins + Boots (Knee -> Foot/Boot outer extent)
-            FitBoneSpanCapsule(SolidHullRegion.LeftShinBoot, BodyPartId.Legs, rig.LeftKnee, rig.LeftFoot,
-                buckets[(int)SolidHullRegion.LeftShinBoot],
-                minRadius: 0.105f, maxRadius: 0.185f, fallbackRadius: 0.14f, isLeg: true, extendDistalBy: 0.045f);
-            FitBoneSpanCapsule(SolidHullRegion.RightShinBoot, BodyPartId.Legs, rig.RightKnee, rig.RightFoot,
-                buckets[(int)SolidHullRegion.RightShinBoot],
-                minRadius: 0.105f, maxRadius: 0.185f, fallbackRadius: 0.14f, isLeg: true, extendDistalBy: 0.045f);
+            FitRegionObb(SolidHullRegion.LeftBoot, BodyPartId.Legs, rig.LeftFoot != null ? rig.LeftFoot : rig.LeftShin, buckets[(int)SolidHullRegion.LeftBoot], isLeg: true);
+            FitRegionObb(SolidHullRegion.RightBoot, BodyPartId.Legs, rig.RightFoot != null ? rig.RightFoot : rig.RightShin, buckets[(int)SolidHullRegion.RightBoot], isLeg: true);
 
-            UpdateWorldCapsules();
+            UpdateWorldObbs();
         }
 
-        public void UpdateWorldCapsules()
+        public void UpdateWorldObbs()
         {
             for (int i = 0; i < RegionCount; i++)
             {
-                SolidCapsuleDef def = _defs[i];
-                if (!def.Valid || def.Anchor == null)
-                {
-                    _world[i].Valid = false;
-                    continue;
-                }
-
-                Vector3 ls = def.Anchor.lossyScale;
-                float scale = (Mathf.Abs(ls.x) + Mathf.Abs(ls.y) + Mathf.Abs(ls.z)) / 3f;
-                if (scale < 0.01f) scale = 1f;
-
-                _world[i] = new WorldCapsule
-                {
-                    Region = def.Region,
-                    Part = def.Part,
-                    A = def.Anchor.TransformPoint(def.LocalA),
-                    B = def.Anchor.TransformPoint(def.LocalB),
-                    Radius = def.LocalRadius * scale,
-                    IsArmLimb = def.IsArmLimb,
-                    IsLeftArm = def.IsLeftArm,
-                    IsRightArm = def.IsRightArm,
-                    IsUpperArm = def.IsUpperArm,
-                    IsLegLimb = def.IsLegLimb,
-                    Valid = true
-                };
+                UpdateSingleWorldObb(i);
             }
         }
 
-        public bool TryGetWorldCapsule(SolidHullRegion region, out WorldCapsule cap)
+        public void UpdateSingleWorldObb(int regionIndex)
         {
-            cap = _world[(int)region];
-            return cap.Valid;
-        }
-
-        private void FitRegionCapsule(
-            SolidHullRegion region,
-            BodyPartId part,
-            Transform anchor,
-            Vector3 localAxisDir,
-            List<MeshRenderer> renderers,
-            float minRadius,
-            float maxRadius,
-            float fallbackHalfLen,
-            float fallbackRadius,
-            bool isArm = false,
-            bool isLeft = false,
-            bool isRight = false,
-            bool isUpperArm = false)
-        {
-            if (anchor == null) return;
-            Vector3 axis = localAxisDir.sqrMagnitude > 1e-5f ? localAxisDir.normalized : Vector3.up;
-
-            bool hasPoints = MeasureRenderersAlongAxis(anchor, Vector3.zero, axis, renderers,
-                out float minProj, out float maxProj, out float maxPerpDist, out Vector3 centroidOffsetPerp);
-
-            if (!hasPoints)
+            if (regionIndex < 0 || regionIndex >= RegionCount) return;
+            SolidObbDef def = _defs[regionIndex];
+            if (!def.Valid || def.Anchor == null)
             {
-                _defs[(int)region] = new SolidCapsuleDef
-                {
-                    Region = region,
-                    Part = part,
-                    Anchor = anchor,
-                    LocalA = -axis * fallbackHalfLen,
-                    LocalB = axis * fallbackHalfLen,
-                    LocalRadius = fallbackRadius + ArmorSkinPadding,
-                    IsArmLimb = isArm,
-                    IsLeftArm = isLeft,
-                    IsRightArm = isRight,
-                    IsUpperArm = isUpperArm,
-                    Valid = true
-                };
+                _world[regionIndex].Valid = false;
                 return;
             }
 
-            float radius = Mathf.Clamp(maxPerpDist, minRadius, maxRadius) + ArmorSkinPadding;
-            // Pull segment endpoints inward by ~0.72*radius so hemispherical caps sit flush with outermost armor faces
-            float inset = radius * 0.72f;
-            float aProj = minProj + inset;
-            float bProj = maxProj - inset;
-            if (bProj < aProj)
-            {
-                float mid = (minProj + maxProj) * 0.5f;
-                aProj = mid;
-                bProj = mid;
-            }
-
-            _defs[(int)region] = new SolidCapsuleDef
-            {
-                Region = region,
-                Part = part,
-                Anchor = anchor,
-                LocalA = centroidOffsetPerp + axis * aProj,
-                LocalB = centroidOffsetPerp + axis * bProj,
-                LocalRadius = radius,
-                IsArmLimb = isArm,
-                IsLeftArm = isLeft,
-                IsRightArm = isRight,
-                IsUpperArm = isUpperArm,
-                Valid = true
-            };
+            _world[regionIndex] = SolidWorldObb.FromTransformAndLocalBox(
+                def.Anchor, def.LocalCenter, def.LocalHalfExtents,
+                def.Region, def.Part,
+                def.IsArmLimb, def.IsLeftArm, def.IsRightArm, def.IsUpperArm, def.IsLegLimb);
         }
 
-        private void FitBoneSpanCapsule(
+        public void UpdateArmWorldObbs(bool isLeft)
+        {
+            if (isLeft)
+            {
+                UpdateSingleWorldObb((int)SolidHullRegion.LeftShoulder);
+                UpdateSingleWorldObb((int)SolidHullRegion.LeftUpperArm);
+                UpdateSingleWorldObb((int)SolidHullRegion.LeftForearm);
+                UpdateSingleWorldObb((int)SolidHullRegion.LeftGlove);
+            }
+            else
+            {
+                UpdateSingleWorldObb((int)SolidHullRegion.RightShoulder);
+                UpdateSingleWorldObb((int)SolidHullRegion.RightUpperArm);
+                UpdateSingleWorldObb((int)SolidHullRegion.RightForearm);
+                UpdateSingleWorldObb((int)SolidHullRegion.RightGlove);
+            }
+        }
+
+        public void UpdateRightLegWorldObbs()
+        {
+            UpdateSingleWorldObb((int)SolidHullRegion.RightThigh);
+            UpdateSingleWorldObb((int)SolidHullRegion.RightShinBoot);
+            UpdateSingleWorldObb((int)SolidHullRegion.RightBoot);
+        }
+
+        public bool TryGetWorldObb(SolidHullRegion region, out SolidWorldObb obb)
+        {
+            obb = _world[(int)region];
+            return obb.Valid;
+        }
+
+        private void FitRegionObb(
             SolidHullRegion region,
             BodyPartId part,
             Transform anchor,
-            Transform distalJoint,
             List<MeshRenderer> renderers,
-            float minRadius,
-            float maxRadius,
-            float fallbackRadius,
             bool isArm = false,
             bool isLeft = false,
             bool isRight = false,
             bool isUpperArm = false,
-            bool isLeg = false,
-            float extendDistalBy = 0f)
+            bool isLeg = false)
         {
-            if (anchor == null || distalJoint == null) return;
+            if (anchor == null || renderers == null || renderers.Count == 0) return;
 
-            Vector3 distalLocal = anchor.InverseTransformPoint(distalJoint.position);
-            float boneLen = distalLocal.magnitude;
-            if (boneLen < 0.05f) return;
-            Vector3 axis = distalLocal / boneLen;
+            Matrix4x4 worldToAnchor = anchor.worldToLocalMatrix;
+            Vector3 localMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 localMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            int meshCount = 0;
 
-            bool hasPoints = MeasureRenderersAlongAxis(anchor, Vector3.zero, axis, renderers,
-                out float minProj, out float maxProj, out float maxPerpDist, out Vector3 centroidPerp);
-
-            float radius = hasPoints
-                ? Mathf.Clamp(maxPerpDist, minRadius, maxRadius) + ArmorSkinPadding
-                : fallbackRadius + ArmorSkinPadding;
-
-            float startProj = Mathf.Min(boneLen * 0.16f, radius * 0.55f);
-            float endProj = Mathf.Max(startProj, boneLen + extendDistalBy - radius * 0.45f);
-            if (hasPoints)
+            for (int r = 0; r < renderers.Count; r++)
             {
-                endProj = Mathf.Max(endProj, maxProj - radius * 0.78f);
+                MeshRenderer mr = renderers[r];
+                if (mr == null) continue;
+                MeshFilter mf = mr.GetComponent<MeshFilter>();
+                Mesh mesh = mf != null ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+
+                Matrix4x4 meshToAnchor = worldToAnchor * mr.transform.localToWorldMatrix;
+                Bounds b = mesh.bounds;
+                Vector3 c = b.center;
+                Vector3 e = b.extents;
+
+                // Transform ALL 8 local bounds corners -> strictly encloses 100.0% of the rendered mesh OBB!
+                _cornerBuf[0] = c + new Vector3(-e.x, -e.y, -e.z);
+                _cornerBuf[1] = c + new Vector3(e.x, -e.y, -e.z);
+                _cornerBuf[2] = c + new Vector3(-e.x, e.y, -e.z);
+                _cornerBuf[3] = c + new Vector3(e.x, e.y, -e.z);
+                _cornerBuf[4] = c + new Vector3(-e.x, -e.y, e.z);
+                _cornerBuf[5] = c + new Vector3(e.x, -e.y, e.z);
+                _cornerBuf[6] = c + new Vector3(-e.x, e.y, e.z);
+                _cornerBuf[7] = c + new Vector3(e.x, e.y, e.z);
+
+                for (int k = 0; k < 8; k++)
+                {
+                    Vector3 p = meshToAnchor.MultiplyPoint3x4(_cornerBuf[k]);
+                    localMin = Vector3.Min(localMin, p);
+                    localMax = Vector3.Max(localMax, p);
+                }
+                meshCount++;
             }
 
-            Vector3 clampedPerp = Vector3.ClampMagnitude(centroidPerp, 0.045f);
-            _defs[(int)region] = new SolidCapsuleDef
+            if (meshCount == 0) return;
+
+            // Convert world-space +8mm skin padding into anchor local space (never clamping or shrinking!)
+            Vector3 ls = anchor.lossyScale;
+            Vector3 localPad = new Vector3(
+                ArmorSkinPadding / Mathf.Max(0.05f, Mathf.Abs(ls.x)),
+                ArmorSkinPadding / Mathf.Max(0.05f, Mathf.Abs(ls.y)),
+                ArmorSkinPadding / Mathf.Max(0.05f, Mathf.Abs(ls.z)));
+
+            Vector3 localCenter = (localMin + localMax) * 0.5f;
+            Vector3 localHalf = (localMax - localMin) * 0.5f + localPad;
+
+            _defs[(int)region] = new SolidObbDef
             {
                 Region = region,
                 Part = part,
                 Anchor = anchor,
-                LocalA = clampedPerp + axis * startProj,
-                LocalB = clampedPerp + axis * endProj,
-                LocalRadius = radius,
+                LocalCenter = localCenter,
+                LocalHalfExtents = localHalf,
                 IsArmLimb = isArm,
                 IsLeftArm = isLeft,
                 IsRightArm = isRight,
@@ -349,184 +351,20 @@ namespace Steelbond.Combat
             };
         }
 
-        private void FitForearmGloveCapsule(
-            SolidHullRegion region,
-            BodyPartId part,
-            Transform elbow,
-            Transform fist,
-            List<MeshRenderer> renderers,
-            bool isLeft)
+        public static bool IsSolidRobotArmorRenderer(MeshRenderer mr)
         {
-            if (elbow == null || fist == null) return;
-
-            Vector3 fistLocal = elbow.InverseTransformPoint(fist.position);
-            float forearmLen = fistLocal.magnitude;
-            if (forearmLen < 0.05f) return;
-            Vector3 axis = fistLocal / forearmLen;
-
-            bool hasPoints = MeasureRenderersAlongAxis(elbow, Vector3.zero, axis, renderers,
-                out float minProj, out float maxProj, out float maxPerpDist, out Vector3 centroidPerp);
-
-            // Guarantee glove radius tightly wraps outermost metallic boxing glove surface (+8mm padding)
-            float radius = hasPoints
-                ? Mathf.Clamp(maxPerpDist, 0.112f, 0.158f) + ArmorSkinPadding
-                : 0.128f + ArmorSkinPadding;
-
-            // Extend distal endcap cleanly to the exact outer knuckle tip of the boxing glove!
-            float tipExtent = hasPoints ? Mathf.Max(forearmLen + 0.135f, maxProj) : (forearmLen + 0.18f);
-            float startProj = Mathf.Max(0.03f, radius * 0.40f);
-            float endProj = Mathf.Max(startProj + 0.05f, tipExtent - radius * 0.85f);
-
-            Vector3 clampedPerp = Vector3.ClampMagnitude(centroidPerp, 0.035f);
-            _defs[(int)region] = new SolidCapsuleDef
+            if (mr == null || !mr.enabled || !mr.gameObject.activeInHierarchy) return false;
+            if (mr.GetComponent<Rigidbody>() != null) return false;
+            string n = mr.name;
+            if (n.IndexOf("Vfx", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                n.IndexOf("Spark", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                n.IndexOf("Aura", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                n.IndexOf("GlowQuad", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                Region = region,
-                Part = part,
-                Anchor = elbow,
-                LocalA = clampedPerp + axis * startProj,
-                LocalB = clampedPerp + axis * endProj,
-                LocalRadius = radius,
-                IsArmLimb = true,
-                IsLeftArm = isLeft,
-                IsRightArm = !isLeft,
-                IsUpperArm = false,
-                IsLegLimb = false,
-                Valid = true
-            };
-        }
-
-        private bool MeasureRenderersAlongAxis(
-            Transform anchor,
-            Vector3 originLocal,
-            Vector3 axisLocal,
-            List<MeshRenderer> renderers,
-            out float minProj,
-            out float maxProj,
-            out float maxPerpDist,
-            out Vector3 centroidPerp)
-        {
-            minProj = float.MaxValue;
-            maxProj = float.MinValue;
-            maxPerpDist = 0f;
-            centroidPerp = Vector3.zero;
-            if (renderers == null || renderers.Count == 0) return false;
-
-            Matrix4x4 worldToAnchor = anchor.worldToLocalMatrix;
-            Vector3 perpMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-            Vector3 perpMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-            int sampleCount = 0;
-
-            for (int r = 0; r < renderers.Count; r++)
-            {
-                MeshRenderer mr = renderers[r];
-                if (mr == null) continue;
-                MeshFilter mf = mr.GetComponent<MeshFilter>();
-                Mesh mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                Matrix4x4 meshToAnchor = worldToAnchor * mr.transform.localToWorldMatrix;
-
-                if (mesh.isReadable && mesh.vertexCount > 0)
-                {
-                    // Sample up to ~64 strided vertices per mesh for exact sculpted outer-armor fit (startup/detach only!)
-                    Vector3[] verts = mesh.vertices;
-                    int stride = Mathf.Max(1, verts.Length / 64);
-                    for (int v = 0; v < verts.Length; v += stride)
-                    {
-                        Vector3 p = meshToAnchor.MultiplyPoint3x4(verts[v]) - originLocal;
-                        float proj = Vector3.Dot(p, axisLocal);
-                        if (proj < minProj) minProj = proj;
-                        if (proj > maxProj) maxProj = proj;
-
-                        Vector3 perp = p - axisLocal * proj;
-                        perpMin = Vector3.Min(perpMin, perp);
-                        perpMax = Vector3.Max(perpMax, perp);
-                        sampleCount++;
-                    }
-                }
-                else
-                {
-                    Bounds b = mesh.bounds;
-                    Vector3 c = b.center;
-                    Vector3 e = b.extents;
-                    _cornerBuf[0] = c + new Vector3(-e.x, -e.y, -e.z);
-                    _cornerBuf[1] = c + new Vector3(e.x, -e.y, -e.z);
-                    _cornerBuf[2] = c + new Vector3(-e.x, e.y, -e.z);
-                    _cornerBuf[3] = c + new Vector3(e.x, e.y, -e.z);
-                    _cornerBuf[4] = c + new Vector3(-e.x, -e.y, e.z);
-                    _cornerBuf[5] = c + new Vector3(e.x, -e.y, e.z);
-                    _cornerBuf[6] = c + new Vector3(-e.x, e.y, e.z);
-                    _cornerBuf[7] = c + new Vector3(e.x, e.y, e.z);
-
-                    for (int k = 0; k < 8; k++)
-                    {
-                        Vector3 p = meshToAnchor.MultiplyPoint3x4(_cornerBuf[k]) - originLocal;
-                        float proj = Vector3.Dot(p, axisLocal);
-                        if (proj < minProj) minProj = proj;
-                        if (proj > maxProj) maxProj = proj;
-
-                        Vector3 perp = p - axisLocal * proj;
-                        perpMin = Vector3.Min(perpMin, perp);
-                        perpMax = Vector3.Max(perpMax, perp);
-                        sampleCount++;
-                    }
-                }
+                return false;
             }
-
-            if (sampleCount == 0) return false;
-
-            centroidPerp = (perpMin + perpMax) * 0.5f;
-            centroidPerp -= axisLocal * Vector3.Dot(centroidPerp, axisLocal);
-
-            // Second pass: compute true radial envelope around centroidPerp!
-            for (int r = 0; r < renderers.Count; r++)
-            {
-                MeshRenderer mr = renderers[r];
-                if (mr == null) continue;
-                MeshFilter mf = mr.GetComponent<MeshFilter>();
-                Mesh mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                Matrix4x4 meshToAnchor = worldToAnchor * mr.transform.localToWorldMatrix;
-                if (mesh.isReadable && mesh.vertexCount > 0)
-                {
-                    Vector3[] verts = mesh.vertices;
-                    int stride = Mathf.Max(1, verts.Length / 64);
-                    for (int v = 0; v < verts.Length; v += stride)
-                    {
-                        Vector3 p = meshToAnchor.MultiplyPoint3x4(verts[v]) - originLocal;
-                        float proj = Vector3.Dot(p, axisLocal);
-                        Vector3 perp = (p - axisLocal * proj) - centroidPerp;
-                        float d = perp.magnitude;
-                        if (d > maxPerpDist) maxPerpDist = d;
-                    }
-                }
-                else
-                {
-                    Bounds b = mesh.bounds;
-                    Vector3 c = b.center;
-                    Vector3 e = b.extents;
-                    _cornerBuf[0] = c + new Vector3(-e.x, -e.y, -e.z);
-                    _cornerBuf[1] = c + new Vector3(e.x, -e.y, -e.z);
-                    _cornerBuf[2] = c + new Vector3(-e.x, e.y, -e.z);
-                    _cornerBuf[3] = c + new Vector3(e.x, e.y, -e.z);
-                    _cornerBuf[4] = c + new Vector3(-e.x, -e.y, e.z);
-                    _cornerBuf[5] = c + new Vector3(e.x, -e.y, e.z);
-                    _cornerBuf[6] = c + new Vector3(-e.x, e.y, e.z);
-                    _cornerBuf[7] = c + new Vector3(e.x, e.y, e.z);
-
-                    for (int k = 0; k < 8; k++)
-                    {
-                        Vector3 p = meshToAnchor.MultiplyPoint3x4(_cornerBuf[k]) - originLocal;
-                        float proj = Vector3.Dot(p, axisLocal);
-                        Vector3 perp = (p - axisLocal * proj) - centroidPerp;
-                        float d = perp.magnitude;
-                        if (d > maxPerpDist) maxPerpDist = d;
-                    }
-                }
-            }
-
-            return true;
+            MeshFilter mf = mr.GetComponent<MeshFilter>();
+            return mf != null && mf.sharedMesh != null;
         }
 
         private static SolidHullRegion ClassifyTransformRegion(Transform t, RobotRigRefs rig)
@@ -535,17 +373,22 @@ namespace Steelbond.Combat
             while (cur != null && cur != rig.transform)
             {
                 if (cur == rig.Head || cur == rig.Neck) return SolidHullRegion.Head;
-                if (cur == rig.LeftFist || cur == rig.LeftForearm || cur == rig.LeftElbow) return SolidHullRegion.LeftForearmGlove;
-                if (cur == rig.RightFist || cur == rig.RightForearm || cur == rig.RightElbow) return SolidHullRegion.RightForearmGlove;
+                if (cur == rig.LeftFist) return SolidHullRegion.LeftGlove;
+                if (cur == rig.RightFist) return SolidHullRegion.RightGlove;
+                if (cur == rig.LeftForearm || cur == rig.LeftElbow) return SolidHullRegion.LeftForearm;
+                if (cur == rig.RightForearm || cur == rig.RightElbow) return SolidHullRegion.RightForearm;
                 if (cur == rig.LeftUpperArm) return SolidHullRegion.LeftUpperArm;
                 if (cur == rig.RightUpperArm) return SolidHullRegion.RightUpperArm;
                 if (cur == rig.LeftShoulder) return SolidHullRegion.LeftShoulder;
                 if (cur == rig.RightShoulder) return SolidHullRegion.RightShoulder;
-                if (cur == rig.LeftFoot || cur == rig.LeftShin || cur == rig.LeftKnee) return SolidHullRegion.LeftShinBoot;
-                if (cur == rig.RightFoot || cur == rig.RightShin || cur == rig.RightKnee) return SolidHullRegion.RightShinBoot;
+                if (cur == rig.LeftFoot) return SolidHullRegion.LeftBoot;
+                if (cur == rig.RightFoot) return SolidHullRegion.RightBoot;
+                if (cur == rig.LeftShin || cur == rig.LeftKnee) return SolidHullRegion.LeftShinBoot;
+                if (cur == rig.RightShin || cur == rig.RightKnee) return SolidHullRegion.RightShinBoot;
                 if (cur == rig.LeftThigh || cur == rig.LeftHip) return SolidHullRegion.LeftThigh;
                 if (cur == rig.RightThigh || cur == rig.RightHip) return SolidHullRegion.RightThigh;
-                if (cur == rig.ChestCore || cur == rig.Spine) return SolidHullRegion.Chest;
+                if (cur == rig.ChestCore) return SolidHullRegion.Chest;
+                if (cur == rig.Spine) return SolidHullRegion.UpperBack;
                 if (cur == rig.Pelvis) return SolidHullRegion.WaistPelvis;
                 cur = cur.parent;
             }
@@ -554,16 +397,16 @@ namespace Steelbond.Combat
     }
 
     /// <summary>
-    /// Wave 16 — Zero-Penetration Full-Body Robot-vs-Robot Physics &amp; Impulse Solver (0-GC, 60 FPS).
-    /// Runs AFTER both fighters' ProceduralBoxingAnimator.LateUpdate ([DefaultExecutionOrder(250)]),
-    /// performing 4 Gauss-Seidel depenetration passes across ALL 13x13 = 169 outer-armor capsule pairs,
-    /// swept continuous strike hard-stopping, root/limb separation, and hard Y>=0 floor clamping.
+    /// Wave 17 — Zero-Penetration Full-Body 3D OBB SAT Robot-vs-Robot Physics &amp; Impulse Solver (0-GC, 60 FPS).
+    /// Runs strictly AFTER both fighters' ProceduralBoxingAnimator.LateUpdate ([DefaultExecutionOrder(250)]),
+    /// executing 8 ring-corner-pin-safe Gauss-Seidel passes with front-side MTV bias across all 18x18 outer-armor OBBs,
+    /// plus an independent uncheatable MeshRenderer-vs-MeshRenderer 3D SAT audit API!
     /// </summary>
     [DefaultExecutionOrder(250)]
     [DisallowMultipleComponent]
     public sealed class RobotSolidCollisionSolver : MonoBehaviour
     {
-        public const int SolverIterations = 6;
+        public const int SolverIterations = 8;
         public const float BodyClearanceMargin = 0.006f;
         public const float ArmClearanceMargin = 0.008f;
 
@@ -573,6 +416,7 @@ namespace Steelbond.Combat
         public static float LastResolvedMaxPenetrationMeters { get; private set; }
         public static string LastWorstPairLabel { get; private set; } = string.Empty;
         public static int TotalSolidContactsResolved { get; private set; }
+        public static event Action<FighterController, FighterController> OnAfterPairResolved;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ClearStaticState()
@@ -581,6 +425,7 @@ namespace Steelbond.Combat
             LastResolvedMaxPenetrationMeters = 0f;
             LastWorstPairLabel = string.Empty;
             TotalSolidContactsResolved = 0;
+            OnAfterPairResolved = null;
         }
 
         public static void EnsureExists()
@@ -641,91 +486,220 @@ namespace Steelbond.Combat
         }
 
         /// <summary>
-        /// Continuous 4-substep swept capsule intersection test used BEFORE finalizing an active strike's
-        /// IK wrist/foot target so a punching fist or kicking shin hard-stops flush on the opponent's outermost armor!
+        /// Exact 15-axis 3D Separating Axis Theorem (SAT) OBB-vs-OBB intersection test (0-GC).
+        /// Returns true if OBB A and OBB B overlap, outputting unit MTV normal pointing from B -> A,
+        /// penetration depth in meters, and approximate front surface contact point on B.
         /// </summary>
-        public static bool SweepCapsuleAgainstHull(
-            Vector3 prevA, Vector3 prevB,
-            Vector3 currA, Vector3 currB,
-            float radiusA,
-            RobotSolidBodyHull oppHull,
-            Vector3 fallbackOutwardNormal,
-            out Vector3 hardStopShiftWorld,
-            out Vector3 contactPointWorld,
-            out Vector3 contactNormalWorld,
-            out BodyPartId hitPart,
-            out SolidHullRegion hitRegion)
+        public static bool ComputeObbPenetrationSAT(
+            in SolidWorldObb a,
+            in SolidWorldObb b,
+            out Vector3 mtvNormalBtoA,
+            out float penetrationDepth,
+            out Vector3 contactPointOnB)
         {
-            hardStopShiftWorld = Vector3.zero;
-            contactPointWorld = currB;
-            contactNormalWorld = fallbackOutwardNormal.sqrMagnitude > 1e-5f ? fallbackOutwardNormal.normalized : Vector3.back;
-            hitPart = BodyPartId.TorsoCore;
-            hitRegion = SolidHullRegion.Chest;
+            mtvNormalBtoA = Vector3.forward;
+            penetrationDepth = 0f;
+            contactPointOnB = b.Center;
 
-            if (oppHull == null || !oppHull.IsBuilt) return false;
-            var oppCaps = oppHull.WorldCapsules;
-            const float contactTriggerPad = 0.004f;
-            const float stopClearance = 0.005f;
+            if (!a.Valid || !b.Valid) return false;
 
-            // Sweep across 4 continuous sub-steps along motion path from previous frame to desired IK target!
-            for (int step = 1; step <= 4; step++)
+            // Instant world-AABB broadphase rejection (~6 float compares)
+            if (a.AabbMax.x < b.AabbMin.x || a.AabbMin.x > b.AabbMax.x ||
+                a.AabbMax.y < b.AabbMin.y || a.AabbMin.y > b.AabbMax.y ||
+                a.AabbMax.z < b.AabbMin.z || a.AabbMin.z > b.AabbMax.z)
             {
-                float t = step * 0.25f;
-                Vector3 segA = Vector3.Lerp(prevA, currA, t);
-                Vector3 segB = Vector3.Lerp(prevB, currB, t);
-
-                bool hitAtStep = false;
-                float deepestPen = 0f;
-                Vector3 bestPt = segB;
-                Vector3 bestNormal = contactNormalWorld;
-                BodyPartId bestPart = BodyPartId.TorsoCore;
-                SolidHullRegion bestRegion = SolidHullRegion.Chest;
-
-                for (int k = 0; k < RobotSolidBodyHull.RegionCount; k++)
-                {
-                    var capB = oppCaps[k];
-                    if (!capB.Valid) continue;
-
-                    ClosestPointsBetweenSegments(segA, segB, capB.A, capB.B, out Vector3 pA, out Vector3 pB);
-                    Vector3 diff = pA - pB;
-                    float dist = diff.magnitude;
-                    float combined = radiusA + capB.Radius + contactTriggerPad;
-
-                    if (dist < combined)
-                    {
-                        float pen = combined - dist;
-                        if (pen > deepestPen)
-                        {
-                            deepestPen = pen;
-                            Vector3 n = dist > 1e-5f ? (diff / dist) : contactNormalWorld;
-                            bestNormal = n;
-                            bestPt = pB + n * capB.Radius;
-                            bestPart = capB.Part;
-                            bestRegion = capB.Region;
-                            hitAtStep = true;
-                        }
-                    }
-                }
-
-                if (hitAtStep)
-                {
-                    // Lock the capsule strictly at the exact first-contact time `t` pushed cleanly outside surface!
-                    Vector3 deltaFromCurr = (segB - currB) + bestNormal * (deepestPen + stopClearance - contactTriggerPad);
-                    hardStopShiftWorld = deltaFromCurr;
-                    contactPointWorld = bestPt;
-                    contactNormalWorld = bestNormal;
-                    hitPart = bestPart;
-                    hitRegion = bestRegion;
-                    return true;
-                }
+                return false;
             }
 
-            return false;
+            Vector3 t = a.Center - b.Center;
+            float minOverlap = float.MaxValue;
+            Vector3 bestAxis = Vector3.zero;
+            float bestRB = 0f;
+
+            // 3 face normals of A
+            if (!TestSatAxis(a.AxisX, false, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(a.AxisY, false, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(a.AxisZ, false, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+
+            // 3 face normals of B
+            if (!TestSatAxis(b.AxisX, false, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(b.AxisY, false, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(b.AxisZ, false, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+
+            // 9 edge-cross axes (skip near-parallel pairs cleanly -> zero NaN!)
+            if (!TestSatAxis(Vector3.Cross(a.AxisX, b.AxisX), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(Vector3.Cross(a.AxisX, b.AxisY), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(Vector3.Cross(a.AxisX, b.AxisZ), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+
+            if (!TestSatAxis(Vector3.Cross(a.AxisY, b.AxisX), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(Vector3.Cross(a.AxisY, b.AxisY), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(Vector3.Cross(a.AxisY, b.AxisZ), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+
+            if (!TestSatAxis(Vector3.Cross(a.AxisZ, b.AxisX), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(Vector3.Cross(a.AxisZ, b.AxisY), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+            if (!TestSatAxis(Vector3.Cross(a.AxisZ, b.AxisZ), true, in a, in b, t, ref minOverlap, ref bestAxis, ref bestRB)) return false;
+
+            if (bestAxis.sqrMagnitude < 1e-6f)
+            {
+                bestAxis = t.sqrMagnitude > 1e-6f ? t.normalized : Vector3.forward;
+            }
+            if (Vector3.Dot(bestAxis, t) < 0f)
+            {
+                bestAxis = -bestAxis;
+            }
+
+            mtvNormalBtoA = bestAxis;
+            penetrationDepth = minOverlap;
+            // Support point along contact normal on B, projected toward A's center for exact local contact point!
+            Vector3 supportOnB = b.Center
+                + b.AxisX * (Vector3.Dot(bestAxis, b.AxisX) >= 0f ? b.HalfExtents.x : -b.HalfExtents.x)
+                + b.AxisY * (Vector3.Dot(bestAxis, b.AxisY) >= 0f ? b.HalfExtents.y : -b.HalfExtents.y)
+                + b.AxisZ * (Vector3.Dot(bestAxis, b.AxisZ) >= 0f ? b.HalfExtents.z : -b.HalfExtents.z);
+            Vector3 toA = a.Center - supportOnB;
+            Vector3 tangentSlide = toA - bestAxis * Vector3.Dot(toA, bestAxis);
+            contactPointOnB = supportOnB + Vector3.ClampMagnitude(tangentSlide, bestRB * 0.65f);
+            return true;
+        }
+
+        private static bool TestSatAxis(
+            Vector3 rawAxis,
+            bool isCrossAxis,
+            in SolidWorldObb a,
+            in SolidWorldObb b,
+            Vector3 centerDeltaBtoA,
+            ref float minOverlap,
+            ref Vector3 bestAxis,
+            ref float bestRB)
+        {
+            float lenSq = rawAxis.sqrMagnitude;
+            if (lenSq < 1e-6f) return true; // Parallel edges: axis degenerate, do not separate
+
+            Vector3 axis = rawAxis / Mathf.Sqrt(lenSq);
+            float rA = Mathf.Abs(Vector3.Dot(axis, a.AxisX)) * a.HalfExtents.x
+                     + Mathf.Abs(Vector3.Dot(axis, a.AxisY)) * a.HalfExtents.y
+                     + Mathf.Abs(Vector3.Dot(axis, a.AxisZ)) * a.HalfExtents.z;
+            float rB = Mathf.Abs(Vector3.Dot(axis, b.AxisX)) * b.HalfExtents.x
+                     + Mathf.Abs(Vector3.Dot(axis, b.AxisY)) * b.HalfExtents.y
+                     + Mathf.Abs(Vector3.Dot(axis, b.AxisZ)) * b.HalfExtents.z;
+
+            float dist = Mathf.Abs(Vector3.Dot(axis, centerDeltaBtoA));
+            float overlap = (rA + rB) - dist;
+            if (overlap <= 0f) return false; // Separated!
+
+            // Favor stable face normals slightly on near-ties
+            float bias = isCrossAxis ? 1e-4f : 0f;
+            if (overlap + bias < minOverlap)
+            {
+                minOverlap = overlap;
+                bestAxis = axis;
+                bestRB = rB;
+            }
+            return true;
         }
 
         /// <summary>
-        /// Deterministic 4-pass Gauss-Seidel full-body 13x13 outer-armor depenetration solver between two fighters.
-        /// Skips during Replay playback or non-Fighting phases (Hangar/PitStop).
+        /// Tests an attacking arm's 3 outer-armor OBBs (Glove, Forearm, UpperArm) against ALL 18 opponent
+        /// outer-armor OBBs via exact 3D SAT. Used by ProceduralBoxingAnimator's 8-substep swept strike solver!
+        /// </summary>
+        public static bool TestArmObbsAgainstHull(
+            RobotSolidBodyHull attackerHull,
+            bool isLeftArm,
+            RobotSolidBodyHull oppHull,
+            out Vector3 contactPointOnOpp,
+            out Vector3 contactNormalOppToAttacker,
+            out BodyPartId hitPart,
+            out SolidHullRegion hitRegion,
+            out float maxDepth)
+        {
+            contactPointOnOpp = Vector3.zero;
+            contactNormalOppToAttacker = Vector3.back;
+            hitPart = BodyPartId.TorsoCore;
+            hitRegion = SolidHullRegion.Chest;
+            maxDepth = 0f;
+
+            if (attackerHull == null || !attackerHull.IsBuilt || oppHull == null || !oppHull.IsBuilt) return false;
+
+            attackerHull.UpdateArmWorldObbs(isLeftArm);
+            var attObbs = attackerHull.WorldObbs;
+            var oppObbs = oppHull.WorldObbs;
+
+            int rGlove = (int)(isLeftArm ? SolidHullRegion.LeftGlove : SolidHullRegion.RightGlove);
+            int rForearm = (int)(isLeftArm ? SolidHullRegion.LeftForearm : SolidHullRegion.RightForearm);
+            int rUpper = (int)(isLeftArm ? SolidHullRegion.LeftUpperArm : SolidHullRegion.RightUpperArm);
+
+            bool hitAny = false;
+            hitAny |= TestSingleObbVsHull(in attObbs[rGlove], oppObbs, ref maxDepth, ref contactPointOnOpp, ref contactNormalOppToAttacker, ref hitPart, ref hitRegion);
+            hitAny |= TestSingleObbVsHull(in attObbs[rForearm], oppObbs, ref maxDepth, ref contactPointOnOpp, ref contactNormalOppToAttacker, ref hitPart, ref hitRegion);
+            hitAny |= TestSingleObbVsHull(in attObbs[rUpper], oppObbs, ref maxDepth, ref contactPointOnOpp, ref contactNormalOppToAttacker, ref hitPart, ref hitRegion);
+            return hitAny;
+        }
+
+        /// <summary>
+        /// Tests an attacking kicking leg's 3 outer-armor OBBs (RightBoot, RightShinBoot, RightThigh) against ALL 18
+        /// opponent outer-armor OBBs via exact 3D SAT. Used by ProceduralBoxingAnimator's 8-substep swept kick solver!
+        /// </summary>
+        public static bool TestRightLegObbsAgainstHull(
+            RobotSolidBodyHull attackerHull,
+            RobotSolidBodyHull oppHull,
+            out Vector3 contactPointOnOpp,
+            out Vector3 contactNormalOppToAttacker,
+            out BodyPartId hitPart,
+            out SolidHullRegion hitRegion,
+            out float maxDepth)
+        {
+            contactPointOnOpp = Vector3.zero;
+            contactNormalOppToAttacker = Vector3.back;
+            hitPart = BodyPartId.Legs;
+            hitRegion = SolidHullRegion.LeftThigh;
+            maxDepth = 0f;
+
+            if (attackerHull == null || !attackerHull.IsBuilt || oppHull == null || !oppHull.IsBuilt) return false;
+
+            attackerHull.UpdateRightLegWorldObbs();
+            var attObbs = attackerHull.WorldObbs;
+            var oppObbs = oppHull.WorldObbs;
+
+            bool hitAny = false;
+            hitAny |= TestSingleObbVsHull(in attObbs[(int)SolidHullRegion.RightBoot], oppObbs, ref maxDepth, ref contactPointOnOpp, ref contactNormalOppToAttacker, ref hitPart, ref hitRegion);
+            hitAny |= TestSingleObbVsHull(in attObbs[(int)SolidHullRegion.RightShinBoot], oppObbs, ref maxDepth, ref contactPointOnOpp, ref contactNormalOppToAttacker, ref hitPart, ref hitRegion);
+            hitAny |= TestSingleObbVsHull(in attObbs[(int)SolidHullRegion.RightThigh], oppObbs, ref maxDepth, ref contactPointOnOpp, ref contactNormalOppToAttacker, ref hitPart, ref hitRegion);
+            return hitAny;
+        }
+
+        private static bool TestSingleObbVsHull(
+            in SolidWorldObb attObb,
+            SolidWorldObb[] oppObbs,
+            ref float maxDepth,
+            ref Vector3 bestPt,
+            ref Vector3 bestNormal,
+            ref BodyPartId bestPart,
+            ref SolidHullRegion bestRegion)
+        {
+            if (!attObb.Valid) return false;
+            bool hit = false;
+            for (int k = 0; k < RobotSolidBodyHull.RegionCount; k++)
+            {
+                if (!oppObbs[k].Valid) continue;
+                if (ComputeObbPenetrationSAT(in attObb, in oppObbs[k], out Vector3 normal, out float depth, out Vector3 pt))
+                {
+                    if (depth > maxDepth)
+                    {
+                        maxDepth = depth;
+                        bestPt = pt;
+                        bestNormal = normal;
+                        bestPart = oppObbs[k].Part;
+                        bestRegion = oppObbs[k].Region;
+                        hit = true;
+                    }
+                }
+            }
+            return hit;
+        }
+
+        /// <summary>
+        /// Ring-corner pin-safe 8-pass Gauss-Seidel full-body 18x18 OBB depenetration solver between two fighters.
+        /// Enforces front-side MTV bias (limbs can NEVER pop out the opponent's back!), transfers 100% of ring-edge
+        /// blocked MTV onto the unpinned fighter, and finishes with ReapplyHardZeroFloorClamp() LAST!
         /// </summary>
         public static void ResolvePair(FighterController a, FighterController b)
         {
@@ -741,10 +715,10 @@ namespace Steelbond.Combat
             hullA.EnsureBuiltAndUpdated(a.Rig);
             hullB.EnsureBuiltAndUpdated(b.Rig);
 
-            // Fast broad-phase sphere check: if fighters are > 2.8m apart horizontally, zero overlap possible!
+            // Fast broad-phase root check: if > 3.2m apart horizontally, zero overlap possible
             Vector3 rootDelta = a.transform.position - b.transform.position;
             rootDelta.y = 0f;
-            if (rootDelta.sqrMagnitude > 2.85f * 2.85f)
+            if (rootDelta.sqrMagnitude > 3.25f * 3.25f)
             {
                 LastResolvedMaxPenetrationMeters = 0f;
                 LastWorstPairLabel = string.Empty;
@@ -753,14 +727,13 @@ namespace Steelbond.Combat
 
             Vector3 fallbackNormalBtoA = rootDelta.sqrMagnitude > 1e-5f ? rootDelta.normalized : Vector3.forward;
 
-            // Mass / state weighting: knocked-down robot stays planted on canvas while standing robot steps cleanly around
             float rootWeightA = 0.5f;
             float rootWeightB = 0.5f;
             if (a.IsKnockedDown && !b.IsKnockedDown) { rootWeightA = 0.15f; rootWeightB = 0.85f; }
             else if (!a.IsKnockedDown && b.IsKnockedDown) { rootWeightA = 0.85f; rootWeightB = 0.15f; }
 
-            var capsA = hullA.WorldCapsules;
-            var capsB = hullB.WorldCapsules;
+            var obbsA = hullA.WorldObbs;
+            var obbsB = hullB.WorldObbs;
             bool anyMoved = false;
 
             for (int iter = 0; iter < SolverIterations; iter++)
@@ -773,91 +746,81 @@ namespace Steelbond.Combat
                 Vector3 armPushBL = Vector3.zero, elbowPushBL = Vector3.zero;
                 Vector3 armPushBR = Vector3.zero, elbowPushBR = Vector3.zero;
                 bool touchedAL = false, touchedAR = false, touchedBL = false, touchedBR = false;
-                bool anyOverlapThisIter = false;
+                float iterMaxDepth = 0f;
 
                 for (int ia = 0; ia < RobotSolidBodyHull.RegionCount; ia++)
                 {
-                    var capA = capsA[ia];
-                    if (!capA.Valid) continue;
+                    if (!obbsA[ia].Valid) continue;
 
                     for (int ib = 0; ib < RobotSolidBodyHull.RegionCount; ib++)
                     {
-                        var capB = capsB[ib];
-                        if (!capB.Valid) continue;
+                        if (!obbsB[ib].Valid) continue;
 
-                        ClosestPointsBetweenSegments(capA.A, capA.B, capB.A, capB.B, out Vector3 pA, out Vector3 pB);
-                        Vector3 diff = pA - pB;
-                        float dist = diff.magnitude;
-                        float minDist = capA.Radius + capB.Radius;
+                        if (!ComputeObbPenetrationSAT(in obbsA[ia], in obbsB[ib], out Vector3 normalBtoA, out float depth, out _))
+                        {
+                            continue;
+                        }
 
-                        if (dist >= minDist) continue;
-
-                        anyOverlapThisIter = true;
+                        if (depth > iterMaxDepth) iterMaxDepth = depth;
                         TotalSolidContactsResolved++;
-                        float depth = minDist - dist;
-                        Vector3 normalBtoA = dist > 1e-5f ? (diff / dist) : fallbackNormalBtoA;
 
-                        // Case 1: Arm vs Arm (clinch / guard-clash / double-hook exchange -> split 50/50 pushout!)
-                        if (capA.IsArmLimb && capB.IsArmLimb)
+                        // Front-side directional MTV bias: NEVER push a limb through to the opponent's back!
+                        Vector3 directedNormal = BiasNormalFrontSide(normalBtoA, fallbackNormalBtoA);
+
+                        bool armA = obbsA[ia].IsArmLimb;
+                        bool armB = obbsB[ib].IsArmLimb;
+
+                        // Case 1: Arm vs Arm (clinch / guard clash / double hook -> 50/50 split + late root escape valve)
+                        if (armA && armB)
                         {
-                            float halfPush = (depth + ArmClearanceMargin) * 0.55f;
-                            Vector3 pushA = normalBtoA * halfPush;
-                            Vector3 pushB = -normalBtoA * halfPush;
+                            float halfPush = (depth + ArmClearanceMargin) * 0.58f;
+                            Vector3 pushA = directedNormal * halfPush;
+                            Vector3 pushB = -directedNormal * halfPush;
 
-                            AccumulateArmPush(capA, pushA, ref armPushAL, ref elbowPushAL, ref touchedAL, ref armPushAR, ref elbowPushAR, ref touchedAR);
-                            AccumulateArmPush(capB, pushB, ref armPushBL, ref elbowPushBL, ref touchedBL, ref armPushBR, ref elbowPushBR, ref touchedBR);
+                            AccumulateArmPush(in obbsA[ia], pushA, ref armPushAL, ref elbowPushAL, ref touchedAL, ref armPushAR, ref elbowPushAR, ref touchedAR);
+                            AccumulateArmPush(in obbsB[ib], pushB, ref armPushBL, ref elbowPushBL, ref touchedBL, ref armPushBR, ref elbowPushBR, ref touchedBR);
 
-                            // Late-iteration root-separation escape valve if both arms are pinned between bodies
-                            if (iter >= 2 && depth > 0.005f)
-                            {
-                                Vector3 horizN = HorizontalNormalOrFallback(normalBtoA, fallbackNormalBtoA);
-                                if (Vector3.Dot(horizN, fallbackNormalBtoA) < 0.25f) horizN = fallbackNormalBtoA;
-                                float sep = (depth + BodyClearanceMargin) * 0.90f;
-                                rootShiftA = AccumulateVector(rootShiftA, horizN * (sep * rootWeightA));
-                                rootShiftB = AccumulateVector(rootShiftB, -horizN * (sep * rootWeightB));
-                            }
-                        }
-                        // Case 2: Fighter A's Arm vs Fighter B's Body/Head/Shoulder/Leg -> push A's arm strictly outside B!
-                        else if (capA.IsArmLimb && !capB.IsArmLimb)
-                        {
-                            Vector3 pushA = normalBtoA * (depth + ArmClearanceMargin);
-                            AccumulateArmPush(capA, pushA, ref armPushAL, ref elbowPushAL, ref touchedAL, ref armPushAR, ref elbowPushAR, ref touchedAR);
-
-                            // Late-iteration escape valve for ANY pinned arm limb (UpperArm OR ForearmGlove wedged between chests!)
                             if (iter >= 2 && depth > 0.004f)
                             {
-                                Vector3 horizN = HorizontalNormalOrFallback(normalBtoA, fallbackNormalBtoA);
-                                if (Vector3.Dot(horizN, fallbackNormalBtoA) < 0.25f) horizN = fallbackNormalBtoA;
+                                Vector3 horizN = HorizontalNormalOrFallback(directedNormal, fallbackNormalBtoA);
                                 float sep = (depth + BodyClearanceMargin) * 1.05f;
                                 rootShiftA = AccumulateVector(rootShiftA, horizN * (sep * rootWeightA));
                                 rootShiftB = AccumulateVector(rootShiftB, -horizN * (sep * rootWeightB));
                             }
                         }
-                        // Case 3: Fighter B's Arm vs Fighter A's Body/Head/Shoulder/Leg -> push B's arm strictly outside A!
-                        else if (!capA.IsArmLimb && capB.IsArmLimb)
+                        // Case 2: Fighter A's Arm vs Fighter B's Body/Head/Shoulder/Leg -> push A's arm strictly front-side outside B!
+                        else if (armA && !armB)
                         {
-                            Vector3 pushB = -normalBtoA * (depth + ArmClearanceMargin);
-                            AccumulateArmPush(capB, pushB, ref armPushBL, ref elbowPushBL, ref touchedBL, ref armPushBR, ref elbowPushBR, ref touchedBR);
+                            Vector3 pushA = directedNormal * (depth + ArmClearanceMargin);
+                            AccumulateArmPush(in obbsA[ia], pushA, ref armPushAL, ref elbowPushAL, ref touchedAL, ref armPushAR, ref elbowPushAR, ref touchedAR);
 
-                            // Late-iteration escape valve for ANY pinned arm limb (UpperArm OR ForearmGlove wedged between chests!)
+                            // Late-iteration root-separation escape valve if arm/glove stays pinched between both bodies!
                             if (iter >= 2 && depth > 0.004f)
                             {
-                                Vector3 horizN = HorizontalNormalOrFallback(normalBtoA, fallbackNormalBtoA);
-                                if (Vector3.Dot(horizN, fallbackNormalBtoA) < 0.25f) horizN = fallbackNormalBtoA;
-                                float sep = (depth + BodyClearanceMargin) * 1.05f;
+                                Vector3 horizN = HorizontalNormalOrFallback(directedNormal, fallbackNormalBtoA);
+                                float sep = (depth + BodyClearanceMargin) * 1.08f;
                                 rootShiftA = AccumulateVector(rootShiftA, horizN * (sep * rootWeightA));
                                 rootShiftB = AccumulateVector(rootShiftB, -horizN * (sep * rootWeightB));
                             }
                         }
-                        // Case 4: Body / Torso / Pelvis / Pauldron / Thigh / Shin vs Body / Torso / Pelvis / Pauldron / Thigh / Shin
+                        // Case 3: Fighter B's Arm vs Fighter A's Body/Head/Shoulder/Leg -> push B's arm strictly front-side outside A!
+                        else if (!armA && armB)
+                        {
+                            Vector3 pushB = -directedNormal * (depth + ArmClearanceMargin);
+                            AccumulateArmPush(in obbsB[ib], pushB, ref armPushBL, ref elbowPushBL, ref touchedBL, ref armPushBR, ref elbowPushBR, ref touchedBR);
+
+                            if (iter >= 2 && depth > 0.004f)
+                            {
+                                Vector3 horizN = HorizontalNormalOrFallback(directedNormal, fallbackNormalBtoA);
+                                float sep = (depth + BodyClearanceMargin) * 1.08f;
+                                rootShiftA = AccumulateVector(rootShiftA, horizN * (sep * rootWeightA));
+                                rootShiftB = AccumulateVector(rootShiftB, -horizN * (sep * rootWeightB));
+                            }
+                        }
+                        // Case 4: Body / Head / Chest / UpperBack / Pelvis / Pauldron / Thigh / Shin / Boot vs Body / Leg!
                         else
                         {
-                            Vector3 horizN = HorizontalNormalOrFallback(normalBtoA, fallbackNormalBtoA);
-                            // Ensure separation never pushes Fighter A toward Fighter B
-                            if (Vector3.Dot(horizN, fallbackNormalBtoA) < 0.1f)
-                            {
-                                horizN = fallbackNormalBtoA;
-                            }
+                            Vector3 horizN = HorizontalNormalOrFallback(directedNormal, fallbackNormalBtoA);
                             float sep = depth + BodyClearanceMargin;
                             rootShiftA = AccumulateVector(rootShiftA, horizN * (sep * rootWeightA));
                             rootShiftB = AccumulateVector(rootShiftB, -horizN * (sep * rootWeightB));
@@ -865,28 +828,24 @@ namespace Steelbond.Combat
                     }
                 }
 
-                if (!anyOverlapThisIter) break;
+                if (iterMaxDepth <= 0.0005f) break;
                 anyMoved = true;
 
-                // Apply horizontal root separation clamped smoothly inside the steel ring cable envelope
-                if (rootShiftA.sqrMagnitude > 1e-8f)
+                // Ring-corner pin-safe horizontal separation: if one fighter hits the ring cables, transfer 100% of remaining MTV to the other!
+                if (rootShiftA.sqrMagnitude > 1e-8f || rootShiftB.sqrMagnitude > 1e-8f)
                 {
-                    ApplyRingClampedRootShift(a, rootShiftA);
-                }
-                if (rootShiftB.sqrMagnitude > 1e-8f)
-                {
-                    ApplyRingClampedRootShift(b, rootShiftB);
+                    ApplyRingPinSafeRootSeparation(a, b, rootShiftA, rootShiftB);
                 }
 
-                // Re-project encroaching arms strictly outside opponent outer-armor capsules via Two-Bone Arm IK!
+                // Re-project encroaching arms strictly outside opponent outer-armor OBBs via immediate Two-Bone Arm IK!
                 if (touchedAL) a.BoxingAnimator?.ReSolveArmAfterSolidPushout(true, armPushAL, elbowPushAL);
                 if (touchedAR) a.BoxingAnimator?.ReSolveArmAfterSolidPushout(false, armPushAR, elbowPushAR);
                 if (touchedBL) b.BoxingAnimator?.ReSolveArmAfterSolidPushout(true, armPushBL, elbowPushBL);
                 if (touchedBR) b.BoxingAnimator?.ReSolveArmAfterSolidPushout(false, armPushBR, elbowPushBR);
 
-                // Refresh all 26 world capsules immediately before the next Gauss-Seidel iteration!
-                hullA.UpdateWorldCapsules();
-                hullB.UpdateWorldCapsules();
+                // Refresh all 36 world OBBs immediately before the next Gauss-Seidel pass!
+                hullA.UpdateWorldObbs();
+                hullB.UpdateWorldObbs();
             }
 
             if (anyMoved)
@@ -894,17 +853,18 @@ namespace Steelbond.Combat
                 // ALWAYS enforce hard Y >= 0.000m boot-sole floor clamp LAST on both fighters!
                 a.BoxingAnimator?.ReapplyHardZeroFloorClamp();
                 b.BoxingAnimator?.ReapplyHardZeroFloorClamp();
-                hullA.UpdateWorldCapsules();
-                hullB.UpdateWorldCapsules();
+                hullA.UpdateWorldObbs();
+                hullB.UpdateWorldObbs();
             }
 
             LastResolvedMaxPenetrationMeters = MeasureMaxInterRobotPenetration(a, b, out string worst);
             LastWorstPairLabel = worst;
+            OnAfterPairResolved?.Invoke(a, b);
         }
 
         /// <summary>
-        /// QA / Verification Telemetry API: checks all 13x13 = 169 outer-armor hull pairs between two fighters
-        /// and returns the maximum penetration depth in meters (target: &lt;= 0.005m across every frame!).
+        /// Solver Hull Telemetry API: checks all 18x18 outer-armor OBB pairs between two fighters
+        /// and returns the worst penetration depth in meters.
         /// </summary>
         public static float MeasureMaxInterRobotPenetration(FighterController a, FighterController b, out string worstPair)
         {
@@ -918,27 +878,23 @@ namespace Steelbond.Combat
             hullA.EnsureBuiltAndUpdated(a.Rig);
             hullB.EnsureBuiltAndUpdated(b.Rig);
 
-            var capsA = hullA.WorldCapsules;
-            var capsB = hullB.WorldCapsules;
+            var obbsA = hullA.WorldObbs;
+            var obbsB = hullB.WorldObbs;
             float maxPen = 0f;
 
             for (int ia = 0; ia < RobotSolidBodyHull.RegionCount; ia++)
             {
-                var capA = capsA[ia];
-                if (!capA.Valid) continue;
-
+                if (!obbsA[ia].Valid) continue;
                 for (int ib = 0; ib < RobotSolidBodyHull.RegionCount; ib++)
                 {
-                    var capB = capsB[ib];
-                    if (!capB.Valid) continue;
-
-                    ClosestPointsBetweenSegments(capA.A, capA.B, capB.A, capB.B, out Vector3 pA, out Vector3 pB);
-                    float dist = Vector3.Distance(pA, pB);
-                    float pen = (capA.Radius + capB.Radius) - dist;
-                    if (pen > maxPen)
+                    if (!obbsB[ib].Valid) continue;
+                    if (ComputeObbPenetrationSAT(in obbsA[ia], in obbsB[ib], out _, out float pen, out _))
                     {
-                        maxPen = pen;
-                        worstPair = $"{capA.Region}_vs_{capB.Region}";
+                        if (pen > maxPen)
+                        {
+                            maxPen = pen;
+                            worstPair = $"{obbsA[ia].Region}_vs_{obbsB[ib].Region}";
+                        }
                     }
                 }
             }
@@ -946,22 +902,94 @@ namespace Steelbond.Combat
             return maxPen;
         }
 
+        /// <summary>
+        /// UNCHEATABLE INDEPENDENT AUDIT API:
+        /// Iterates EVERY active visible MeshRenderer on Fighter A vs EVERY active visible MeshRenderer on Fighter B
+        /// directly using each renderer's actual MeshFilter.sharedMesh.bounds &amp; transform.localToWorldMatrix via exact
+        /// 15-axis 3D SAT — completely independent of solver hulls!
+        /// </summary>
+        public static float MeasureExactRendererObbPenetration(
+            FighterController a,
+            FighterController b,
+            out string worstPairNames,
+            out int overlappingRendererPairs)
+        {
+            worstPairNames = "None";
+            overlappingRendererPairs = 0;
+            if (a == null || b == null || a.Rig == null || b.Rig == null) return 0f;
+
+            MeshRenderer[] rendsA = a.Rig.GetComponentsInChildren<MeshRenderer>(false);
+            MeshRenderer[] rendsB = b.Rig.GetComponentsInChildren<MeshRenderer>(false);
+
+            var listA = new List<SolidWorldObb>(rendsA.Length);
+            var namesA = new List<string>(rendsA.Length);
+            for (int i = 0; i < rendsA.Length; i++)
+            {
+                MeshRenderer mr = rendsA[i];
+                if (!RobotSolidBodyHull.IsSolidRobotArmorRenderer(mr)) continue;
+                Bounds mb = mr.GetComponent<MeshFilter>().sharedMesh.bounds;
+                listA.Add(SolidWorldObb.FromTransformAndLocalBox(mr.transform, mb.center, mb.extents));
+                namesA.Add(mr.name);
+            }
+
+            var listB = new List<SolidWorldObb>(rendsB.Length);
+            var namesB = new List<string>(rendsB.Length);
+            for (int i = 0; i < rendsB.Length; i++)
+            {
+                MeshRenderer mr = rendsB[i];
+                if (!RobotSolidBodyHull.IsSolidRobotArmorRenderer(mr)) continue;
+                Bounds mb = mr.GetComponent<MeshFilter>().sharedMesh.bounds;
+                listB.Add(SolidWorldObb.FromTransformAndLocalBox(mr.transform, mb.center, mb.extents));
+                namesB.Add(mr.name);
+            }
+
+            float maxPen = 0f;
+            for (int i = 0; i < listA.Count; i++)
+            {
+                SolidWorldObb oa = listA[i];
+                for (int j = 0; j < listB.Count; j++)
+                {
+                    SolidWorldObb ob = listB[j];
+                    if (ComputeObbPenetrationSAT(in oa, in ob, out _, out float pen, out _))
+                    {
+                        overlappingRendererPairs++;
+                        if (pen > maxPen)
+                        {
+                            maxPen = pen;
+                            worstPairNames = $"{namesA[i]}_vs_{namesB[j]}";
+                        }
+                    }
+                }
+            }
+
+            return maxPen;
+        }
+
+        private static Vector3 BiasNormalFrontSide(Vector3 mtvBtoA, Vector3 fallbackBtoA)
+        {
+            float dot = Vector3.Dot(mtvBtoA, fallbackBtoA);
+            if (dot >= 0.05f) return mtvBtoA;
+            // If SAT's shortest exit pointed toward the opponent's back, redirect cleanly back toward the front!
+            Vector3 frontCorrected = mtvBtoA - fallbackBtoA * (dot - 0.55f);
+            return frontCorrected.sqrMagnitude > 1e-5f ? frontCorrected.normalized : fallbackBtoA;
+        }
+
         private static void AccumulateArmPush(
-            in RobotSolidBodyHull.WorldCapsule cap,
+            in SolidWorldObb obb,
             Vector3 push,
             ref Vector3 handL, ref Vector3 elbowL, ref bool hitL,
             ref Vector3 handR, ref Vector3 elbowR, ref bool hitR)
         {
-            Vector3 handContrib = cap.IsUpperArm ? push * 0.65f : push;
-            Vector3 elbowContrib = cap.IsUpperArm ? push * 1.15f : push * 0.75f;
+            Vector3 handContrib = obb.IsUpperArm ? push * 0.70f : push;
+            Vector3 elbowContrib = obb.IsUpperArm ? push * 1.20f : push * 0.80f;
 
-            if (cap.IsLeftArm)
+            if (obb.IsLeftArm)
             {
                 handL = AccumulateVector(handL, handContrib);
                 elbowL = AccumulateVector(elbowL, elbowContrib);
                 hitL = true;
             }
-            else if (cap.IsRightArm)
+            else if (obb.IsRightArm)
             {
                 handR = AccumulateVector(handR, handContrib);
                 elbowR = AccumulateVector(elbowR, elbowContrib);
@@ -969,29 +997,56 @@ namespace Steelbond.Combat
             }
         }
 
-        private static void ApplyRingClampedRootShift(FighterController fighter, Vector3 shiftXZ)
+        /// <summary>
+        /// Ring-corner pin-safe separation: if one fighter hits the steel ring boundary and cannot retreat
+        /// further, transfers 100% of the blocked displacement directly onto the opposing fighter!
+        /// </summary>
+        private static void ApplyRingPinSafeRootSeparation(FighterController a, FighterController b, Vector3 shiftA, Vector3 shiftB)
         {
-            Vector3 p = fighter.transform.position;
-            p.x += shiftXZ.x;
-            p.z += shiftXZ.z;
-            p.y = 0f;
+            Vector3 appliedA = ApplySingleRingClampedShift(a, shiftA, out Vector3 blockedA);
+            Vector3 appliedB = ApplySingleRingClampedShift(b, shiftB, out Vector3 blockedB);
 
-            float maxExt = fighter.RingOuterExtent;
-            p.x = Mathf.Clamp(p.x, -maxExt, maxExt);
-            p.z = Mathf.Clamp(p.z, -maxExt, maxExt);
-            fighter.transform.position = p;
-
-            // Keep steel ring cables responsive if depenetration presses a robot into the perimeter ropes!
-            if (Mathf.Abs(p.x) > maxExt - 0.36f || Mathf.Abs(p.z) > maxExt - 0.36f)
+            if (blockedB.sqrMagnitude > 1e-6f)
             {
-                SteelRingCablePhysics.ResolveFighterRingCableCollision(p, shiftXZ * 15f, 0.56f, 2.40f, out _, out _);
+                // Fighter B is pinned against ropes -> push 100% of blocked B displacement onto Fighter A!
+                ApplySingleRingClampedShift(a, -blockedB, out _);
             }
+            if (blockedA.sqrMagnitude > 1e-6f)
+            {
+                // Fighter A is pinned against ropes -> push 100% of blocked A displacement onto Fighter B!
+                ApplySingleRingClampedShift(b, -blockedA, out _);
+            }
+            _ = appliedA;
+            _ = appliedB;
+        }
+
+        private static Vector3 ApplySingleRingClampedShift(FighterController fighter, Vector3 desiredShiftXZ, out Vector3 blockedXZ)
+        {
+            Vector3 oldPos = fighter.transform.position;
+            Vector3 target = new Vector3(oldPos.x + desiredShiftXZ.x, 0f, oldPos.z + desiredShiftXZ.z);
+            float maxExt = fighter.RingOuterExtent;
+            Vector3 clamped = new Vector3(
+                Mathf.Clamp(target.x, -maxExt, maxExt),
+                0f,
+                Mathf.Clamp(target.z, -maxExt, maxExt));
+            fighter.transform.position = clamped;
+
+            Vector3 actualShift = clamped - new Vector3(oldPos.x, 0f, oldPos.z);
+            blockedXZ = new Vector3(desiredShiftXZ.x - actualShift.x, 0f, desiredShiftXZ.z - actualShift.z);
+
+            if (Mathf.Abs(clamped.x) > maxExt - 0.36f || Mathf.Abs(clamped.z) > maxExt - 0.36f)
+            {
+                SteelRingCablePhysics.ResolveFighterRingCableCollision(clamped, desiredShiftXZ * 15f, 0.56f, 2.40f, out _, out _);
+            }
+            return actualShift;
         }
 
         private static Vector3 HorizontalNormalOrFallback(Vector3 n, Vector3 fallback)
         {
             Vector3 h = new Vector3(n.x, 0f, n.z);
-            return h.sqrMagnitude > 1e-4f ? h.normalized : fallback;
+            if (h.sqrMagnitude < 1e-4f) return fallback;
+            h.Normalize();
+            return Vector3.Dot(h, fallback) < 0.15f ? fallback : h;
         }
 
         private static Vector3 AccumulateVector(Vector3 current, Vector3 addition)
@@ -1006,70 +1061,6 @@ namespace Steelbond.Combat
                 return current + dir * (addMag - along);
             }
             return current;
-        }
-
-        /// <summary>
-        /// Exact analytic closest points between two 3D line segments [p1,q1] and [p2,q2] (0-GC, Ericson).
-        /// </summary>
-        public static void ClosestPointsBetweenSegments(
-            Vector3 p1, Vector3 q1,
-            Vector3 p2, Vector3 q2,
-            out Vector3 c1, out Vector3 c2)
-        {
-            const float eps = 1e-6f;
-            Vector3 d1 = q1 - p1;
-            Vector3 d2 = q2 - p2;
-            Vector3 r = p1 - p2;
-            float a = Vector3.Dot(d1, d1);
-            float e = Vector3.Dot(d2, d2);
-            float f = Vector3.Dot(d2, r);
-
-            float s, t;
-            if (a <= eps && e <= eps)
-            {
-                c1 = p1;
-                c2 = p2;
-                return;
-            }
-            if (a <= eps)
-            {
-                s = 0f;
-                t = Mathf.Clamp01(f / e);
-            }
-            else
-            {
-                float c = Vector3.Dot(d1, r);
-                if (e <= eps)
-                {
-                    t = 0f;
-                    s = Mathf.Clamp01(-c / a);
-                }
-                else
-                {
-                    float b = Vector3.Dot(d1, d2);
-                    float denom = a * e - b * b;
-                    s = denom > eps ? Mathf.Clamp01((b * f - c * e) / denom) : 0f;
-
-                    float tnom = b * s + f;
-                    if (tnom < 0f)
-                    {
-                        t = 0f;
-                        s = Mathf.Clamp01(-c / a);
-                    }
-                    else if (tnom > e)
-                    {
-                        t = 1f;
-                        s = Mathf.Clamp01((b - c) / a);
-                    }
-                    else
-                    {
-                        t = tnom / e;
-                    }
-                }
-            }
-
-            c1 = p1 + d1 * s;
-            c2 = p2 + d2 * t;
         }
     }
 }

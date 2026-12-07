@@ -1452,7 +1452,7 @@ namespace Steelbond.Combat
 
                 Vector3 delta = pos - opp.transform.position;
                 delta.y = 0f;
-                float minSeparation = separationRadius * 1.65f; // ~0.92m
+                float minSeparation = separationRadius * 1.86f; // ~1.04m matching Wave 15 heroic V-taper pectorals
                 float dist = delta.magnitude;
                 if (dist < minSeparation)
                 {
@@ -2009,7 +2009,8 @@ namespace Steelbond.Combat
 
             BodyPartHitbox matchedHitbox = null;
             Collider matchedCol = null;
-            bool isGuardRegion = (hitRegion == SolidHullRegion.LeftForearmGlove || hitRegion == SolidHullRegion.RightForearmGlove) &&
+            bool isGuardRegion = (hitRegion == SolidHullRegion.LeftGlove || hitRegion == SolidHullRegion.RightGlove ||
+                                  hitRegion == SolidHullRegion.LeftForearm || hitRegion == SolidHullRegion.RightForearm) &&
                                  (defender.CurrentGuard == GuardState.HighGuard || defender.CurrentGuard == GuardState.LowGuard);
 
             if (defender._ownArmorHitboxes != null)
@@ -2036,7 +2037,7 @@ namespace Steelbond.Combat
             }
 
             StrikeVolume guardVol = isGuardRegion
-                ? (hitRegion == SolidHullRegion.LeftForearmGlove ? defender._leftGloveVolume : defender._rightGloveVolume)
+                ? ((hitRegion == SolidHullRegion.LeftGlove || hitRegion == SolidHullRegion.LeftForearm) ? defender._leftGloveVolume : defender._rightGloveVolume)
                 : null;
 
             float contactSpeedMps = Mathf.Max(_peakStrikeSpeedMps, _currentSpec.IsHeavy ? 10.2f : 8.6f);
@@ -2104,11 +2105,13 @@ namespace Steelbond.Combat
             }
             _wasBlockedThisSwing = wasBlocked;
 
-            // STOP THE STRIKING GLOVE FLUSH OUTSIDE THE CONTACT SURFACE (STRICT ZERO PENETRATION + 45ms COMPRESSION HOLD!)
-            if (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm)
+            // STOP THE STRIKING GLOVE FLUSH OUTSIDE THE CONTACT SURFACE (ONLY overwrite LockStrikeHardStop on FixedUpdate
+            // SphereCast contact — on Wave 17 outer-armor OBB swept contact, ProceduralBoxingAnimator ALREADY locked the
+            // exact non-penetrating front-side substep!)
+            if (!isOuterArmorHullContact && (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm))
             {
                 Vector3 stoppedGloveCenter = exactContactPoint + contactNormal * (strikerRadius * 1.015f);
-                boxingAnimator?.LockStrikeHardStop(_currentSpec.AttackingArm == BodyPartId.LeftArm, stoppedGloveCenter, 0.045f);
+                boxingAnimator?.LockStrikeHardStop(_currentSpec.AttackingArm == BodyPartId.LeftArm, stoppedGloveCenter, 0.055f);
             }
 
             // Transition immediately into HitHold on contact so glove freezes on surface then recoils!
@@ -2455,7 +2458,7 @@ namespace Steelbond.Combat
             {
                 Vector3 toSelf = next - opp.transform.position;
                 toSelf.y = 0f;
-                float minSep = separationRadius * 1.65f;
+                float minSep = separationRadius * 1.86f;
                 if (toSelf.magnitude < minSep)
                 {
                     next = opp.transform.position + toSelf.normalized * minSep;
