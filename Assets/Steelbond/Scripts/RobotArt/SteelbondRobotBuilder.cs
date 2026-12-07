@@ -47,6 +47,7 @@ namespace Steelbond.RobotArt
             public Vector3 Foot;
 
             public float BodyScale;
+            public float HeadScale;
             public float GloveRadius;
             public Vector3 GloveCenterLocal;
         }
@@ -55,104 +56,108 @@ namespace Steelbond.RobotArt
         {
             if (modelId == RobotModelId.ShogunPulse)
             {
-                // Wave 12 ShogunPulse ("Loi Vo Si", 2.34m): Agile Samurai-Boxer with 3-tier winged shoulders, lightning chest & cascading dorsal spine!
+                // Wave 15 Heroic Cinema Canon (Real Steel Midas 8.8-head proportions!):
+                // H = 2.44m, HeadScale = 0.83 (~0.112 H), Shoulder:Waist ~ 2.73:1, HipY = 51.1% H, Arm = 0.45 H!
                 return new RobotMetrics
                 {
                     ModelId = RobotModelId.ShogunPulse,
                     DisplayName = "SHOGUN PULSE",
-                    Pelvis = new Vector3(0.00f, 1.19f, 0.00f),
-                    Spine = new Vector3(0.00f, 1.38f, -0.01f),
-                    ChestCore = new Vector3(0.00f, 1.73f, 0.01f),
-                    ReactorTurbine = new Vector3(0.00f, 1.72f, 0.068f),
-                    Neck = new Vector3(0.00f, 2.02f, 0.01f),
-                    Head = new Vector3(0.00f, 2.16f, 0.02f),
-                    CockpitCam = new Vector3(0.00f, 2.19f, 0.17f),
+                    Pelvis = new Vector3(0.00f, 1.280f, 0.00f),
+                    Spine = new Vector3(0.00f, 1.455f, -0.01f),
+                    ChestCore = new Vector3(0.00f, 1.845f, 0.01f),
+                    ReactorTurbine = new Vector3(0.00f, 1.840f, 0.068f),
+                    Neck = new Vector3(0.00f, 2.190f, 0.005f),
+                    Head = new Vector3(0.00f, 2.275f, 0.015f),
+                    CockpitCam = new Vector3(0.00f, 2.300f, 0.160f),
 
-                    // Collinear down -Y: upper=0.42m, fore=0.44m -> Fist at Y=1.02m, glove tip at Y=0.77m! (Tucked cleanly at X=0.34m!)
-                    Shoulder = new Vector3(0.34f, 1.88f, 0.00f),
-                    UpperArm = new Vector3(0.34f, 1.67f, 0.00f),
-                    Elbow = new Vector3(0.34f, 1.46f, 0.00f),
-                    Forearm = new Vector3(0.34f, 1.24f, 0.00f),
-                    Fist = new Vector3(0.34f, 1.02f, 0.00f),
+                    // High snug heroic shoulders (Y = 81.4% H) + long piston-braced boxer arms (0.476 + 0.452 = 0.928m + glove -> mid-thigh!)
+                    Shoulder = new Vector3(0.375f, 1.985f, 0.00f),
+                    UpperArm = new Vector3(0.375f, 1.747f, 0.00f),
+                    Elbow = new Vector3(0.375f, 1.509f, 0.00f),
+                    Forearm = new Vector3(0.375f, 1.283f, 0.00f),
+                    Fist = new Vector3(0.375f, 1.057f, 0.00f),
 
-                    // Collinear down -Y: thigh=0.54m, shin=0.53m -> Hip at 1.155m (49.4% height!), Foot at 0.085m (sole at Y>=0.007m!)
-                    Hip = new Vector3(0.175f, 1.155f, 0.00f),
-                    Thigh = new Vector3(0.175f, 0.885f, 0.00f),
-                    Knee = new Vector3(0.175f, 0.615f, 0.00f),
-                    Shin = new Vector3(0.175f, 0.350f, 0.00f),
-                    Foot = new Vector3(0.175f, 0.085f, 0.00f),
+                    // Compact rotary-drum pelvis + long straight 51.1%-H pillar legs (thigh=0.574m, shin=0.569m, Foot=0.105m!)
+                    Hip = new Vector3(0.178f, 1.248f, 0.00f),
+                    Thigh = new Vector3(0.178f, 0.961f, 0.00f),
+                    Knee = new Vector3(0.178f, 0.674f, 0.00f),
+                    Shin = new Vector3(0.178f, 0.3895f, 0.00f),
+                    Foot = new Vector3(0.178f, 0.105f, 0.00f),
 
-                    BodyScale = 1.03f,
-                    GloveRadius = 0.125f,
-                    GloveCenterLocal = new Vector3(0.00f, -0.125f, 0.012f)
+                    BodyScale = 1.05f,
+                    HeadScale = 0.795f,
+                    GloveRadius = 0.130f,
+                    GloveCenterLocal = new Vector3(0.00f, -0.130f, 0.012f)
                 };
             }
 
             if (modelId == RobotModelId.ObsidianRex)
             {
-                // Lean athletic V-taper Zeus-inspired proportions (2.48m tall, head ~1/7.6 height, legs 49% height, arm reach ~1.17m!)
+                // Wave 15 Towering Super-Heavyweight Boss (H = 2.58m, 8.9-head canon, 2.86:1 V-taper, HipY = 50.6% H!)
                 return new RobotMetrics
                 {
                     ModelId = RobotModelId.ObsidianRex,
                     DisplayName = "OBSIDIAN REX",
-                    Pelvis = new Vector3(0.00f, 1.24f, 0.00f),
-                    Spine = new Vector3(0.00f, 1.44f, -0.01f),
-                    ChestCore = new Vector3(0.00f, 1.81f, 0.01f),
-                    ReactorTurbine = new Vector3(0.00f, 1.80f, 0.074f),
-                    Neck = new Vector3(0.00f, 2.11f, 0.01f),
-                    Head = new Vector3(0.00f, 2.26f, 0.02f),
-                    CockpitCam = new Vector3(0.00f, 2.29f, 0.18f),
+                    Pelvis = new Vector3(0.00f, 1.350f, 0.00f),
+                    Spine = new Vector3(0.00f, 1.535f, -0.01f),
+                    ChestCore = new Vector3(0.00f, 1.950f, 0.01f),
+                    ReactorTurbine = new Vector3(0.00f, 1.945f, 0.074f),
+                    Neck = new Vector3(0.00f, 2.315f, 0.005f),
+                    Head = new Vector3(0.00f, 2.405f, 0.015f),
+                    CockpitCam = new Vector3(0.00f, 2.430f, 0.168f),
 
-                    // Collinear down -Y: upperLen=0.44m, forearmLen=0.46m -> Fist at Y=1.06m (Tucked cleanly at X=0.37m, zero floating gap!)
-                    Shoulder = new Vector3(0.37f, 1.96f, 0.00f),
-                    UpperArm = new Vector3(0.37f, 1.74f, 0.00f),
-                    Elbow = new Vector3(0.37f, 1.52f, 0.00f),
-                    Forearm = new Vector3(0.37f, 1.29f, 0.00f),
-                    Fist = new Vector3(0.37f, 1.06f, 0.00f),
+                    // Towering high broad shoulders (Y = 81.4% H) + long heavy juggernaut boxer arms (0.504 + 0.478 = 0.982m + glove!)
+                    Shoulder = new Vector3(0.420f, 2.100f, 0.00f),
+                    UpperArm = new Vector3(0.420f, 1.848f, 0.00f),
+                    Elbow = new Vector3(0.420f, 1.596f, 0.00f),
+                    Forearm = new Vector3(0.420f, 1.357f, 0.00f),
+                    Fist = new Vector3(0.420f, 1.118f, 0.00f),
 
-                    // Collinear down -Y: thighLen=0.57m, shinLen=0.55m -> Hip at 1.21m (48.8% height!), Foot at 0.09m (sole at Y=0.00!)
-                    Hip = new Vector3(0.19f, 1.21f, 0.00f),
-                    Thigh = new Vector3(0.19f, 0.925f, 0.00f),
-                    Knee = new Vector3(0.19f, 0.64f, 0.00f),
-                    Shin = new Vector3(0.19f, 0.365f, 0.00f),
-                    Foot = new Vector3(0.19f, 0.09f, 0.00f),
+                    // Compact rotary-drum pelvis + long towering 50.6%-H juggernaut pillar legs (thigh=0.602m, shin=0.591m, Foot=0.112m!)
+                    Hip = new Vector3(0.200f, 1.305f, 0.00f),
+                    Thigh = new Vector3(0.200f, 1.004f, 0.00f),
+                    Knee = new Vector3(0.200f, 0.703f, 0.00f),
+                    Shin = new Vector3(0.200f, 0.4075f, 0.00f),
+                    Foot = new Vector3(0.200f, 0.112f, 0.00f),
 
-                    BodyScale = 1.08f,
-                    GloveRadius = 0.132f,
-                    GloveCenterLocal = new Vector3(0.00f, -0.132f, 0.013f)
+                    BodyScale = 1.12f,
+                    HeadScale = 0.86f,
+                    GloveRadius = 0.140f,
+                    GloveCenterLocal = new Vector3(0.00f, -0.140f, 0.014f)
                 };
             }
 
-            // Lean athletic Atom-inspired boxer proportions (2.28m tall, head ~1/7.8 height, legs 49% height, arm reach ~1.06m!)
+            // Wave 15 Agile Champion Ranger-Boxer (H = 2.34m, 8.9-head canon, 2.62:1 V-taper, HipY = 51.3% H!)
             return new RobotMetrics
             {
                 ModelId = RobotModelId.IroncladMkIV,
                 DisplayName = "IRONCLAD MK-IV",
-                Pelvis = new Vector3(0.00f, 1.14f, 0.00f),
-                Spine = new Vector3(0.00f, 1.32f, -0.01f),
-                ChestCore = new Vector3(0.00f, 1.66f, 0.01f),
-                ReactorTurbine = new Vector3(0.00f, 1.65f, 0.064f),
-                Neck = new Vector3(0.00f, 1.94f, 0.01f),
-                Head = new Vector3(0.00f, 2.08f, 0.02f),
-                CockpitCam = new Vector3(0.00f, 2.11f, 0.16f),
+                Pelvis = new Vector3(0.00f, 1.230f, 0.00f),
+                Spine = new Vector3(0.00f, 1.395f, -0.01f),
+                ChestCore = new Vector3(0.00f, 1.770f, 0.01f),
+                ReactorTurbine = new Vector3(0.00f, 1.765f, 0.064f),
+                Neck = new Vector3(0.00f, 2.105f, 0.005f),
+                Head = new Vector3(0.00f, 2.185f, 0.015f),
+                CockpitCam = new Vector3(0.00f, 2.210f, 0.155f),
 
-                // Collinear down -Y: upperLen=0.40m, forearmLen=0.42m -> Fist at Y=0.98m (Tucked cleanly at X=0.31m, zero floating gap!)
-                Shoulder = new Vector3(0.31f, 1.80f, 0.00f),
-                UpperArm = new Vector3(0.31f, 1.60f, 0.00f),
-                Elbow = new Vector3(0.31f, 1.40f, 0.00f),
-                Forearm = new Vector3(0.31f, 1.19f, 0.00f),
-                Fist = new Vector3(0.31f, 0.98f, 0.00f),
+                // High agile shoulders (Y = 81.4% H) + long whip-fast boxer arms (0.456 + 0.434 = 0.890m + glove -> mid-thigh!)
+                Shoulder = new Vector3(0.345f, 1.905f, 0.00f),
+                UpperArm = new Vector3(0.345f, 1.677f, 0.00f),
+                Elbow = new Vector3(0.345f, 1.449f, 0.00f),
+                Forearm = new Vector3(0.345f, 1.232f, 0.00f),
+                Fist = new Vector3(0.345f, 1.015f, 0.00f),
 
-                // Collinear down -Y: thighLen=0.52m, shinLen=0.51m -> Hip at 1.11m (48.7% height!), Foot at 0.08m (sole at Y=0.00!)
-                Hip = new Vector3(0.16f, 1.11f, 0.00f),
-                Thigh = new Vector3(0.16f, 0.85f, 0.00f),
-                Knee = new Vector3(0.16f, 0.59f, 0.00f),
-                Shin = new Vector3(0.16f, 0.335f, 0.00f),
-                Foot = new Vector3(0.16f, 0.08f, 0.00f),
+                // Compact rotary-drum pelvis + long 51.3%-H athletic pillar legs (thigh=0.552m, shin=0.548m, Foot=0.100m!)
+                Hip = new Vector3(0.165f, 1.200f, 0.00f),
+                Thigh = new Vector3(0.165f, 0.924f, 0.00f),
+                Knee = new Vector3(0.165f, 0.648f, 0.00f),
+                Shin = new Vector3(0.165f, 0.374f, 0.00f),
+                Foot = new Vector3(0.165f, 0.100f, 0.00f),
 
-                BodyScale = 0.98f,
-                GloveRadius = 0.118f,
-                GloveCenterLocal = new Vector3(0.00f, -0.120f, 0.012f)
+                BodyScale = 1.00f,
+                HeadScale = 0.80f,
+                GloveRadius = 0.124f,
+                GloveCenterLocal = new Vector3(0.00f, -0.124f, 0.012f)
             };
         }
 
@@ -299,16 +304,16 @@ namespace Steelbond.RobotArt
         {
             float s = m.BodyScale;
 
-            // --- LAYER 1: SLIM ATHLETIC ENDOSKELETON ---
-            AddPartMesh(rig, BodyPartId.Legs, LayerKind.Endo, "Endo_PelvisTruss", rig.Pelvis, MechaMeshId.EndoPelvisTruss, matEndo, Vector3.zero, Quaternion.identity, Vector3.one * s);
+            // --- LAYER 1: HEROIC V-TAPER ENDOSKELETON (COMPACT PELVIS + BROAD CLAVICLES + FUSED SHOULDER BRIDGES!) ---
+            AddPartMesh(rig, BodyPartId.Legs, LayerKind.Endo, "Endo_PelvisTruss", rig.Pelvis, MechaMeshId.EndoPelvisTruss, matEndo, Vector3.zero, Quaternion.identity, new Vector3(0.84f, 1.0f, 0.94f) * s);
 
             int vertCount = m.IsObsidian ? 6 : 5;
             for (int i = 0; i < vertCount; i++)
             {
                 float t = (float)i / (vertCount - 1);
-                float y = Mathf.Lerp(-0.07f, 0.34f * s, t);
+                float y = Mathf.Lerp(-0.07f, 0.36f * s, t);
                 float z = Mathf.Lerp(-0.01f, -0.04f * s, t);
-                float vScale = Mathf.Lerp(1.02f, 0.88f, t) * s;
+                float vScale = Mathf.Lerp(0.92f, 0.86f, t) * s;
                 AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, $"Endo_SpineVertebra_{i + 1}", rig.Spine, MechaMeshId.EndoVertebra, matEndo,
                     new Vector3(0, y, z), Quaternion.Euler(t * 5f, 0, 0), Vector3.one * vScale);
             }
@@ -316,14 +321,14 @@ namespace Steelbond.RobotArt
             for (int r = 0; r < 4; r++)
             {
                 float t = r / 3f;
-                float ry = Mathf.Lerp(-0.13f, 0.12f, t) * s;
-                float rx = Mathf.Lerp(0.84f, 1.06f, Mathf.Sin(t * Mathf.PI * 0.75f + 0.3f)) * s;
+                float ry = Mathf.Lerp(-0.14f, 0.14f, t) * s;
+                float rx = Mathf.Lerp(0.74f, 1.18f, t) * s;
                 AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, $"Endo_RibCage_Pair{r + 1}", rig.ChestCore, MechaMeshId.EndoRibArch, matEndo,
                     new Vector3(0, ry, 0.00f), Quaternion.identity, new Vector3(rx, s, s));
             }
 
             AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ClavicleYoke", rig.ChestCore, MechaMeshId.EndoClavicleYoke, matDarkAlloy,
-                new Vector3(0, 0.185f * s, -0.008f), Quaternion.identity, new Vector3(m.IsObsidian ? 1.12f : 0.94f, s, s));
+                new Vector3(0, 0.205f * s, -0.008f), Quaternion.identity, new Vector3(m.IsObsidian ? 1.24f : 1.08f, s, s));
 
             // Wave 13 Solid Continuous Torso-to-Shoulder Ball-Socket Axle Bridges + Scapular Hydraulic Struts (ZERO floating arm gaps!)
             float shLocalY = m.Shoulder.y - m.ChestCore.y;
@@ -351,13 +356,13 @@ namespace Steelbond.RobotArt
 
             Material waistCylMat = m.IsObsidian ? matSecondary : matEndo;
             AddTelescopingPiston(rig, driver, BodyPartId.TorsoCore, "LumbarPistonL",
-                rig.Pelvis, new Vector3(-0.145f * s, 0.04f, 0.03f),
-                rig.ChestCore, new Vector3(-0.155f * s, -0.15f * s, 0.04f),
-                waistCylMat, matChrome, 0.84f * s);
+                rig.Pelvis, new Vector3(-0.118f * s, 0.04f, 0.025f),
+                rig.ChestCore, new Vector3(-0.168f * s, -0.14f * s, 0.035f),
+                waistCylMat, matChrome, 0.78f * s);
             AddTelescopingPiston(rig, driver, BodyPartId.TorsoCore, "LumbarPistonR",
-                rig.Pelvis, new Vector3( 0.145f * s, 0.04f, 0.03f),
-                rig.ChestCore, new Vector3( 0.155f * s, -0.15f * s, 0.04f),
-                waistCylMat, matChrome, 0.84f * s);
+                rig.Pelvis, new Vector3( 0.118f * s, 0.04f, 0.025f),
+                rig.ChestCore, new Vector3( 0.168f * s, -0.14f * s, 0.035f),
+                waistCylMat, matChrome, 0.78f * s);
 
             // --- COMPACT RECESSED INTERNAL TURBINE CORE (TUCKED INSIDE RIBCAGE — ZERO CHEST BLOB IN FULL ARMOR!) ---
             Renderer coreOrbRend = AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Endo, "Endo_ReactorCoreOrb", rig.ChestCore,
@@ -501,23 +506,24 @@ namespace Steelbond.RobotArt
             Material matEndo, Material matDarkAlloy, Material matChrome, Material matCopper, Material matHose,
             Material matPrimary, Material matSecondary, Material matFaceMesh, Material matVisor)
         {
-            float s = m.IsShogun ? 1.00f : (m.IsObsidian ? 1.04f : 0.96f);
+            // Wave 15 Compact Heroic 8.8-Head Scale (low-seated head nested cleanly between high trapezius collars!)
+            float s = m.HeadScale;
 
             AddPartMesh(rig, BodyPartId.Head, LayerKind.Endo, "Endo_NeckColumn", rig.Neck, MechaMeshId.EndoVertebra, matDarkAlloy,
-                new Vector3(0, 0.045f, 0), Quaternion.identity, Vector3.one * (0.82f * s));
+                new Vector3(0, 0.032f, 0), Quaternion.identity, Vector3.one * (0.76f * s));
             AddPartMesh(rig, BodyPartId.Head, LayerKind.Endo, "Endo_NeckCoil", rig.Neck, MechaMeshId.EndoCopperCoil, matCopper,
-                new Vector3(0, 0.025f, 0), Quaternion.Euler(0, 0, 90f), new Vector3(0.70f, 0.64f, 0.64f) * s);
+                new Vector3(0, 0.018f, 0), Quaternion.Euler(0, 0, 90f), new Vector3(0.66f, 0.60f, 0.60f) * s);
             AddPartMesh(rig, BodyPartId.Head, LayerKind.Endo, "Endo_NeckDataHose", rig.Neck, MechaMeshId.EndoBraidedHoseLoop, matHose,
-                new Vector3(0, 0.035f, -0.015f), Quaternion.identity, Vector3.one * (0.78f * s));
+                new Vector3(0, 0.025f, -0.012f), Quaternion.identity, Vector3.one * (0.72f * s));
 
             AddTelescopingPiston(rig, driver, BodyPartId.Head, "NeckPistonL",
-                rig.ChestCore, new Vector3(-0.072f * s, 0.20f * s, -0.032f),
-                rig.Head, new Vector3(-0.058f * s, -0.045f, -0.042f),
-                matDarkAlloy, matChrome, 0.45f * s);
+                rig.ChestCore, new Vector3(-0.072f * m.BodyScale, 0.24f * m.BodyScale, -0.030f),
+                rig.Head, new Vector3(-0.054f * s, -0.040f * s, -0.038f * s),
+                matDarkAlloy, matChrome, 0.44f * s);
             AddTelescopingPiston(rig, driver, BodyPartId.Head, "NeckPistonR",
-                rig.ChestCore, new Vector3( 0.072f * s, 0.20f * s, -0.032f),
-                rig.Head, new Vector3( 0.058f * s, -0.045f, -0.042f),
-                matDarkAlloy, matChrome, 0.45f * s);
+                rig.ChestCore, new Vector3( 0.072f * m.BodyScale, 0.24f * m.BodyScale, -0.030f),
+                rig.Head, new Vector3( 0.054f * s, -0.040f * s, -0.038f * s),
+                matDarkAlloy, matChrome, 0.44f * s);
 
             AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_HeadSkull", rig.Head, MechaMeshId.FuncHeadSkull,
                 m.IsObsidian || m.IsShogun ? matDarkAlloy : matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
@@ -754,9 +760,9 @@ namespace Steelbond.RobotArt
                 AddChildMesh("PauldronBronzeTrim", ramPauldron, MechaMeshId.ArmorOrPauldronTrim, matSecondary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
                 AddChildMesh("PauldronVents", ramPauldron, MechaMeshId.ArmorOrPauldronVents, matFaceMesh, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
                 AddChildMesh("PauldronAmberSlitF", ramPauldron, MechaMeshId.FuncSubframeGlowBar, matCore,
-                    new Vector3(side * 0.218f * s, -0.006f * s, 0.160f * s), Quaternion.Euler(10f, side * 44f, side * -12f), new Vector3(1.30f, 0.42f, 0.52f) * s);
+                    new Vector3(side * 0.162f * s, 0.018f * s, 0.144f * s), Quaternion.Euler(10f, side * 42f, side * -8f), new Vector3(1.12f, 0.38f, 0.48f) * s);
                 AddChildMesh("PauldronAmberSlitSide", ramPauldron, MechaMeshId.FuncSubframeGlowBar, matCore,
-                    new Vector3(side * 0.274f * s, -0.022f * s, 0.012f * s), Quaternion.Euler(0f, side * 88f, side * -14f), new Vector3(1.12f, 0.42f, 0.52f) * s);
+                    new Vector3(side * 0.200f * s, 0.012f * s, 0.010f * s), Quaternion.Euler(0f, side * 88f, side * -8f), new Vector3(0.95f, 0.38f, 0.48f) * s);
                 rig.RegisterArmorPlate(part, ramPauldron, detachTier: 2, $"Armor_{prefix}_RamPauldron");
 
                 Transform bicep = CreateArmorPlateRoot($"Armor_{prefix}_BicepShell", upperArm, Vector3.zero, Quaternion.identity);
@@ -790,10 +796,11 @@ namespace Steelbond.RobotArt
             Transform shin = isLeft ? rig.LeftShin : rig.RightShin;
             Transform foot = isLeft ? rig.LeftFoot : rig.RightFoot;
 
+            // Wave 15 Iconic Real Steel Twin Rotary Hip Gear Drums flanking the compact central pelvic keel!
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Endo, $"Endo_HipServo_{suffix}", hip, MechaMeshId.EndoServoDrum, matDarkAlloy,
-                Vector3.zero, Quaternion.identity, Vector3.one * (0.96f * s));
-            AddPartMesh(rig, BodyPartId.Legs, LayerKind.Endo, $"Endo_HipCoil_{suffix}", hip, MechaMeshId.EndoCopperCoil, matCopper,
-                Vector3.zero, Quaternion.identity, Vector3.one * (0.96f * s));
+                new Vector3(-side * 0.024f * s, 0.015f * s, 0f), Quaternion.identity, new Vector3(0.92f, 1.38f, 1.38f) * s);
+            AddPartMesh(rig, BodyPartId.Legs, LayerKind.Endo, $"Endo_HipCoil_{suffix}", hip, MechaMeshId.EndoCopperCoil, matSecondary,
+                new Vector3(-side * 0.024f * s, 0.015f * s, 0f), Quaternion.identity, new Vector3(0.86f, 1.28f, 1.28f) * s);
 
             float thighLen = Vector3.Distance(hip.position, knee.position);
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Endo, $"Endo_ThighTruss_{suffix}", thigh, MechaMeshId.EndoLimbTruss, matEndo,
@@ -857,11 +864,11 @@ namespace Steelbond.RobotArt
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_CombatBootTrim_{suffix}", foot,
                 bootTrimId, matSecondary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_BootSoleTread_{suffix}", foot, MechaMeshId.ArmorOrHazardTrimBar,
-                matHose, new Vector3(0, -0.062f * s, 0.03f * s), Quaternion.identity, new Vector3(0.92f * s, 0.42f * s, 8.8f * s));
+                matHose, new Vector3(0, -0.080f * s, 0.03f * s), Quaternion.identity, new Vector3(0.92f * s, 0.36f * s, 8.8f * s));
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_BootToeLed_{suffix}", foot,
                 MechaMeshId.FuncSubframeGlowBar, matCore,
-                new Vector3(0, -0.044f * s, (m.IsObsidian ? 0.242f : 0.208f) * s), Quaternion.identity,
-                new Vector3(m.IsObsidian ? 0.72f : 0.42f, 0.36f, 0.45f) * s);
+                new Vector3(0, -0.060f * s, (m.IsObsidian ? 0.240f : 0.208f) * s), Quaternion.identity,
+                new Vector3(m.IsObsidian ? 0.70f : 0.40f, 0.34f, 0.44f) * s);
 
             if (m.IsShogun)
             {
@@ -918,23 +925,23 @@ namespace Steelbond.RobotArt
         private static void BuildHitboxesStrikeVolumesAndSelfCollision(RobotRigRefs rig, RobotMetrics m)
         {
             float s = m.BodyScale;
-            float headS = m.IsObsidian ? 1.04f : 0.96f;
+            float headS = m.HeadScale;
 
-            // ==================== 1. TIGHT PER-LIMB HITBOX COLLIDERS (Layer RobotHitbox = 8, within ~1 cm of mesh!) ====================
-            // Head & Neck
+            // ==================== 1. TIGHT PER-LIMB HITBOX COLLIDERS (Layer RobotHitbox = 8, matched to Wave 15 Heroic Canon!) ====================
+            // Compact Low-Seated Head
             AddCapsuleHitbox(rig, rig.Head, BodyPartId.Head, new Vector3(0, 0.030f * headS, 0), 0.115f * headS, 0.275f * headS, direction: 1, 1.15f);
 
-            // Slim Chest (horizontal capsule hugging ribcage/pecs) + Narrow Abdomen (vertical capsule)
-            float chestRad = m.IsObsidian ? 0.175f * s : 0.148f * s;
-            float chestSpan = m.IsObsidian ? 0.56f * s : 0.46f * s;
-            AddCapsuleHitbox(rig, rig.ChestCore, BodyPartId.TorsoCore, new Vector3(0, 0.025f * s, 0.015f), chestRad, chestSpan, direction: 0, 1.0f);
-            AddCapsuleHitbox(rig, rig.Spine, BodyPartId.TorsoCore, new Vector3(0, 0.08f * s, 0.005f), (m.IsObsidian ? 0.142f : 0.128f) * s, 0.30f * s, direction: 1, 1.0f);
+            // Broad Heroic V-Taper Chest (horizontal capsule) + Lean Tapered Boxer Waist (vertical capsule)
+            float chestRad = m.IsObsidian ? 0.185f * s : 0.162f * s;
+            float chestSpan = m.IsObsidian ? 0.66f * s : 0.56f * s;
+            AddCapsuleHitbox(rig, rig.ChestCore, BodyPartId.TorsoCore, new Vector3(0, 0.045f * s, 0.015f), chestRad, chestSpan, direction: 0, 1.0f);
+            AddCapsuleHitbox(rig, rig.Spine, BodyPartId.TorsoCore, new Vector3(0, 0.08f * s, 0.005f), (m.IsObsidian ? 0.132f : 0.118f) * s, 0.32f * s, direction: 1, 1.0f);
 
-            // Arms (UpperArm + Forearm guard surface + Glove guard surface!)
+            // Long Heavy Piston-Braced Boxer Arms
             float upperLen = Vector3.Distance(rig.LeftShoulder.position, rig.LeftElbow.position);
             float foreLen = Vector3.Distance(rig.LeftElbow.position, rig.LeftFist.position);
-            float upperRad = (m.IsObsidian ? 0.102f : 0.084f) * s;
-            float foreRad = (m.IsObsidian ? 0.108f : 0.084f) * s;
+            float upperRad = (m.IsObsidian ? 0.104f : 0.088f) * s;
+            float foreRad = (m.IsObsidian ? 0.118f : 0.098f) * s;
 
             AddCapsuleHitbox(rig, rig.LeftUpperArm, BodyPartId.LeftArm, Vector3.zero, upperRad, upperLen * 0.95f, direction: 1, 0.90f, isGuardSurface: false);
             AddCapsuleHitbox(rig, rig.LeftForearm, BodyPartId.LeftArm, Vector3.zero, foreRad, foreLen * 0.95f, direction: 1, 0.85f, isGuardSurface: true);
@@ -944,13 +951,13 @@ namespace Steelbond.RobotArt
             AddCapsuleHitbox(rig, rig.RightForearm, BodyPartId.RightArm, Vector3.zero, foreRad, foreLen * 0.95f, direction: 1, 0.85f, isGuardSurface: true);
             AddSphereHitbox(rig, rig.RightFist, BodyPartId.RightArm, m.GloveCenterLocal, m.GloveRadius, 0.65f, isGuardSurface: true);
 
-            // Legs (Pelvis + Tight Thigh & Shin capsules)
+            // Compact Rotary-Drum Pelvis + Long 51%-H Pillar Legs
             float thighLen = Vector3.Distance(rig.LeftHip.position, rig.LeftKnee.position);
             float shinLen = Vector3.Distance(rig.LeftKnee.position, rig.LeftFoot.position);
-            float thighRad = (m.IsObsidian ? 0.118f : 0.100f) * s;
-            float shinRad = (m.IsObsidian ? 0.108f : 0.090f) * s;
+            float thighRad = (m.IsObsidian ? 0.122f : 0.102f) * s;
+            float shinRad = (m.IsObsidian ? 0.112f : 0.092f) * s;
 
-            AddCapsuleHitbox(rig, rig.Pelvis, BodyPartId.Legs, Vector3.zero, 0.132f * s, 0.34f * s, direction: 0, 0.95f);
+            AddCapsuleHitbox(rig, rig.Pelvis, BodyPartId.Legs, Vector3.zero, 0.126f * s, 0.32f * s, direction: 0, 0.95f);
             AddCapsuleHitbox(rig, rig.LeftThigh, BodyPartId.Legs, Vector3.zero, thighRad, thighLen * 0.94f, direction: 1, 0.95f);
             AddCapsuleHitbox(rig, rig.RightThigh, BodyPartId.Legs, Vector3.zero, thighRad, thighLen * 0.94f, direction: 1, 0.95f);
             AddCapsuleHitbox(rig, rig.LeftShin, BodyPartId.Legs, Vector3.zero, shinRad, shinLen * 0.94f, direction: 1, 0.95f);

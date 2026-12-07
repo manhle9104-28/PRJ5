@@ -34,10 +34,10 @@ namespace Steelbond.Cameras
 
         [Header("Third Person Fighter Settings")]
         public float ThirdPersonFov = 48f;
-        public float ThirdPersonMinDist = 3.6f;
-        public float ThirdPersonMaxDist = 6.2f;
-        public float ThirdPersonHeight = 2.15f;
-        public float ThirdPersonLateralLead = 1.65f;
+        public float ThirdPersonMinDist = 3.95f;
+        public float ThirdPersonMaxDist = 6.55f;
+        public float ThirdPersonHeight = 1.82f;
+        public float ThirdPersonLateralLead = 1.72f;
 
         [Header("Overhead Tactical Settings")]
         public float OverheadHeight = 9.2f;
@@ -45,8 +45,8 @@ namespace Steelbond.Cameras
         public float OverheadFov = 50f;
 
         [Header("Broadcast TV Settings")]
-        public float BroadcastSideDistance = 5.75f;
-        public float BroadcastHeight = 3.05f;
+        public float BroadcastSideDistance = 6.05f;
+        public float BroadcastHeight = 2.42f;
         public float BroadcastBaseFov = 42f;
         public float BroadcastZoomFov = 33f;
 
@@ -57,7 +57,7 @@ namespace Steelbond.Cameras
         public float OrbitSensitivity = 0.34f;
         public float ZoomSensitivity = 0.55f;
         public float MinInspectDistance = 0.95f;
-        public float MaxInspectDistance = 7.2f;
+        public float MaxInspectDistance = 7.6f;
         public float GarageInspectFov = 42f;
 
         public CameraMode CurrentMode { get; private set; } = CameraMode.GarageInspect;
@@ -76,15 +76,15 @@ namespace Steelbond.Cameras
         private float _smoothedFov = 45f;
         private bool _poseInitialized;
 
-        // Garage inspect orbit state
+        // Garage inspect orbit state (Wave 15 heroic low-angle framing for 2.32-2.56m boxers)
         private float _inspectYawOffset = 26f;
-        private float _inspectPitch = 6f;
-        private float _inspectDistance = 3.95f;
+        private float _inspectPitch = -1.6f;
+        private float _inspectDistance = 4.42f;
         private float _targetInspectYawOffset = 26f;
-        private float _targetInspectPitch = 6f;
-        private float _targetInspectDistance = 3.95f;
-        private Vector3 _inspectLocalFocusOffset = new Vector3(0f, 1.28f, 0f);
-        private Vector3 _targetInspectLocalFocusOffset = new Vector3(0f, 1.28f, 0f);
+        private float _targetInspectPitch = -1.6f;
+        private float _targetInspectDistance = 4.42f;
+        private Vector3 _inspectLocalFocusOffset = new Vector3(0f, 1.34f, 0f);
+        private Vector3 _targetInspectLocalFocusOffset = new Vector3(0f, 1.34f, 0f);
         private Transform _inspectFocusJoint;
         private float _manualOrbitPauseTimer = 4.0f;
         private bool _dualCompareInspectActive;
@@ -271,63 +271,65 @@ namespace Steelbond.Cameras
             _manualOrbitPauseTimer = HangarEntryTurntableDelay;
 
             var rig = _inspectTargetRig != null ? _inspectTargetRig : _playerRig;
+            bool isColossal = rig != null && rig.ModelId == RobotModelId.ObsidianRex;
+            bool isHeavy = rig != null && rig.ModelId == RobotModelId.ShogunPulse;
 
             if (key.Contains("voice") || key.Contains("showcase") || key.Contains("studio") || key.Contains("xem chiêu"))
             {
                 _voiceShowcaseInspectActive = true;
-                _targetInspectLocalFocusOffset = new Vector3(0f, 1.24f, 0f);
-                _targetInspectDistance = 4.18f;
-                _targetInspectPitch = 8f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, isColossal ? 1.38f : 1.34f, 0f);
+                _targetInspectDistance = isColossal ? 4.62f : 4.48f;
+                _targetInspectPitch = 1.5f;
                 _targetInspectYawOffset = 22f;
             }
             else if (key.Contains("dual") || key.Contains("compare") || key.Contains("so sánh") || key.Contains("2 mẫu"))
             {
                 _dualCompareInspectActive = true;
                 _manualOrbitPauseTimer = HangarEntryTurntableDelay + 2.0f;
-                _targetInspectLocalFocusOffset = new Vector3(0f, 1.32f, 0f);
-                _targetInspectDistance = 4.95f;
-                _targetInspectPitch = 12f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, 1.36f, 0f);
+                _targetInspectDistance = 5.35f;
+                _targetInspectPitch = 3.5f;
                 _targetInspectYawOffset = 6f;
             }
             else if (key.Contains("head") || key.Contains("đầu") || key.Contains("kính"))
             {
                 _inspectFocusJoint = rig != null ? (rig.Head != null ? rig.Head : rig.Neck) : null;
-                _targetInspectLocalFocusOffset = new Vector3(0f, 2.15f, 0.04f);
-                _targetInspectDistance = 1.32f;
-                _targetInspectPitch = 4f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, isColossal ? 2.40f : (isHeavy ? 2.30f : 2.24f), 0.04f);
+                _targetInspectDistance = 1.38f;
+                _targetInspectPitch = -1.0f;
                 _targetInspectYawOffset = 22f;
             }
             else if (key.Contains("core") || key.Contains("torso") || key.Contains("lõi") || key.Contains("ngực"))
             {
                 _inspectFocusJoint = rig != null ? (rig.ChestCore != null ? rig.ChestCore : rig.Spine) : null;
-                _targetInspectLocalFocusOffset = new Vector3(0f, 1.66f, 0.06f);
-                _targetInspectDistance = 1.52f;
-                _targetInspectPitch = 5f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, isColossal ? 1.92f : 1.84f, 0.06f);
+                _targetInspectDistance = 1.62f;
+                _targetInspectPitch = 2.0f;
                 _targetInspectYawOffset = 18f;
             }
             else if (key.Contains("arm") || key.Contains("tay") || key.Contains("vai"))
             {
                 _inspectFocusJoint = rig != null ? (rig.LeftUpperArm != null ? rig.LeftUpperArm : rig.LeftShoulder) : null;
-                _targetInspectLocalFocusOffset = new Vector3(-0.46f, 1.56f, 0.08f);
-                _targetInspectDistance = 1.80f;
-                _targetInspectPitch = 8f;
+                _targetInspectLocalFocusOffset = new Vector3(-0.48f, isColossal ? 1.78f : 1.70f, 0.08f);
+                _targetInspectDistance = 1.92f;
+                _targetInspectPitch = 4.0f;
                 _targetInspectYawOffset = -44f;
             }
             else if (key.Contains("leg") || key.Contains("chân") || key.Contains("gối"))
             {
                 _inspectFocusJoint = rig != null ? (rig.LeftKnee != null ? rig.LeftKnee : rig.Pelvis) : null;
-                _targetInspectLocalFocusOffset = new Vector3(0f, 0.72f, 0.04f);
-                _targetInspectDistance = 2.20f;
-                _targetInspectPitch = 12f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, isColossal ? 0.82f : 0.78f, 0.04f);
+                _targetInspectDistance = 2.45f;
+                _targetInspectPitch = 8.0f;
                 _targetInspectYawOffset = 32f;
             }
             else
             {
-                // Default "Full" hero 3/4 view framing the entire 2.35m-2.63m silhouette with generous headroom
+                // Wave 15 Heroic Low-Angle Full-Body shot (cam Y ~1.22m pitching gently upward at Y ~1.34m, adaptive for 2.32-2.56m boxers)
                 _inspectFocusJoint = null;
-                _targetInspectLocalFocusOffset = new Vector3(0f, 1.28f, 0f);
-                _targetInspectDistance = 3.95f;
-                _targetInspectPitch = 6f;
+                _targetInspectLocalFocusOffset = new Vector3(0f, isColossal ? 1.36f : (isHeavy ? 1.34f : 1.32f), 0f);
+                _targetInspectDistance = isColossal ? 4.58f : (isHeavy ? 4.44f : 4.32f);
+                _targetInspectPitch = isColossal ? -1.8f : (isHeavy ? -1.6f : -1.5f);
                 _targetInspectYawOffset = 26f;
             }
 
@@ -632,15 +634,15 @@ namespace Steelbond.Cameras
             float camDist = Mathf.Lerp(ThirdPersonMinDist, ThirdPersonMaxDist, t);
             float lateral = Mathf.Lerp(ThirdPersonLateralLead, ThirdPersonLateralLead * 1.45f, t);
 
-            // Over-the-right-shoulder cinematic boxing angle framing both fighters
-            pos = midpoint - fwd * (camDist * 0.72f) + right * lateral + Vector3.up * (ThirdPersonHeight + t * 0.45f);
+            // Over-the-right-shoulder cinematic boxing angle framing both 2.32-2.56m fighters with heroic weight
+            pos = midpoint - fwd * (camDist * 0.72f) + right * lateral + Vector3.up * (ThirdPersonHeight + t * 0.36f);
 
             // Keep inside outer stadium walls & clear of corner stanchions
             pos.x = Mathf.Clamp(pos.x, -6.9f, 6.9f);
             pos.z = Mathf.Clamp(pos.z, -6.9f, 6.9f);
-            pos.y = Mathf.Clamp(pos.y, 1.55f, 4.2f);
+            pos.y = Mathf.Clamp(pos.y, 1.25f, 3.85f);
 
-            Vector3 lookTarget = midpoint + Vector3.up * 1.32f;
+            Vector3 lookTarget = midpoint + Vector3.up * 1.42f;
             rot = Quaternion.LookRotation((lookTarget - pos).normalized, Vector3.up);
             fov = Mathf.Lerp(ThirdPersonFov, ThirdPersonFov + 7f, t);
         }
@@ -679,13 +681,13 @@ namespace Steelbond.Cameras
             float distFactor = Mathf.InverseLerp(1.4f, 6.2f, separation);
             float camSideDist = Mathf.Lerp(BroadcastSideDistance - 0.35f, BroadcastSideDistance + 0.95f, distFactor);
 
-            // Elevated ringside crane vantage cleanly clears the Y=1.75m top ring cable across all exchanges
+            // Low-crane ringside vantage cleanly clears Y=1.75m top cable while giving 2.56m boxers monumental scale
             pos = new Vector3(
                 midpoint.x * 0.38f + side.x * camSideDist,
-                BroadcastHeight + distFactor * 0.32f,
+                BroadcastHeight + distFactor * 0.28f,
                 midpoint.z * 0.45f + side.z * camSideDist);
 
-            Vector3 lookTarget = midpoint + Vector3.up * 1.18f;
+            Vector3 lookTarget = midpoint + Vector3.up * 1.34f;
             rot = Quaternion.LookRotation((lookTarget - pos).normalized, Vector3.up);
             float baseFov = Mathf.Lerp(BroadcastBaseFov - 2f, BroadcastBaseFov + 5f, distFactor);
             fov = Mathf.Lerp(baseFov, BroadcastZoomFov, _broadcastZoomPulse);
@@ -781,20 +783,20 @@ namespace Steelbond.Cameras
 
         private void ComputeReplayPose(out Vector3 pos, out Quaternion rot, out float fov)
         {
-            // Dramatic sweeping slow-mo hero arc around the knockdown impact (negated pitch keeps camera elevated)
+            // Dramatic low-angle sweeping slow-mo hero arc around the knockdown impact for 2.32-2.56m boxers
             float sweepYaw = _replayStartYawDeg + Mathf.Lerp(-32f, 82f, Mathf.SmoothStep(0f, 1f, _replayProgress01));
-            float pitch = Mathf.Lerp(8f, 18f, _replayProgress01);
-            float dist = Mathf.Lerp(2.45f, 3.15f, _replayProgress01);
+            float pitch = Mathf.Lerp(2f, 12f, _replayProgress01);
+            float dist = Mathf.Lerp(2.75f, 3.45f, _replayProgress01);
 
             Quaternion arc = Quaternion.Euler(-pitch, sweepYaw, 0f);
             Vector3 target = _replayFocusPoint;
-            target.y = Mathf.Clamp(target.y, 0.75f, 2.0f);
+            target.y = Mathf.Clamp(target.y, 0.80f, 2.25f);
 
             pos = target + arc * (Vector3.forward * dist);
-            pos.y = Mathf.Max(0.85f, pos.y);
+            pos.y = Mathf.Max(0.75f, pos.y);
             float dutchRoll = Mathf.Sin(_replayProgress01 * Mathf.PI) * 4.5f;
             rot = Quaternion.LookRotation((target - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, dutchRoll);
-            fov = Mathf.Lerp(35f, 41f, _replayProgress01);
+            fov = Mathf.Lerp(36f, 42f, _replayProgress01);
         }
 
         private void PollHotkeys()

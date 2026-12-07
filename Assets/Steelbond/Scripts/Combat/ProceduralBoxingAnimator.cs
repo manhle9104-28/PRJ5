@@ -107,6 +107,8 @@ namespace Steelbond.Combat
         private ArmChainRig _rightArmChain;
         private LegChainRig _leftLegChain;
         private LegChainRig _rightLegChain;
+        private float _restShoulderHalfWidth = 0.34f;
+        private float _restHeadAboveChestY = 0.42f;
         private ArmSpringState _leftArmSpring;
         private ArmSpringState _rightArmSpring;
         private SelfCollisionCapsule[] _ownCapsules = Array.Empty<SelfCollisionCapsule>();
@@ -361,6 +363,19 @@ namespace Steelbond.Combat
             _rightArmChain = BuildArmChain(rigRefs.RightShoulder, rigRefs.RightUpperArm, rigRefs.RightElbow, rigRefs.RightForearm, rigRefs.RightFist);
             _leftLegChain = BuildLegChain(rigRefs.LeftHip, rigRefs.LeftThigh, rigRefs.LeftKnee, rigRefs.LeftShin, rigRefs.LeftFoot);
             _rightLegChain = BuildLegChain(rigRefs.RightHip, rigRefs.RightThigh, rigRefs.RightKnee, rigRefs.RightShin, rigRefs.RightFoot);
+
+            // Measure live shoulder half-width and chest-to-head vertical offset so all 2.32-2.56m heroic rigs
+            // clear broad V-taper pectorals cleanly with zero glove-into-chest clipping!
+            if (rigRefs.LeftShoulder != null && rigRefs.RightShoulder != null)
+            {
+                float halfW = Vector3.Distance(rigRefs.LeftShoulder.position, rigRefs.RightShoulder.position) * 0.5f;
+                if (halfW > 0.15f) _restShoulderHalfWidth = halfW;
+            }
+            if (rigRefs.ChestCore != null && rigRefs.Head != null)
+            {
+                float dy = rigRefs.Head.position.y - rigRefs.ChestCore.position.y;
+                if (dy > 0.18f) _restHeadAboveChestY = dy;
+            }
         }
 
         private ArmChainRig BuildArmChain(Transform shoulder, Transform upperArm, Transform elbow, Transform forearm, Transform fist)
@@ -1234,12 +1249,13 @@ namespace Steelbond.Combat
                 _gaitPhase = Mathf.MoveTowards(_gaitPhase, 0f, dt * 6f);
             }
 
-            // Compute stance foot positions in fighter root space (orthodox/southpaw athletic boxing base!)
-            Vector3 hLeftBase = new Vector3(_leftLegChain.RestFootRootLocal.x - 0.04f, _leftLegChain.SoleHeightFromFootPivot, 0.08f);
-            Vector3 hRightBase = new Vector3(_rightLegChain.RestFootRootLocal.x + 0.04f, _rightLegChain.SoleHeightFromFootPivot, -0.06f);
+            // Compute stance foot positions in fighter root space scaled cleanly to 51%-height pillar legs (zero bow-legged gap!)
+            float legScale = _leftLegChain.Valid ? Mathf.Clamp((_leftLegChain.UpperLength + _leftLegChain.LowerLength) / 1.05f, 0.90f, 1.25f) : 1.0f;
+            Vector3 hLeftBase = new Vector3(_leftLegChain.RestFootRootLocal.x - 0.02f, _leftLegChain.SoleHeightFromFootPivot, 0.07f * legScale);
+            Vector3 hRightBase = new Vector3(_rightLegChain.RestFootRootLocal.x + 0.02f, _rightLegChain.SoleHeightFromFootPivot, -0.05f * legScale);
 
-            Vector3 bLeftBase = new Vector3(_leftLegChain.RestFootRootLocal.x - 0.05f, _leftLegChain.SoleHeightFromFootPivot, 0.17f * m);
-            Vector3 bRightBase = new Vector3(_rightLegChain.RestFootRootLocal.x + 0.06f, _rightLegChain.SoleHeightFromFootPivot, -0.15f * m);
+            Vector3 bLeftBase = new Vector3(_leftLegChain.RestFootRootLocal.x - 0.035f, _leftLegChain.SoleHeightFromFootPivot, 0.18f * legScale * m);
+            Vector3 bRightBase = new Vector3(_rightLegChain.RestFootRootLocal.x + 0.045f, _rightLegChain.SoleHeightFromFootPivot, -0.16f * legScale * m);
 
             Vector3 leftFootLocal = Vector3.Lerp(hLeftBase, bLeftBase, hangarToBoxingBlend);
             Vector3 rightFootLocal = Vector3.Lerp(hRightBase, bRightBase, hangarToBoxingBlend);
@@ -1253,7 +1269,7 @@ namespace Steelbond.Combat
             if (move01 > 0.06f && !isRightLegKicking)
             {
                 Vector3 strideDir = new Vector3(_localMoveVelocity.x, 0f, _localMoveVelocity.z).normalized;
-                float strideLen = 0.24f * move01;
+                float strideLen = 0.25f * legScale * move01;
 
                 if (_gaitPhase < Mathf.PI)
                 {
@@ -1480,50 +1496,56 @@ namespace Steelbond.Combat
             float bob = Mathf.Sin(_animTime * idleBobFrequency);
             float weave = Mathf.Cos(_animTime * idleBobFrequency * 0.5f);
 
-            float reachScale = Mathf.Clamp(RightArmTotalReach / 0.94f, 0.85f, 1.22f);
+            // Wave 15: Scale hand & guard offsets smoothly to heroic 2.32-2.56m boxer arm reach (1.13-1.25m),
+            // live shoulder half-width (broad V-taper pecs), and chest-to-head height (zero glove-into-chest clipping!)
+            float reachScale = Mathf.Clamp(RightArmTotalReach / 0.94f, 0.85f, 1.38f);
+            float shoulderWidthScale = Mathf.Clamp(_restShoulderHalfWidth / 0.34f, 0.90f, 1.38f);
+            float hangarHandX = Mathf.Max(0.35f * reachScale, _restShoulderHalfWidth + 0.06f);
+            float openChinY = Mathf.Clamp(_restHeadAboveChestY * 0.26f, 0.09f, 0.16f);
+            float highGuardY = Mathf.Clamp(_restHeadAboveChestY * 0.66f, 0.24f, 0.36f);
 
             // Hangar open athletic stance (or menacing Zeus Victory Stalk arms-at-sides!)
             Vector3 hLeftHand = _isVictoryStalkActive
-                ? new Vector3(-0.34f, -0.34f + Mathf.Sin(_gaitPhase) * 0.04f, 0.14f + Mathf.Sin(_gaitPhase) * 0.06f) * reachScale
-                : new Vector3(-0.34f, 0.02f + bob * 0.012f, 0.28f) * reachScale;
+                ? new Vector3(-hangarHandX, -0.36f * reachScale + Mathf.Sin(_gaitPhase) * 0.04f, 0.16f * reachScale + Mathf.Sin(_gaitPhase) * 0.06f)
+                : new Vector3(-hangarHandX, -0.02f * reachScale + bob * 0.012f, 0.30f * reachScale);
             Vector3 hLeftPole = _isVictoryStalkActive
-                ? new Vector3(-0.46f, -0.30f, -0.14f) * reachScale
-                : new Vector3(-0.56f, -0.34f, -0.06f) * reachScale;
+                ? new Vector3(-(hangarHandX + 0.12f), -0.30f * reachScale, -0.14f * reachScale)
+                : new Vector3(-(hangarHandX + 0.18f), -0.34f * reachScale, -0.05f * reachScale);
             Vector3 hRightHand = _isVictoryStalkActive
-                ? new Vector3(0.34f, -0.34f - Mathf.Sin(_gaitPhase) * 0.04f, 0.14f - Mathf.Sin(_gaitPhase) * 0.06f) * reachScale
-                : new Vector3(0.34f, 0.04f - bob * 0.012f, 0.26f) * reachScale;
+                ? new Vector3(hangarHandX, -0.36f * reachScale - Mathf.Sin(_gaitPhase) * 0.04f, 0.16f * reachScale - Mathf.Sin(_gaitPhase) * 0.06f)
+                : new Vector3(hangarHandX, 0.00f * reachScale - bob * 0.012f, 0.28f * reachScale);
             Vector3 hRightPole = _isVictoryStalkActive
-                ? new Vector3(0.46f, -0.30f, -0.14f) * reachScale
-                : new Vector3(0.56f, -0.34f, -0.08f) * reachScale;
+                ? new Vector3(hangarHandX + 0.12f, -0.30f * reachScale, -0.14f * reachScale)
+                : new Vector3(hangarHandX + 0.18f, -0.34f * reachScale, -0.07f * reachScale);
 
-            // Real-Steel Orthodox Boxing Stance (GuardState.None: hands slightly lowered & wider so chin/visor is visibly open!)
-            Vector3 gLeftHand = new Vector3(-0.22f + weave * 0.02f, 0.10f + bob * 0.02f, 0.37f) * reachScale;
-            Vector3 gLeftPole = new Vector3(-0.48f, -0.32f, 0.08f) * reachScale;
-            Vector3 gRightHand = new Vector3(0.21f + weave * 0.02f, 0.12f - bob * 0.02f, 0.32f) * reachScale;
-            Vector3 gRightPole = new Vector3(0.48f, -0.34f, 0.05f) * reachScale;
+            // Real-Steel Orthodox Boxing Stance (GuardState.None: hands proudly forward of broad V-taper chest, chin/visor visibly open!)
+            Vector3 gLeftHand = new Vector3(-0.22f * shoulderWidthScale + weave * 0.02f, openChinY + bob * 0.02f, 0.40f * reachScale);
+            Vector3 gLeftPole = new Vector3(-0.48f * shoulderWidthScale, -0.32f * reachScale, 0.09f * reachScale);
+            Vector3 gRightHand = new Vector3(0.21f * shoulderWidthScale + weave * 0.02f, openChinY + 0.02f - bob * 0.02f, 0.35f * reachScale);
+            Vector3 gRightPole = new Vector3(0.48f * shoulderWidthScale, -0.34f * reachScale, 0.06f * reachScale);
 
             switch (guard)
             {
                 case GuardState.HighGuard:
-                    // Tight protective HighGuard: both gloves locked high over jaw & temples!
-                    gLeftHand = new Vector3(-0.13f, 0.25f, 0.33f) * reachScale;
-                    gLeftPole = new Vector3(-0.34f, -0.20f, 0.19f) * reachScale;
-                    gRightHand = new Vector3(0.13f, 0.25f, 0.32f) * reachScale;
-                    gRightPole = new Vector3(0.34f, -0.20f, 0.19f) * reachScale;
+                    // Tight protective HighGuard: both gloves locked high over jaw & temples, clearing broad pectorals cleanly!
+                    gLeftHand = new Vector3(-0.14f * shoulderWidthScale, highGuardY, 0.37f * reachScale);
+                    gLeftPole = new Vector3(-0.35f * shoulderWidthScale, -0.20f * reachScale, 0.20f * reachScale);
+                    gRightHand = new Vector3(0.14f * shoulderWidthScale, highGuardY, 0.36f * reachScale);
+                    gRightPole = new Vector3(0.35f * shoulderWidthScale, -0.20f * reachScale, 0.20f * reachScale);
                     break;
                 case GuardState.LowGuard:
-                    gLeftHand = new Vector3(-0.22f, 0.00f, 0.35f) * reachScale;
-                    gLeftPole = new Vector3(-0.42f, -0.36f, 0.12f) * reachScale;
-                    gRightHand = new Vector3(0.22f, 0.00f, 0.35f) * reachScale;
-                    gRightPole = new Vector3(0.42f, -0.36f, 0.12f) * reachScale;
+                    gLeftHand = new Vector3(-0.22f * shoulderWidthScale, -0.02f * reachScale, 0.38f * reachScale);
+                    gLeftPole = new Vector3(-0.43f * shoulderWidthScale, -0.36f * reachScale, 0.14f * reachScale);
+                    gRightHand = new Vector3(0.22f * shoulderWidthScale, -0.02f * reachScale, 0.38f * reachScale);
+                    gRightPole = new Vector3(0.43f * shoulderWidthScale, -0.36f * reachScale, 0.14f * reachScale);
                     break;
                 case GuardState.SlipLeft:
-                    gLeftHand = new Vector3(-0.20f, 0.16f, 0.35f) * reachScale;
-                    gRightHand = new Vector3(0.15f, 0.21f, 0.33f) * reachScale;
+                    gLeftHand = new Vector3(-0.20f * shoulderWidthScale, openChinY + 0.05f, 0.38f * reachScale);
+                    gRightHand = new Vector3(0.15f * shoulderWidthScale, openChinY + 0.10f, 0.36f * reachScale);
                     break;
                 case GuardState.SlipRight:
-                    gLeftHand = new Vector3(-0.15f, 0.21f, 0.33f) * reachScale;
-                    gRightHand = new Vector3(0.20f, 0.16f, 0.35f) * reachScale;
+                    gLeftHand = new Vector3(-0.15f * shoulderWidthScale, openChinY + 0.10f, 0.36f * reachScale);
+                    gRightHand = new Vector3(0.20f * shoulderWidthScale, openChinY + 0.05f, 0.38f * reachScale);
                     break;
             }
 
@@ -1576,11 +1598,11 @@ namespace Steelbond.Combat
             {
                 float lx = Mathf.Clamp(_shadowLeftHandNorm.x * 0.54f, -0.58f, 0.22f);
                 float ly = Mathf.Lerp(-0.22f, 0.30f, _shadowLeftHandNorm.y);
-                float lz = Mathf.Lerp(0.30f, 0.68f, _shadowLeftHandExt01);
+                float lz = Mathf.Lerp(0.34f, 0.68f, _shadowLeftHandExt01);
 
                 float rx = Mathf.Clamp(_shadowRightHandNorm.x * 0.54f, -0.22f, 0.58f);
                 float ry = Mathf.Lerp(-0.22f, 0.30f, _shadowRightHandNorm.y);
-                float rz = Mathf.Lerp(0.30f, 0.68f, _shadowRightHandExt01);
+                float rz = Mathf.Lerp(0.34f, 0.68f, _shadowRightHandExt01);
 
                 desiredLeftHandLocal = new Vector3(lx, ly, lz) * reachScale;
                 desiredLeftPoleLocal = new Vector3(Mathf.Min(-0.40f, lx - 0.22f), ly - 0.34f, Mathf.Lerp(0.06f, 0.24f, _shadowLeftHandExt01)) * reachScale;
@@ -2460,10 +2482,11 @@ namespace Steelbond.Combat
             ref Vector3 rHip, ref Vector3 rKnee, ref Vector3 rFoot)
         {
             float breath = Mathf.Sin(_animTime * 1.55f);
-            pelvisPos = new Vector3(0f, -0.04f + breath * 0.010f, 0f);
+            // Wave 15: Tall, commanding heroic stance (-0.022m subtle knee readiness showing full 51%-height pillar legs!)
+            pelvisPos = new Vector3(0f, -0.022f + breath * 0.009f, 0f);
             pelvisRot = new Vector3(2f, 10f * southpawMirror, 0f);
-            spineRot = new Vector3(3f + breath * 1.0f, 5f * southpawMirror, 0f);
-            chestRot = new Vector3(-1f - breath * 1.2f, 3f * southpawMirror, 0f);
+            spineRot = new Vector3(2.5f + breath * 1.0f, 5f * southpawMirror, 0f);
+            chestRot = new Vector3(-1.5f - breath * 1.2f, 3f * southpawMirror, 0f);
             headRot = new Vector3(1.5f, -15f * southpawMirror + Mathf.Sin(_animTime * 0.65f) * 3.0f, 0f);
 
             lHip = new Vector3(-10f, -5f, -3f);
@@ -2493,9 +2516,10 @@ namespace Steelbond.Combat
             // Wave 13 Heavyweight Gait: contralateral hip heave (+-4 deg) & shoulder counter-roll (+-6 deg)!
             float gaitSin = Mathf.Sin(_gaitPhase) * moveSpeed01;
 
+            // Wave 15: Tall heroic athletic boxing stance (-0.055m knee flex so 51%-height pillar legs stay commanding!)
             pelvisPos = new Vector3(
                 weave * 0.048f,
-                -0.085f + bob * 0.024f,
+                -0.055f + bob * 0.020f,
                 Mathf.Clamp(_localMoveVelocity.z, -1f, 1f) * 0.04f);
 
             pelvisRot = new Vector3(

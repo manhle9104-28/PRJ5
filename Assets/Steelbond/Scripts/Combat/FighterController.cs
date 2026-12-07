@@ -1448,9 +1448,12 @@ namespace Steelbond.Combat
                 }
             }
 
-            // Wave 13 Dynamic Braided Steel Ring-Cable Collision & Elastic Rebound (allows up to 0.34m physical cable bow!)
+            // Wave 13/15 Dynamic Braided Steel Ring-Cable Collision & Elastic Rebound (adaptive to 2.32-2.56m fighter height!)
+            float liveFighterHeight = rigRefs != null && rigRefs.Head != null
+                ? Mathf.Clamp(rigRefs.Head.position.y - transform.position.y + 0.18f, 2.15f, 2.65f)
+                : 2.42f;
             Vector3 cableImpulse = SteelRingCablePhysics.ResolveFighterRingCableCollision(
-                pos, totalVelocity, separationRadius, 2.25f, out float cableImpact01, out Vector3 _);
+                pos, totalVelocity, separationRadius, liveFighterHeight, out float cableImpact01, out Vector3 _);
             if (cableImpulse.sqrMagnitude > 1e-5f)
             {
                 _knockbackVelocity += new Vector3(cableImpulse.x, 0f, cableImpulse.z) * dt;
@@ -2015,7 +2018,7 @@ namespace Steelbond.Combat
                 (targetPart == BodyPartId.LeftArm || targetPart == BodyPartId.RightArm || hitGuardVolume))
             {
                 Transform defHead = defender.Rig != null ? defender.Rig.Head : null;
-                Vector3 headPos = defHead != null ? defHead.position : defender.transform.position + Vector3.up * 1.95f;
+                Vector3 headPos = defHead != null ? defHead.position : defender.transform.position + Vector3.up * 2.20f;
                 float horizDistToHead = Vector2.Distance(new Vector2(exactContactPoint.x, exactContactPoint.z), new Vector2(headPos.x, headPos.z));
                 if (exactContactPoint.y >= headPos.y - 0.36f || horizDistToHead <= 0.45f)
                 {
@@ -2037,13 +2040,15 @@ namespace Steelbond.Combat
             _attackPhase = AttackMotionPhase.HitHold;
             _attackPhaseElapsed = 0f;
 
-            // Wave 13 Pillar 1: Close-Range Physical Punch Smothering & Tangential Deflection
-            // Straight linear punches (LeftJab / RightCross) need >= 0.92m to extend; short interior strikes NEVER smother!
+            // Wave 13/15 Pillar 1: Close-Range Physical Punch Smothering & Tangential Deflection
+            // Straight linear punches (LeftJab / RightCross) need ~0.92-0.96m (scaled to 1.13-1.25m arm reach); interior strikes NEVER smother!
             Vector3 horizToDef = defender.transform.position - transform.position;
             horizToDef.y = 0f;
             float centerDist = horizToDef.magnitude;
             bool isStraightLinear = _currentSpec.Type == AttackType.LeftJab || _currentSpec.Type == AttackType.RightCross;
-            bool isSmothered = isStraightLinear && (centerDist < 0.92f || (_activePhaseNormalizedT < 0.42f && centerDist < 1.12f));
+            float liveArmReach = boxingAnimator != null ? Mathf.Max(boxingAnimator.LeftArmTotalReach, boxingAnimator.RightArmTotalReach) : 1.15f;
+            float smotherCloseDist = Mathf.Clamp(liveArmReach * 0.78f, 0.92f, 0.96f);
+            bool isSmothered = isStraightLinear && (centerDist < smotherCloseDist || (_activePhaseNormalizedT < 0.42f && centerDist < smotherCloseDist + 0.20f));
             LastStrikeWasSmothered = isSmothered;
             if (isSmothered)
             {
@@ -2992,7 +2997,7 @@ namespace Steelbond.Combat
                         ActiveDuration = 0.135f,
                         HitHoldDuration = 0.055f,
                         RecoilDuration = 0.210f,
-                        ReachMeters = 1.65f,
+                        ReachMeters = 1.76f,
                         LungeDistance = 0.24f,
                         HitStopSeconds = 0.048f,
                         IsHeavy = false,
@@ -3017,7 +3022,7 @@ namespace Steelbond.Combat
                         ActiveDuration = 0.155f,
                         HitHoldDuration = 0.065f,
                         RecoilDuration = 0.270f,
-                        ReachMeters = 1.78f,
+                        ReachMeters = 1.90f,
                         LungeDistance = 0.34f,
                         HitStopSeconds = 0.058f,
                         IsHeavy = false,
@@ -3042,7 +3047,7 @@ namespace Steelbond.Combat
                         ActiveDuration = 0.165f,
                         HitHoldDuration = 0.065f,
                         RecoilDuration = 0.290f,
-                        ReachMeters = 1.48f,
+                        ReachMeters = 1.56f,
                         LungeDistance = 0.26f,
                         HitStopSeconds = 0.064f,
                         IsHeavy = true,
@@ -3067,7 +3072,7 @@ namespace Steelbond.Combat
                         ActiveDuration = 0.170f,
                         HitHoldDuration = 0.070f,
                         RecoilDuration = 0.350f,
-                        ReachMeters = 1.52f,
+                        ReachMeters = 1.60f,
                         LungeDistance = 0.28f,
                         HitStopSeconds = 0.068f,
                         IsHeavy = true,
@@ -3240,7 +3245,7 @@ namespace Steelbond.Combat
                         ActiveDuration = 0.175f,
                         HitHoldDuration = 0.085f,
                         RecoilDuration = 0.480f,
-                        ReachMeters = 1.86f,
+                        ReachMeters = 1.98f,
                         LungeDistance = 0.44f,
                         HitStopSeconds = 0.080f,
                         IsHeavy = true,
