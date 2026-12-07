@@ -28,7 +28,7 @@ namespace Steelbond.Arena.Editor
         private const string MaskPath = "Assets/Steelbond/Models/DarkFantasy/Textures/DarkFantasy_MaskMap.png";
         private const string MonolithMatPath = "Assets/Steelbond/Materials/Mat_DarkFantasy_Monolith.mat";
 
-        [MenuItem("Steelbond/Lighting/Apply Wave 9 Dark Fantasy URP 6 Lighting")]
+        [MenuItem("Steelbond/Lighting/Apply Wave 14 Wukong Lighting & 60FPS URP")]
         public static void ApplyAllMenu()
         {
             Debug.Log("[SteelbondDarkFantasyLighting]\n" + ApplyAll());
@@ -202,21 +202,22 @@ namespace Steelbond.Arena.Editor
 
             urpAsset.supportsHDR = true;
             urpAsset.msaaSampleCount = 4;
-            urpAsset.shadowDistance = 150f;
+            urpAsset.supportsCameraOpaqueTexture = false;
+            urpAsset.shadowDistance = 55f;
             urpAsset.shadowCascadeCount = 4;
-            urpAsset.cascade4Split = new Vector3(0.05f, 0.15f, 0.40f);
-            urpAsset.shadowDepthBias = 0.28f;
-            urpAsset.shadowNormalBias = 0.35f;
+            urpAsset.cascade4Split = new Vector3(0.07f, 0.20f, 0.46f);
+            urpAsset.shadowDepthBias = 0.22f;
+            urpAsset.shadowNormalBias = 0.28f;
 
             var so = new SerializedObject(urpAsset);
             SetInt(so, "m_MainLightShadowmapResolution", 4096);
             SetInt(so, "m_AdditionalLightsShadowmapResolution", 2048);
-            SetFloat(so, "m_ShadowDistance", 150f);
+            SetFloat(so, "m_ShadowDistance", 55f);
             SetInt(so, "m_ShadowCascadeCount", 4);
-            SetVec3(so, "m_Cascade4Split", new Vector3(0.05f, 0.15f, 0.40f));
+            SetVec3(so, "m_Cascade4Split", new Vector3(0.07f, 0.20f, 0.46f));
             SetInt(so, "m_SoftShadowQuality", 3); // High
-            SetFloat(so, "m_ShadowDepthBias", 0.28f);
-            SetFloat(so, "m_ShadowNormalBias", 0.35f);
+            SetFloat(so, "m_ShadowDepthBias", 0.22f);
+            SetFloat(so, "m_ShadowNormalBias", 0.28f);
             // Enable Unity 6 Adaptive Probe Volumes (LightProbeSystem.ProbeVolumes = 1)
             SetInt(so, "m_LightProbeSystem", 1);
             SetInt(so, "m_ProbeVolumeSHBands", 1);
@@ -225,9 +226,9 @@ namespace Steelbond.Arena.Editor
 
             var lpProp = so.FindProperty("m_LightProbeSystem");
             var softProp = so.FindProperty("m_SoftShadowQuality");
-            sb.AppendLine($"URP6 Asset: MainShadow=4096, Dist={urpAsset.shadowDistance}m, Cascades={urpAsset.shadowCascadeCount}, Splits={urpAsset.cascade4Split}, SoftQuality={(softProp != null ? softProp.intValue.ToString() : "n/a")}, DepthBias={urpAsset.shadowDepthBias}, NormalBias={urpAsset.shadowNormalBias}, APV={(lpProp != null && lpProp.intValue == 1)}");
+            sb.AppendLine($"URP6 Asset (60FPS): MainShadow=4096, Dist={urpAsset.shadowDistance}m, Cascades={urpAsset.shadowCascadeCount}, Splits={urpAsset.cascade4Split}, SoftQuality={(softProp != null ? softProp.intValue.ToString() : "n/a")}, DepthBias={urpAsset.shadowDepthBias}, NormalBias={urpAsset.shadowNormalBias}, MSAA={urpAsset.msaaSampleCount}x, OpaqueTex={urpAsset.supportsCameraOpaqueTexture}, APV={(lpProp != null && lpProp.intValue == 1)}");
 
-            // SSAO High Quality (Intensity 1.2, Radius 0.4)
+            // High-Definition 60FPS SSAO (Half-Res bilateral blur, Intensity 1.25, Radius 0.38)
             var rendererListProp = so.FindProperty("m_RendererDataList");
             if (rendererListProp != null && rendererListProp.isArray)
             {
@@ -248,21 +249,23 @@ namespace Steelbond.Arena.Editor
                             {
                                 for (int e = 0; e < samples.enumNames.Length; e++)
                                 {
-                                    if (samples.enumNames[e].Equals("High", System.StringComparison.OrdinalIgnoreCase))
+                                    if (samples.enumNames[e].Equals("Medium", System.StringComparison.OrdinalIgnoreCase))
                                     {
                                         samples.enumValueIndex = e;
                                         break;
                                     }
                                 }
                             }
-                            SetRelFloat(settings, "Intensity", 1.2f);
-                            SetRelFloat(settings, "Radius", 0.4f);
-                            SetRelFloat(settings, "DirectLightingStrength", 0.22f);
+                            var downsample = settings.FindPropertyRelative("Downsample");
+                            if (downsample != null) downsample.boolValue = true;
+                            SetRelFloat(settings, "Intensity", 1.25f);
+                            SetRelFloat(settings, "Radius", 0.38f);
+                            SetRelFloat(settings, "DirectLightingStrength", 0.18f);
                             fSo.ApplyModifiedPropertiesWithoutUndo();
                         }
                         EditorUtility.SetDirty(feat);
                         EditorUtility.SetDirty(rd);
-                        sb.AppendLine($"SSAO ({rd.name}): Active=True, Samples=High, Intensity=1.2, Radius=0.4");
+                        sb.AppendLine($"SSAO ({rd.name}): Active=True, Downsample=True, Samples=Medium, Intensity=1.25, Radius=0.38");
                     }
                 }
             }
@@ -291,23 +294,31 @@ namespace Steelbond.Arena.Editor
 
             var ca = AddComp<ColorAdjustments>(profile);
             ca.postExposure.overrideState = true;
-            ca.postExposure.value = 0.1f;
+            ca.postExposure.value = 0.15f;
             ca.contrast.overrideState = true;
-            ca.contrast.value = 18f;
+            ca.contrast.value = 22f;
             ca.saturation.overrideState = true;
-            ca.saturation.value = -5f;
+            ca.saturation.value = -4f;
             ca.colorFilter.overrideState = true;
-            ca.colorFilter.value = new Color(0.96f, 0.98f, 1.0f, 1f);
+            ca.colorFilter.value = new Color(0.97f, 0.99f, 1.0f, 1f);
+
+            var split = AddComp<SplitToning>(profile);
+            split.shadows.overrideState = true;
+            split.shadows.value = new Color(0.43f, 0.54f, 0.66f, 1f); // cool slate-blue shadows (BMW Image 4)
+            split.highlights.overrideState = true;
+            split.highlights.value = new Color(1.0f, 0.91f, 0.78f, 1f); // warm sunlit daylight highlights
+            split.balance.overrideState = true;
+            split.balance.value = -10f;
 
             var bl = AddComp<Bloom>(profile);
             bl.intensity.overrideState = true;
-            bl.intensity.value = 0.25f;
+            bl.intensity.value = 0.30f;
             bl.threshold.overrideState = true;
-            bl.threshold.value = 1.2f;
+            bl.threshold.value = 1.05f;
             bl.scatter.overrideState = true;
-            bl.scatter.value = 0.56f;
+            bl.scatter.value = 0.58f;
             bl.clamp.overrideState = true;
-            bl.clamp.value = 2.5f;
+            bl.clamp.value = 3.0f;
             bl.highQualityFiltering.overrideState = true;
             bl.highQualityFiltering.value = true;
 
@@ -315,17 +326,17 @@ namespace Steelbond.Arena.Editor
             dof.mode.overrideState = true;
             dof.mode.value = DepthOfFieldMode.Bokeh;
             dof.focusDistance.overrideState = true;
-            dof.focusDistance.value = 4.2f;
+            dof.focusDistance.value = 4.6f;
             dof.focalLength.overrideState = true;
-            dof.focalLength.value = 38f;
+            dof.focalLength.value = 34f;
             dof.aperture.overrideState = true;
-            dof.aperture.value = 6.5f;
+            dof.aperture.value = 8.0f;
 
             var vg = AddComp<Vignette>(profile);
             vg.intensity.overrideState = true;
-            vg.intensity.value = 0.22f;
+            vg.intensity.value = 0.24f;
             vg.smoothness.overrideState = true;
-            vg.smoothness.value = 0.38f;
+            vg.smoothness.value = 0.40f;
             vg.color.overrideState = true;
             vg.color.value = Color.black;
 
@@ -335,7 +346,7 @@ namespace Steelbond.Arena.Editor
 
             EditorUtility.SetDirty(profile);
             AssetDatabase.SaveAssets();
-            sb.AppendLine($"PostProcessProfile: Comps={profile.components.Count} (ACES, ColorAdj exp=0.1/con=18/sat=-5, Bloom 0.25/1.2, Bokeh DoF 4.2m/38mm/f6.5, Vig 0.22)");
+            sb.AppendLine($"PostProcessProfile (Wukong Filmic): Comps={profile.components.Count} (ACES, ColorAdj exp=0.15/con=22/sat=-4, SplitToning, Bloom 0.30/1.05, Bokeh DoF 4.6m/34mm/f8, Vig 0.24)");
             return profile;
         }
 
@@ -360,18 +371,31 @@ namespace Steelbond.Arena.Editor
             }
             if (dir != null)
             {
-                dir.transform.rotation = Quaternion.Euler(25f, -42f, 0f);
-                dir.intensity = 2.8f;
+                // Wave 14 Black Myth: Wukong dramatic diagonal split key shaft (32° pitch, -48° yaw, 5200K, high contrast)
+                dir.transform.rotation = Quaternion.Euler(32f, -48f, 0f);
+                dir.intensity = 3.25f;
                 dir.useColorTemperature = true;
-                dir.colorTemperature = 5000f;
+                dir.colorTemperature = 5200f;
                 dir.color = Color.white;
                 dir.shadows = LightShadows.Soft;
-                dir.shadowStrength = 0.88f;
+                dir.shadowStrength = 0.94f;
                 var ld = dir.GetComponent<UniversalAdditionalLightData>() ?? dir.gameObject.AddComponent<UniversalAdditionalLightData>();
                 ld.usePipelineSettings = true;
                 EditorUtility.SetDirty(dir);
                 EditorUtility.SetDirty(ld);
-                sb.AppendLine($"DirectionalSun: Rot={dir.transform.eulerAngles}, Int={dir.intensity}, Temp={dir.colorTemperature}K, Shadows={dir.shadows}");
+                sb.AppendLine($"DirectionalSun (Wukong Split Key): Rot={dir.transform.eulerAngles}, Int={dir.intensity}, Temp={dir.colorTemperature}K, ShadowStr={dir.shadowStrength}, Shadows={dir.shadows}");
+            }
+
+            // Ensure all scene ReflectionProbes use OnDemand/ViaScripting (ZERO per-frame cubemap cost for 60 FPS!)
+            foreach (var rp in Object.FindObjectsByType<ReflectionProbe>())
+            {
+                if (rp == null) continue;
+                rp.mode = ReflectionProbeMode.Realtime;
+                rp.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+                rp.boxProjection = true;
+                rp.hdr = true;
+                rp.RenderProbe();
+                EditorUtility.SetDirty(rp);
             }
 
             // 2. Adaptive Probe Volume covering the arena (24x12x24m)

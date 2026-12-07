@@ -100,7 +100,41 @@ namespace Steelbond.RobotArt
         FuncSpCyberBoot = 75,
 
         // Wave 13 Continuous Torso-to-Shoulder Mechanical Linkage (Eliminates Floating Arms!)
-        EndoShoulderSocketBridge = 76
+        EndoShoulderSocketBridge = 76,
+
+        // Wave 14 Concept 1-3 Hero Trim Overlays, Perforated Vent Grilles & Dedicated Sculpt Parts
+        ArmorSpPauldronTrim = 77,
+        ArmorSpChestTrim = 78,
+        ArmorSpForearmTrim = 79,
+        ArmorSpThighTrim = 80,
+        ArmorSpShinTrim = 81,
+        FuncSpBootTrim = 82,
+        ArmorSpChestVents = 83,
+        ArmorSpPauldronVents = 84,
+
+        FuncOrChestGrille = 85,
+        ArmorOrAbdomenBelt = 86,
+        ArmorOrPauldronTrim = 87,
+        ArmorOrPauldronVents = 88,
+        ArmorOrChestTrim = 89,
+        ArmorOrForearmTrim = 90,
+        ArmorOrThighTrim = 91,
+        ArmorOrShinTrim = 92,
+        ArmorOrShinVent = 93,
+        FuncOrStomperBoot = 94,
+        FuncOrBootTrim = 95,
+
+        ArmorIcHeadBrimTrim = 96,
+        ArmorIcPauldronTrim = 97,
+        ArmorIcChestTrim = 98,
+        ArmorIcChestVents = 99,
+        ArmorIcPelvisArmor = 100,
+        ArmorIcForearmTrim = 101,
+        ArmorIcThighTrim = 102,
+        ArmorIcThighVent = 103,
+        ArmorIcShinTrim = 104,
+        ArmorIcShinVent = 105,
+        FuncIcBootTrim = 106
     }
 
     /// <summary>
@@ -756,6 +790,36 @@ namespace Steelbond.RobotArt
                 case MechaMeshId.FuncSpKneeGuard:
                 case MechaMeshId.ArmorSpShinCalf:
                 case MechaMeshId.FuncSpCyberBoot:
+                case MechaMeshId.ArmorSpPauldronTrim:
+                case MechaMeshId.ArmorSpChestTrim:
+                case MechaMeshId.ArmorSpForearmTrim:
+                case MechaMeshId.ArmorSpThighTrim:
+                case MechaMeshId.ArmorSpShinTrim:
+                case MechaMeshId.FuncSpBootTrim:
+                case MechaMeshId.ArmorSpChestVents:
+                case MechaMeshId.ArmorSpPauldronVents:
+                case MechaMeshId.FuncOrChestGrille:
+                case MechaMeshId.ArmorOrAbdomenBelt:
+                case MechaMeshId.ArmorOrPauldronTrim:
+                case MechaMeshId.ArmorOrPauldronVents:
+                case MechaMeshId.ArmorOrChestTrim:
+                case MechaMeshId.ArmorOrForearmTrim:
+                case MechaMeshId.ArmorOrThighTrim:
+                case MechaMeshId.ArmorOrShinTrim:
+                case MechaMeshId.ArmorOrShinVent:
+                case MechaMeshId.FuncOrStomperBoot:
+                case MechaMeshId.FuncOrBootTrim:
+                case MechaMeshId.ArmorIcHeadBrimTrim:
+                case MechaMeshId.ArmorIcPauldronTrim:
+                case MechaMeshId.ArmorIcChestTrim:
+                case MechaMeshId.ArmorIcChestVents:
+                case MechaMeshId.ArmorIcPelvisArmor:
+                case MechaMeshId.ArmorIcForearmTrim:
+                case MechaMeshId.ArmorIcThighTrim:
+                case MechaMeshId.ArmorIcThighVent:
+                case MechaMeshId.ArmorIcShinTrim:
+                case MechaMeshId.ArmorIcShinVent:
+                case MechaMeshId.FuncIcBootTrim:
                     b.AddBeveledBox(Vector3.zero, new Vector3(0.14f, 0.14f, 0.08f), 0.01f);
                     break;
 

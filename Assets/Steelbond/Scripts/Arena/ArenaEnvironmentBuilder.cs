@@ -26,11 +26,11 @@ namespace Steelbond.Arena
         public const float PitFloorY = -0.75f;
         public const float TrussHeightY = 7.5f;
 
-        // Wave 9 Dark Fantasy Cold Blue-Grey Atmosphere palette shared with SteelbondDarkFantasyLighting
-        public static readonly Color DarkFantasySkyColor = new Color(0.1176f, 0.1686f, 0.2392f, 1f);    // #1E2B3D
-        public static readonly Color DarkFantasyFogColor = new Color(0.1059f, 0.1490f, 0.2039f, 1f);    // #1B2634
-        public static readonly Color DarkFantasyGroundColor = new Color(0.0431f, 0.0588f, 0.0863f, 1f); // #0B0F16
-        public const float DarkFantasyFogDensity = 0.011f;
+        // Wave 14 Black Myth: Wukong Slate-Blue Atmospheric Depth palette shared with SteelbondDarkFantasyLighting
+        public static readonly Color DarkFantasySkyColor = new Color(0.1059f, 0.1569f, 0.2235f, 1f);    // #1B2839
+        public static readonly Color DarkFantasyFogColor = new Color(0.0863f, 0.1255f, 0.1725f, 1f);    // #16202C
+        public static readonly Color DarkFantasyGroundColor = new Color(0.0353f, 0.0471f, 0.0667f, 1f); // #090C11
+        public const float DarkFantasyFogDensity = 0.0125f;
 
         // Legacy aliases preserved for backwards compatibility with SteelbondUrpLightingOptimizer
         public static readonly Color MoonlitSkyColor = DarkFantasySkyColor;
@@ -156,7 +156,27 @@ namespace Steelbond.Arena
             BuildArenaHazardParticles();
 
             SetHazardMode(InitialHazardMode);
+            OptimizeArenaShadowCasters();
             RefreshReflectionProbe();
+        }
+
+        /// <summary>
+        /// Wave 14 Iter 2 (60 FPS P95 <= 16.6ms): disables ShadowCastingMode on all background
+        /// stadium trusses, distant seating/crowd props, chain-link cage walls, LED billboards,
+        /// volumetric cones, turnbuckles/small bolts, and floor decals — preserving ShadowCastingMode.On
+        /// strictly for primary foreground shadow-casters (the 4 corner stanchion MainColumns).
+        /// </summary>
+        private void OptimizeArenaShadowCasters()
+        {
+            if (_arenaRoot == null) return;
+            var renderers = _arenaRoot.GetComponentsInChildren<Renderer>(includeInactive: true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var r = renderers[i];
+                if (r == null) continue;
+                bool keepShadow = r.name == "MainColumn";
+                r.shadowCastingMode = keepShadow ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            }
         }
 
         /// <summary>
@@ -174,9 +194,9 @@ namespace Steelbond.Arena
                 case ArenaHazardMode.Dry:
                     if (deckMat != null)
                     {
-                        deckMat.SetColor("_BaseColor", new Color(0.88f, 0.90f, 0.94f, 1f));
-                        deckMat.SetFloat("_Smoothness", 0.48f);
-                        deckMat.SetFloat("_BumpScale", 0.95f);
+                        deckMat.SetColor("_BaseColor", new Color(0.92f, 0.94f, 0.98f, 1f));
+                        deckMat.SetFloat("_Smoothness", 0.78f);
+                        deckMat.SetFloat("_BumpScale", 0.85f);
                     }
                     SetActiveSafe(_oilPuddleGroup, false);
                     SetParticleEmission(_dustMotesPs, true);
@@ -860,28 +880,28 @@ namespace Steelbond.Arena
                 _mainFillLight.type = LightType.Directional;
             }
 
-            // Wave 9 Photorealistic Dark Fantasy Raking Sun: 25° low pitch, -42° yaw, intensity 2.8, 5000K, Soft Shadows
+            // Wave 14 Black Myth: Wukong Dramatic Split Key Light: 32° pitch, -48° yaw, intensity 3.25, 5200K, high-contrast Soft Shadows
             _mainFillLight.color = Color.white;
             _mainFillLight.useColorTemperature = true;
-            _mainFillLight.colorTemperature = 5000f;
-            _mainFillLight.intensity = 2.8f;
+            _mainFillLight.colorTemperature = 5200f;
+            _mainFillLight.intensity = 3.25f;
             _mainFillLight.shadows = LightShadows.Soft;
-            _mainFillLight.shadowStrength = 0.88f;
-            _mainFillLight.transform.rotation = Quaternion.Euler(25f, -42f, 0f);
+            _mainFillLight.shadowStrength = 0.94f;
+            _mainFillLight.transform.rotation = Quaternion.Euler(32f, -48f, 0f);
             var urpLightData = _mainFillLight.GetComponent<UniversalAdditionalLightData>();
             if (urpLightData == null) urpLightData = _mainFillLight.gameObject.AddComponent<UniversalAdditionalLightData>();
             urpLightData.usePipelineSettings = true;
 
-            // 1. Subtle Accent Key & Low-Elevation 25° Raking Volumetric God-Ray Shafts matching the sun angle
+            // 1. Subtle Accent Key & Dramatic 32° Diagonal Volumetric God-Ray Shafts matching the split key sun angle
             Vector3 keyPos = new Vector3(2.45f, 6.45f, 4.60f);
             Vector3 keyTarget = new Vector3(0f, 1.20f, 0f);
             var keySpot = FindOrCreateNamedSpot("Atom_KeySpotLight", group, keyPos, keyTarget,
-                Color.white, intensity: 68f, range: 18f, spotAngle: 56f, innerAngle: 32f, shadows: LightShadows.None,
-                useColorTemp: true, colorTempK: 5600f);
+                Color.white, intensity: 76f, range: 18f, spotAngle: 52f, innerAngle: 28f, shadows: LightShadows.None,
+                useColorTemp: true, colorTempK: 5400f);
             _warmKeySpots.Add(keySpot);
 
-            // Low-angle 25° volumetric god-ray shafts slanting along the -42° directional sun rays
-            Vector3 sunDir = (Quaternion.Euler(25f, -42f, 0f) * Vector3.forward).normalized;
+            // Dramatic 32° diagonal volumetric daylight shafts slanting along the -48° split key vector
+            Vector3 sunDir = (Quaternion.Euler(32f, -48f, 0f) * Vector3.forward).normalized;
             CreateDualLayerVolumetricShaft("SunRakingGodRay_0", group, new Vector3(0f, 1.4f, 0f) - sunDir * 10.5f, new Vector3(0f, 0.2f, 0f),
                 _materials.VolumetricWarmCoreMaterial, _materials.VolumetricWarmHaloMaterial, 0.95f);
             CreateDualLayerVolumetricShaft("SunRakingGodRay_1", group, new Vector3(-2.6f, 1.6f, 1.8f) - sunDir * 10.0f, new Vector3(-2.6f, 0.2f, 1.8f),
@@ -906,6 +926,14 @@ namespace Steelbond.Arena
             var frontRim = CreateSpotLight("FrontBalanceFillSpot", group, new Vector3(-4.8f, 4.2f, 4.6f), new Vector3(0f, 1.25f, 0f),
                 new Color(0.32f, 0.56f, 0.85f, 1f), intensity: 36f, range: 18f, spotAngle: 68f, innerAngle: 36f, shadows: LightShadows.None);
             _cyanRimSpots.Add(frontRim);
+
+            // Cool-silver backlit misty arena haze behind the ring (Image 4 BMW figure-ground separation)
+            CreateSpotLight("BMW_BacklitMistWash", group, new Vector3(0f, 7.6f, -11.5f), new Vector3(0f, 1.5f, 2.0f),
+                new Color(0.58f, 0.74f, 0.90f, 1f), intensity: 145f, range: 30f, spotAngle: 82f, innerAngle: 42f, shadows: LightShadows.None);
+            CreateDualLayerVolumetricShaft("BMW_BacklitMistShaft_0", group, new Vector3(-2.4f, 7.2f, -6.4f), new Vector3(-1.4f, 0.4f, -4.6f),
+                _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.58f);
+            CreateDualLayerVolumetricShaft("BMW_BacklitMistShaft_1", group, new Vector3(2.4f, 7.2f, -6.4f), new Vector3(1.4f, 0.4f, -4.6f),
+                _materials.VolumetricCyanCoreMaterial, _materials.VolumetricCyanHaloMaterial, 0.58f);
 
             // Cool-blue upper-deck stadium wash spots bathing the upper arena stands & catwalks in Real Steel blue
             CreateSpotLight("UpperDeckBlueWash_N", group, new Vector3(0f, 11.2f, -9.5f), new Vector3(0f, 3.0f, 12.0f),

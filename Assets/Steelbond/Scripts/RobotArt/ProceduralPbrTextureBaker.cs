@@ -23,7 +23,9 @@ namespace Steelbond.RobotArt
         IroncladFaceMesh = 11,
         ShogunIndigo = 12,
         ShogunGoldAccent = 13,
-        ShogunCalligraphy = 14
+        ShogunCalligraphy = 14,
+        ConceptClearcoatPaint = 15,
+        ConceptBrushedTrim = 16
     }
 
     public struct BakedPbrTextureSet
@@ -63,6 +65,8 @@ namespace Steelbond.RobotArt
                 case PbrTextureSetId.ShogunIndigo:     return "Tex_Shogun_Indigo";
                 case PbrTextureSetId.ShogunGoldAccent: return "Tex_Shogun_GoldAccent";
                 case PbrTextureSetId.ShogunCalligraphy: return "Tex_Shogun_Calligraphy";
+                case PbrTextureSetId.ConceptClearcoatPaint: return "Tex_Concept_ClearcoatPaint";
+                case PbrTextureSetId.ConceptBrushedTrim: return "Tex_Concept_BrushedTrim";
                 default: return "Tex_Endo_Titanium";
             }
         }
@@ -252,6 +256,14 @@ namespace Steelbond.RobotArt
                     break;
                 case PbrTextureSetId.ShogunCalligraphy:
                     GenerateShogunCalligraphyDecal(size, albedo, mask, height);
+                    normalStrength = 3.6f;
+                    break;
+                case PbrTextureSetId.ConceptClearcoatPaint:
+                    GenerateConceptClearcoatPaint(size, albedo, mask, height);
+                    normalStrength = 3.2f;
+                    break;
+                case PbrTextureSetId.ConceptBrushedTrim:
+                    GenerateConceptBrushedTrim(size, albedo, mask, height);
                     normalStrength = 3.6f;
                     break;
             }
@@ -782,12 +794,12 @@ namespace Steelbond.RobotArt
 
         private static void GeneratePerforatedFaceMesh(int size, Color32[] albedo, Color32[] mask, float[] height)
         {
-            // Atom-inspired dark perforated brushed-steel face grille (staggered circular acoustic/sensor holes with crisp metallic bevels!)
-            Color meshMetal = new Color(0.26f, 0.29f, 0.33f);
-            Color meshRim = new Color(0.42f, 0.46f, 0.52f);
-            Color holeDark = new Color(0.03f, 0.045f, 0.06f);
+            // Wave 14 Iter 2: Deep recessed dark-charcoal perforated honeycomb cooling grille (high-contrast dark micro-holes!)
+            Color meshMetal = new Color(0.14f, 0.16f, 0.19f);
+            Color meshRim = new Color(0.24f, 0.27f, 0.31f);
+            Color holeDark = new Color(0.012f, 0.014f, 0.018f);
             float invSize = 1f / size;
-            float cells = 28f;
+            float cells = 18f;
 
             for (int y = 0; y < size; y++)
             {
@@ -797,7 +809,7 @@ namespace Steelbond.RobotArt
                     float u = x * invSize;
                     int idx = y * size + x;
 
-                    // Staggered hexagonal-grid circular perforations
+                    // Crisp staggered honeycomb micro-perforations readable at both closeup and live fight distance
                     float gy = v * cells;
                     int row = Mathf.FloorToInt(gy);
                     float gx = u * cells + ((row & 1) == 1 ? 0.5f : 0f);
@@ -806,19 +818,19 @@ namespace Steelbond.RobotArt
                     float fy = (gy % 1f) - 0.5f;
                     float dist = Mathf.Sqrt(fx * fx + fy * fy);
 
-                    float inHole = 1f - Smoothstep(0.28f, 0.35f, dist);
-                    float holeRim = Smoothstep(0.32f, 0.38f, dist) * (1f - Smoothstep(0.38f, 0.46f, dist));
-                    float grain = ValueNoise(u * 30f, v * 180f);
+                    float inHole = 1f - Smoothstep(0.30f, 0.38f, dist);
+                    float holeRim = Smoothstep(0.35f, 0.41f, dist) * (1f - Smoothstep(0.41f, 0.48f, dist));
+                    float grain = ValueNoise(u * 36f, v * 200f);
 
-                    height[idx] = Mathf.Clamp01(0.72f - inHole * 0.68f + holeRim * 0.14f + (grain - 0.5f) * 0.03f);
+                    height[idx] = Mathf.Clamp01(0.76f - inHole * 0.74f + holeRim * 0.14f + (grain - 0.5f) * 0.025f);
 
-                    Color c = Color.Lerp(meshMetal * (0.90f + grain * 0.18f), meshRim, holeRim * 0.65f);
+                    Color c = Color.Lerp(meshMetal * (0.88f + grain * 0.18f), meshRim, holeRim * 0.55f);
                     c = Color.Lerp(c, holeDark, inHole);
 
-                    float met = Mathf.Lerp(0.86f, 0.08f, inHole);
-                    float ao = Mathf.Lerp(0.95f, 0.10f, inHole);
-                    float edge = Mathf.Clamp01(holeRim * 0.70f);
-                    float smooth = Mathf.Lerp(0.56f, 0.14f, inHole);
+                    float met = Mathf.Lerp(0.68f, 0.04f, inHole);
+                    float ao = Mathf.Lerp(0.82f, 0.05f, inHole);
+                    float edge = Mathf.Clamp01(holeRim * 0.45f);
+                    float smooth = Mathf.Lerp(0.38f, 0.08f, inHole);
 
                     albedo[idx] = ToColor32(c);
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
@@ -962,6 +974,76 @@ namespace Steelbond.RobotArt
                     float smooth = Mathf.Lerp(0.68f, 0.82f, glyphMask);
 
                     albedo[idx] = ToColor32(c);
+                    mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
+                }
+            }
+        }
+
+        private static void GenerateConceptClearcoatPaint(int size, Color32[] albedo, Color32[] mask, float[] height)
+        {
+            // Neutral high-value SEAMLESS automotive metallic-flake clearcoat paint map (NO artificial UV grid lines!).
+            // Tinted cleanly by _BaseColor for Royal Violet-Purple, Blood-Crimson, and Racing Emerald lacquer!
+            float invSize = 1f / size;
+            for (int y = 0; y < size; y++)
+            {
+                float v = y * invSize;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x * invSize;
+                    int idx = y * size + x;
+
+                    // Fine metallic lacquer flake + broad subtle automotive panel curvature tonal modulation
+                    float flake = ValueNoise(u * 220f, v * 220f) * 0.55f + ValueNoise(u * 95f, v * 95f) * 0.45f;
+                    float macroVar = Fbm(u * 6f, v * 6f);
+                    // Subtle realistic combat micro-scuffs & hairline scratches (zero artificial tile lines!)
+                    float scratchA = Smoothstep(0.92f, 0.985f, ValueNoise((u * 1.4f + v * 0.6f) * 84f, (v * 1.4f - u * 0.6f) * 12f));
+                    float scratchB = Smoothstep(0.93f, 0.988f, ValueNoise((u * 0.7f - v * 1.3f) * 68f, (v * 0.7f + u * 1.3f) * 10f));
+                    float scratch = Mathf.Max(scratchA, scratchB * 0.85f);
+                    float microChip = Smoothstep(0.955f, 0.992f, ValueNoise(u * 130f, v * 130f)) * Smoothstep(0.55f, 0.85f, macroVar);
+
+                    height[idx] = Mathf.Clamp01(0.54f + (flake - 0.5f) * 0.018f - scratch * 0.055f - microChip * 0.07f);
+
+                    float lum = 0.94f + (macroVar - 0.5f) * 0.06f + (flake - 0.5f) * 0.05f + scratch * 0.05f + microChip * 0.06f;
+                    lum = Mathf.Clamp01(lum);
+
+                    float met = Mathf.Clamp01(0.92f + (flake - 0.5f) * 0.06f);
+                    float ao = Mathf.Clamp01(0.96f + (macroVar - 0.5f) * 0.08f - microChip * 0.14f);
+                    float edge = Mathf.Clamp01(scratch * 0.65f + microChip * 0.85f);
+                    float smooth = Mathf.Clamp01(0.95f + (flake - 0.5f) * 0.05f - scratch * 0.16f - microChip * 0.24f);
+
+                    albedo[idx] = ToColor32(new Color(lum, lum, lum));
+                    mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
+                }
+            }
+        }
+
+        private static void GenerateConceptBrushedTrim(int size, Color32[] albedo, Color32[] mask, float[] height)
+        {
+            // Neutral high-value SEAMLESS matte-satin brushed aerospace metal trim (Champagne-Silver / Burnished Bronze / Champagne-Gold!).
+            float invSize = 1f / size;
+            for (int y = 0; y < size; y++)
+            {
+                float v = y * invSize;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x * invSize;
+                    int idx = y * size + x;
+
+                    float brush = ValueNoise(u * 16f, v * 280f) * 0.65f + ValueNoise(u * 48f, v * 480f) * 0.35f;
+                    float macroVar = Fbm(u * 8f, v * 8f);
+                    float microWear = Smoothstep(0.92f, 0.985f, ValueNoise((u + v * 0.5f) * 76f, (v - u * 0.5f) * 14f));
+
+                    height[idx] = Mathf.Clamp01(0.54f + (brush - 0.5f) * 0.035f - microWear * 0.04f);
+
+                    float lum = 0.91f + (brush - 0.5f) * 0.12f + (macroVar - 0.5f) * 0.05f + microWear * 0.06f;
+                    lum = Mathf.Clamp01(lum);
+
+                    float met = Mathf.Clamp01(0.96f + (brush - 0.5f) * 0.04f);
+                    float ao = Mathf.Clamp01(0.96f + (macroVar - 0.5f) * 0.08f);
+                    float edge = Mathf.Clamp01(microWear * 0.65f);
+                    float smooth = Mathf.Clamp01(0.84f + (brush - 0.5f) * 0.14f - microWear * 0.12f);
+
+                    albedo[idx] = ToColor32(new Color(lum, lum, lum));
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
                 }
             }

@@ -434,6 +434,32 @@ namespace Steelbond.Cameras
             }
         }
 
+        /// <summary>
+        /// Wave 14 (Layer D) — Crisp directional micro-aftershock camera ripple synced to heavy punch force:
+        /// subtle radial FOV shock-pulse + 120ms damped chromatic aberration + directional recoil kick.
+        /// Distinct from full Flash Knockdown punch so every heavy hit feels thunderous.
+        /// </summary>
+        public void TriggerPunchAftershockRipple(Vector3 hitPoint, float force01)
+        {
+            float t = Mathf.Clamp01(force01);
+            if (t < 0.20f) return;
+
+            _flashFovPunch = Mathf.Max(_flashFovPunch, Mathf.Lerp(1.8f, 4.2f, t));
+            TriggerCameraShake(Mathf.Lerp(0.06f, 0.24f, t), Mathf.Lerp(0.09f, 0.18f, t));
+            _caSpike = Mathf.Max(_caSpike, Mathf.Lerp(0.18f, 0.44f, t));
+            _vignetteSpike = Mathf.Max(_vignetteSpike, Mathf.Lerp(0.04f, 0.14f, t));
+            _bloomSpike = Mathf.Max(_bloomSpike, Mathf.Lerp(0.03f, 0.10f, t));
+
+            if (TargetCamera != null)
+            {
+                Vector3 toHit = hitPoint - TargetCamera.transform.position;
+                Vector3 kickDir = toHit.sqrMagnitude > 0.01f ? -toHit.normalized : -TargetCamera.transform.forward;
+                _directionalKickOffset += kickDir * Mathf.Lerp(0.05f, 0.14f, t);
+                float rollSign = UnityEngine.Random.value < 0.5f ? -1f : 1f;
+                _directionalKickRoll = Mathf.Clamp(_directionalKickRoll + rollSign * Mathf.Lerp(0.6f, 1.8f, t), -3.5f, 3.5f);
+            }
+        }
+
         public void PulsePostProcessingImpact(float intensity01, bool isPlayerHit)
         {
             float t = Mathf.Clamp01(intensity01);

@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Mat_Obsidian_ArmorGraphite
-  m_Shader: {fileID: 4800000, guid: de9be712492b5f74a990d1cfb4f070fa, type: 3}
+  m_Shader: {fileID: 4800000, guid: 9aef8de16072da64bb066a3af794fb54, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -24,11 +24,11 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: 2f50e7887ff4b094090018d49c56cd7f, type: 3}
+        m_Texture: {fileID: 2800000, guid: 87bbb42e92827564486fdacb73e440c1, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
-        m_Texture: {fileID: 2800000, guid: 5798564f21f5f7f4396637962315ba22, type: 3}
+        m_Texture: {fileID: 2800000, guid: 1102e0d16c190ea44951b0a6f7234c17, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _EmissionMap:
@@ -36,7 +36,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _MaskMap:
-        m_Texture: {fileID: 2800000, guid: 7aaa45e101e6c2343af30398aa39ecc7, type: 3}
+        m_Texture: {fileID: 2800000, guid: 25f4e98d743aa3e4fbaa0650737c28d7, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _MetallicGlossMap:
@@ -45,27 +45,28 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BumpScale: 0.95
-    - _ClearCoatMask: 0.24
-    - _ClearCoatSmoothness: 0.74
+    - _BumpScale: 1.05
+    - _ClearCoatMask: 0.16
+    - _ClearCoatSmoothness: 0.78
+    - _ClearCoatSpecBoost: 0.24
     - _Damage: 0
     - _DamageLevel: 0
     - _DecalGlowBoost: 0
     - _EdgeWear: 0.32
+    - _FlakeStrength: 0.08
     - _Heat: 0
     - _HeatLevel: 0
     - _ImpactFlash: 0
     - _Metallic: 0.88
-    - _OcclusionStrength: 0.88
-    - _RimSheen: 0.18
-    - _ScratchScale: 6
-    - _Smoothness: 0.6
+    - _OcclusionStrength: 0.9
+    - _RimSheen: 0.2
+    - _ScratchScale: 7
+    - _Smoothness: 0.56
     m_Colors:
-    - _BaseColor: {r: 0.14509805, g: 0.16470589, b: 0.20392157, a: 1}
-    - _EdgeWearColor: {r: 0.41568628, g: 0.45490196, b: 0.5176471, a: 1}
+    - _BaseColor: {r: 0.6862745, g: 0.49019608, b: 0.25882354, a: 1}
+    - _EdgeWearColor: {r: 0.84705883, g: 0.6901961, b: 0.47058824, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
-    - _HeatColor: {r: 2.8, g: 0.72, b: 0.14, a: 1}
-    - _RimColor: {r: 0.42352942, g: 0.76862746, b: 1, a: 1}
-    - _ScorchColor: {r: 0.089999996, g: 0.079999976, b: 0.079999976, a: 1}
+    - _HeatColor: {r: 2.4, g: 0.68, b: 0.14, a: 1}
+    - _RimColor: {r: 0.9098039, g: 0.6431373, b: 0.39215687, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

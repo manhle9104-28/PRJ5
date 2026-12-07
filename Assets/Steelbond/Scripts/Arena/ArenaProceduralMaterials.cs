@@ -86,6 +86,7 @@ namespace Steelbond.Arena
         {
             var mat = Track(new Material(FindUrpShader("Universal Render Pipeline/Lit")));
             mat.name = name;
+            mat.enableInstancing = true;
             mat.SetColor("_BaseColor", baseColor);
             mat.SetFloat("_Metallic", metallic);
             mat.SetFloat("_Smoothness", smoothness);
@@ -205,25 +206,30 @@ namespace Steelbond.Arena
 
                     float macroNoise = Fbm(u * 6f, v * 6f, 3);
                     float microNoise = Fbm(u * 26f + 4.1f, v * 26f + 1.7f, 2);
+                    float brushStreak = Mathf.PerlinNoise(u * 3.5f, v * 58f);
+                    float wetPatch = Mathf.SmoothStep(0.38f, 0.72f, Fbm(u * 3.2f + 5.1f, v * 3.2f + 2.7f, 3));
                     float scratch = Mathf.Pow(Mathf.Clamp01(Mathf.PerlinNoise(u * 42f, v * 4.5f) * 1.15f - 0.55f), 2f);
                     float crossScratch = Mathf.Pow(Mathf.Clamp01(Mathf.PerlinNoise(u * 5.2f + 11f, v * 46f) * 1.15f - 0.58f), 2f);
                     float scuff = Mathf.Clamp01(scratch + crossScratch);
 
-                    float h = 0.5f + treadHeight * 0.36f - seamGroove * 0.34f + (microNoise - 0.5f) * 0.08f;
+                    float h = 0.5f + treadHeight * 0.26f - seamGroove * 0.34f + (microNoise - 0.5f) * 0.10f + (brushStreak - 0.5f) * 0.05f;
                     heightMap[y * size + x] = h;
 
-                    float grime = Mathf.Lerp(0.76f, 1.12f, macroNoise);
-                    float treadHighlight = treadHeight * 0.16f + scuff * 0.14f;
-                    float seamDarken = 1f - seamGroove * 0.58f;
+                    float grime = Mathf.Lerp(0.72f, 1.10f, macroNoise);
+                    float treadHighlight = treadHeight * 0.13f + scuff * 0.16f + brushStreak * 0.04f;
+                    float seamDarken = 1f - seamGroove * 0.62f;
+                    float wetDarken = Mathf.Lerp(1.0f, 0.78f, wetPatch);
 
-                    float r = Mathf.Clamp01((0.18f * grime + treadHighlight) * seamDarken);
-                    float g = Mathf.Clamp01((0.20f * grime + treadHighlight) * seamDarken);
-                    float b = Mathf.Clamp01((0.24f * grime + treadHighlight * 1.05f) * seamDarken);
+                    // Scuffed wet/polished dark-charcoal steel deck (#13171D base, Smoothness 0.54-0.84) for crisp boot & armor floor reflections
+                    float r = Mathf.Clamp01((0.088f * grime + treadHighlight * 0.85f) * seamDarken * wetDarken);
+                    float g = Mathf.Clamp01((0.104f * grime + treadHighlight * 0.88f) * seamDarken * wetDarken);
+                    float b = Mathf.Clamp01((0.128f * grime + treadHighlight * 0.95f) * seamDarken * wetDarken);
 
                     albedoPixels[y * size + x] = new Color(r, g, b, 1f);
 
-                    float metallicVal = Mathf.Clamp01((0.78f + treadHeight * 0.12f + scuff * 0.1f) * (1f - seamGroove * 0.65f));
-                    float smoothVal = Mathf.Clamp01((0.80f + (macroNoise - 0.5f) * 0.26f - treadHeight * 0.14f + scuff * 0.12f) * (1f - seamGroove * 0.5f));
+                    float metallicVal = Mathf.Clamp01((0.86f + treadHeight * 0.08f + scuff * 0.06f) * (1f - seamGroove * 0.62f));
+                    float smoothBase = Mathf.Lerp(0.54f, 0.84f, wetPatch * 0.72f + (1f - macroNoise) * 0.28f);
+                    float smoothVal = Mathf.Clamp01((smoothBase - treadHeight * 0.06f + scuff * 0.08f) * (1f - seamGroove * 0.48f));
                     maskPixels[y * size + x] = new Color(metallicVal, 0f, 0f, smoothVal);
                 }
             }
@@ -238,15 +244,15 @@ namespace Steelbond.Arena
             mask.anisoLevel = 8;
             mask.Apply(true, false);
 
-            BakeNormalFromHeight(heightMap, size, 3.2f, normal);
+            BakeNormalFromHeight(heightMap, size, 2.6f, normal);
 
-            RingDeckMaterial = CreateLitMaterial("Mat_Arena_RingDeck", new Color(0.88f, 0.90f, 0.94f, 1f), 0.82f, 0.52f);
+            RingDeckMaterial = CreateLitMaterial("Mat_Arena_RingDeck", new Color(0.92f, 0.94f, 0.98f, 1f), 0.88f, 0.74f);
             RingDeckMaterial.SetTexture("_BaseMap", albedo);
             RingDeckMaterial.SetTextureScale("_BaseMap", new Vector2(4.2f, 4.2f));
             RingDeckMaterial.EnableKeyword("_NORMALMAP");
             RingDeckMaterial.SetTexture("_BumpMap", normal);
             RingDeckMaterial.SetTextureScale("_BumpMap", new Vector2(4.2f, 4.2f));
-            RingDeckMaterial.SetFloat("_BumpScale", 0.95f);
+            RingDeckMaterial.SetFloat("_BumpScale", 0.90f);
             RingDeckMaterial.EnableKeyword("_METALLICSPECGLOSSMAP");
             RingDeckMaterial.SetTexture("_MetallicGlossMap", mask);
             RingDeckMaterial.SetTextureScale("_MetallicGlossMap", new Vector2(4.2f, 4.2f));
@@ -628,8 +634,9 @@ namespace Steelbond.Arena
                     float twist = 0.85f + 0.15f * Mathf.Sin((u + v) * cells * Mathf.PI * 4f);
                     heightMap[y * size + x] = ridge * twist;
 
-                    float metallicLum = Mathf.Lerp(0.28f, 0.78f, ridge * ridge) * twist;
-                    pixels[y * size + x] = new Color(metallicLum * 0.94f, metallicLum * 0.98f, metallicLum * 1.05f, wireMask);
+                    // Darkened low-glare matte iron chain-link (albedo * 0.42) so background fence never competes with fighter silhouettes
+                    float metallicLum = Mathf.Lerp(0.11f, 0.32f, ridge * ridge) * twist;
+                    pixels[y * size + x] = new Color(metallicLum * 0.92f, metallicLum * 0.96f, metallicLum * 1.04f, wireMask);
                 }
             }
 
@@ -639,9 +646,9 @@ namespace Steelbond.Arena
             albedo.mipMapBias = -0.75f;
             albedo.Apply(true, false);
 
-            BakeNormalFromHeight(heightMap, size, 2.8f, normal);
+            BakeNormalFromHeight(heightMap, size, 2.2f, normal);
 
-            ChainLinkMaterial = CreateLitMaterial("Mat_Arena_ChainLink", Color.white, 0.92f, 0.74f);
+            ChainLinkMaterial = CreateLitMaterial("Mat_Arena_ChainLink", new Color(0.75f, 0.80f, 0.88f, 1f), 0.45f, 0.25f);
             ChainLinkMaterial.SetTexture("_BaseMap", albedo);
             ChainLinkMaterial.SetTextureScale("_BaseMap", new Vector2(10f, 2.4f));
             ChainLinkMaterial.EnableKeyword("_NORMALMAP");

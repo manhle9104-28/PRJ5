@@ -25,14 +25,14 @@ namespace Steelbond.RobotArt
         {
             EnsureFolder(PrefabsFolder);
 
-            // 1. Load existing 1024px PBR sets & freshly bake any new ShogunPulse sets (fast & safe!)
+            // 1. Load existing 1024px PBR sets & freshly bake Wave 14 Iter 2 clearcoat, brushed trim & deep dark honeycomb vents!
             var texIds = (PbrTextureSetId[])Enum.GetValues(typeof(PbrTextureSetId));
             for (int i = 0; i < texIds.Length; i++)
             {
-                bool isShogunTex = texIds[i] == PbrTextureSetId.ShogunIndigo
-                    || texIds[i] == PbrTextureSetId.ShogunGoldAccent
-                    || texIds[i] == PbrTextureSetId.ShogunCalligraphy;
-                if (isShogunTex)
+                bool forceRebake = texIds[i] == PbrTextureSetId.ConceptClearcoatPaint
+                    || texIds[i] == PbrTextureSetId.ConceptBrushedTrim
+                    || texIds[i] == PbrTextureSetId.IroncladFaceMesh;
+                if (forceRebake)
                     ProceduralPbrTextureBaker.BakeAndImportSet(texIds[i], ProceduralPbrTextureBaker.DefaultResolution);
                 else
                     ProceduralPbrTextureBaker.LoadExistingOrBake(texIds[i], ProceduralPbrTextureBaker.DefaultResolution);

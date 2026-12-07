@@ -189,7 +189,7 @@ namespace Steelbond.Arena
             var mf = go.AddComponent<MeshFilter>();
             var mr = go.AddComponent<MeshRenderer>();
             if (cableMaterial != null) mr.sharedMaterial = cableMaterial;
-            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = true;
 
             int vertCount = NodesPerCable * (RadialSegments + 1);

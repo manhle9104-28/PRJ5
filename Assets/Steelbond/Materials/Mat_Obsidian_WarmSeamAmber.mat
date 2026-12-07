@@ -28,7 +28,7 @@ Material:
     - _BandFrequency: 6
     - _Damage: 0
     - _DamageLevel: 0
-    - _EmissionIntensity: 0.86
+    - _EmissionIntensity: 1.4
     - _FresnelPower: 2.1
     - _GridScale: 10
     - _Heat: 0
@@ -37,7 +37,7 @@ Material:
     - _SwirlSpeed: 1.8
     m_Colors:
     - _BaseColor: {r: 1, g: 0.5803922, b: 0.14117648, a: 1}
-    - _EmissionColor: {r: 0.86, g: 0.49913728, b: 0.12141177, a: 0.86}
+    - _EmissionColor: {r: 1.4, g: 0.81254905, b: 0.19764706, a: 1.4}
     - _OverheatColor: {r: 1, g: 0.21960784, b: 0.0627451, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -30,6 +30,28 @@ namespace Steelbond.VFX
         private const int ShockwavePoolSize = 2;
         private const int WindupSteamPoolSize = 4;
         private const int FootstepPoolSize = 6;
+        private const int ShrapnelPoolSize = 6;
+        private const int ConcussionRingPoolSize = 10;
+
+        private struct ConcussionRingSlot
+        {
+            public GameObject Go;
+            public Transform Transform;
+            public MeshRenderer Renderer;
+            public MaterialPropertyBlock PropBlock;
+            public bool Active;
+            public float DelayRemaining;
+            public float Elapsed;
+            public float Duration;
+            public float StartScale;
+            public float EndScale;
+            public Color HdrColor;
+            public float Thickness;
+        }
+
+        private static readonly int PropProgressId = Shader.PropertyToID("_Progress");
+        private static readonly int PropColorId = Shader.PropertyToID("_Color");
+        private static readonly int PropThicknessId = Shader.PropertyToID("_Thickness");
 
         private Transform _poolRoot;
         private Transform _floorBouncePlane;
@@ -52,7 +74,13 @@ namespace Steelbond.VFX
         private readonly ParticleSystem[] _windupSteamPool = new ParticleSystem[WindupSteamPoolSize];
         private readonly ParticleSystem[] _footstepRingPool = new ParticleSystem[FootstepPoolSize];
         private readonly ParticleSystem[] _footstepDustPool = new ParticleSystem[FootstepPoolSize];
+        private readonly ParticleSystem[] _shrapnelPool = new ParticleSystem[ShrapnelPoolSize];
+        private readonly ConcussionRingSlot[] _concussionRings = new ConcussionRingSlot[ConcussionRingPoolSize];
         private readonly PersistentLimbEmitter[] _surgeEmitters = new PersistentLimbEmitter[2];
+
+        private Material _matConcussionShockwave;
+        private Material _matShrapnelHot;
+        private Mesh _shockwaveQuadMesh;
 
         private int _sparkCursor;
         private int _guardCursor;
@@ -61,6 +89,8 @@ namespace Steelbond.VFX
         private int _shockwaveCursor;
         private int _windupSteamCursor;
         private int _footstepCursor;
+        private int _shrapnelCursor;
+        private int _concussionCursor;
 
         private RobotRigRefs _playerRig;
         private RobotRigRefs _opponentRig;
@@ -128,6 +158,52 @@ namespace Steelbond.VFX
             ServiceHub.Unregister<ICombatVfx>(this);
         }
 
+        private void Update()
+        {
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
+
+            for (int i = 0; i < ConcussionRingPoolSize; i++)
+            {
+                if (!_concussionRings[i].Active || _concussionRings[i].Go == null) continue;
+
+                var slot = _concussionRings[i];
+                if (slot.DelayRemaining > 0f)
+                {
+                    slot.DelayRemaining -= dt;
+                    if (slot.DelayRemaining <= 0f)
+                    {
+                        slot.Go.SetActive(true);
+                        slot.Elapsed = 0f;
+                    }
+                    _concussionRings[i] = slot;
+                    continue;
+                }
+
+                slot.Elapsed += dt;
+                float t = Mathf.Clamp01(slot.Elapsed / Mathf.Max(0.02f, slot.Duration));
+                if (t >= 1f)
+                {
+                    slot.Active = false;
+                    slot.Go.SetActive(false);
+                    _concussionRings[i] = slot;
+                    continue;
+                }
+
+                // Fast initial blast deceleration curve
+                float eased = 1f - (1f - t) * (1f - t);
+                float scale = Mathf.Lerp(slot.StartScale, slot.EndScale, eased);
+                slot.Transform.localScale = new Vector3(scale, scale, scale);
+
+                slot.PropBlock.SetFloat(PropProgressId, t);
+                slot.PropBlock.SetColor(PropColorId, slot.HdrColor);
+                slot.PropBlock.SetFloat(PropThicknessId, slot.Thickness);
+                slot.Renderer.SetPropertyBlock(slot.PropBlock);
+
+                _concussionRings[i] = slot;
+            }
+        }
+
         public void BindFighters(RobotRigRefs playerRig, RobotRigRefs opponentRig)
         {
             ClearAllPersistentEffects();
@@ -152,6 +228,11 @@ namespace Steelbond.VFX
             }
         }
 
+        public void SpawnImpact(AttackHitInfo hitInfo)
+        {
+            SpawnHitSparks(hitInfo);
+        }
+
         public void SpawnHitSparks(AttackHitInfo hitInfo)
         {
             if (_poolRoot == null) InitializePools();
@@ -170,45 +251,59 @@ namespace Steelbond.VFX
 
             if (hitInfo.WasBlocked)
             {
-                // Blue-white metallic guard clang shock ring + crisp deflected sparks
-                var guardRing = _guardRingPool[_guardCursor];
-                _guardCursor = (_guardCursor + 1) % GuardPoolSize;
-                guardRing.transform.SetPositionAndRotation(pos, orient);
-                var gm = guardRing.main;
-                gm.startColor = new Color(0.45f, 0.92f, 1.0f, 1f);
-                gm.startSize = 0.95f;
-                guardRing.Emit(2);
-
-                EmitSparks(pos, orient, 24, new Color(0.70f, 0.96f, 1.0f, 1f), new Color(0.22f, 0.76f, 1.0f, 1f), 6.2f);
+                // Crisp translucent ice-cyan guard clang shock ring + localized deflected needle shower
+                SpawnConcussionShockwave(pos, normal, 0.50f, isBlocked: true);
+                EmitSparks(pos, orient, 42, new Color(0.88f, 0.98f, 1.0f, 1f), new Color(0.32f, 0.82f, 1.0f, 1f), 9.5f);
                 return;
             }
 
             float power01 = Mathf.Clamp01(hitInfo.FinalDamage / 24f);
-            if (hitInfo.Attack == AttackType.OverdriveHaymaker || hitInfo.WasCritical || hitInfo.CausedKnockdown || hitInfo.WasCounterBreaker)
+            bool isPowerShot = hitInfo.Attack == AttackType.OverdriveHaymaker || hitInfo.WasCritical || hitInfo.CausedKnockdown || hitInfo.WasCounterBreaker;
+            if (isPowerShot)
                 power01 = 1f;
 
-            // Image 1 Real-Steel target: 45-75 fast tangential white-gold-orange steel grinding sparks bouncing off Y=0
-            int sparkCount = Mathf.RoundToInt(Mathf.Lerp(45f, 75f, power01));
-            float speedScale = Mathf.Lerp(6.8f, 13.2f, power01);
+            // Wave 14 Iter 2 Layer A (Image 5 WRB): 55-110 localized 0.15-0.50m white-hot -> gold needle streaks
+            // angled slightly upward & tangentially off the fist-on-armor seam (NEVER full-screen rays!)
+            Vector3 tangentUp = (normal + Vector3.up * 0.32f).normalized;
+            Quaternion sparkOrient = Quaternion.LookRotation(tangentUp, Vector3.up);
+            int sparkCount = Mathf.RoundToInt(Mathf.Lerp(55f, 110f, power01));
+            float speedScale = Mathf.Lerp(7.2f, 12.5f, power01);
 
-            Color hotCore = new Color(1.0f, 0.97f, 0.84f, 1f);
-            Color hotGoldOrange = new Color(1.0f, 0.56f, 0.12f, 1f);
-            EmitSparks(pos, orient, sparkCount, hotCore, hotGoldOrange, speedScale);
+            Color hotCore = new Color(1.0f, 0.99f, 0.94f, 1f);
+            Color hotGoldAmber = new Color(1.0f, 0.68f, 0.18f, 1f);
+            EmitSparks(pos, sparkOrient, sparkCount, hotCore, hotGoldAmber, speedScale);
 
-            // Pressurized hydraulic mist puff on solid armor hits
+            // Wave 14 Iter 2 Layer B: Butter-smooth translucent air-compression shockwave ring + subtle echo (+0.07s) + compact 30ms core flare
+            if (power01 >= 0.22f)
+            {
+                SpawnConcussionShockwave(pos, normal, power01, isBlocked: false);
+            }
+            if (power01 >= 0.50f || isPowerShot)
+            {
+                EmitCoreContactFlare(pos, power01);
+            }
+
+            // Wave 14 Iter 2 Layer C: Tumbling metallic micro-shrapnel flakes + soft faint compressed-air vapor puff
             if (power01 >= 0.25f)
             {
-                EmitWindupOrImpactMist(pos, normal, Mathf.RoundToInt(Mathf.Lerp(5f, 12f, power01)),
-                    new Color(0.78f, 0.84f, 0.90f, 0.42f));
+                EmitShrapnelFlakes(pos, sparkOrient, Mathf.RoundToInt(Mathf.Lerp(8f, 18f, power01)), Mathf.Lerp(4.5f, 9.5f, power01));
+                EmitWindupOrImpactMist(pos, normal, Mathf.RoundToInt(Mathf.Lerp(4f, 9f, power01)),
+                    new Color(0.84f, 0.88f, 0.94f, 0.24f));
+            }
+
+            // Wave 14 Layer D: Crisp directional camera micro-aftershock ripple synced to punch force
+            if (power01 >= 0.30f && ServiceHub.CameraDirector is Steelbond.Cameras.SteelbondCameraDirector camDir)
+            {
+                camDir.TriggerPunchAftershockRipple(pos, power01);
             }
 
             // In Rain mode, electrical blue-white arc crackles snap on heavy hits
             if (_currentHazardMode == ArenaHazardMode.Rain && power01 > 0.35f)
             {
-                EmitSparks(pos, orient, Mathf.RoundToInt(18 + power01 * 24),
-                    new Color(0.78f, 0.98f, 1.0f, 1f),
-                    new Color(0.24f, 0.86f, 1.0f, 1f),
-                    speedScale * 0.85f);
+                EmitSparks(pos, orient, Mathf.RoundToInt(22 + power01 * 28),
+                    new Color(0.84f, 0.98f, 1.0f, 1f),
+                    new Color(0.26f, 0.88f, 1.0f, 1f),
+                    speedScale * 0.80f);
             }
 
             // Spray dark hydraulic oil droplets on strong/damaging hits
@@ -564,15 +659,15 @@ namespace Steelbond.VFX
             var floorGo = new GameObject("RingFloorBouncePlane");
             _floorBouncePlane = floorGo.transform;
             _floorBouncePlane.SetParent(_poolRoot, false);
-            _floorBouncePlane.position = new Vector3(0f, 0.01f, 0f);
+            _floorBouncePlane.position = new Vector3(0f, 0.015f, 0f);
             _floorBouncePlane.up = Vector3.up;
 
             CreateMaterials();
 
-            // 1. Impact Sparks + Central Impact Flash pool (240 maxParticles for tangential grinding bursts & 90-spark Counter-Breakers)
+            // 1. Impact Sparks + Central Impact Flash pool (240 maxParticles for tight localized WRB spark bursts)
             for (int i = 0; i < SparkPoolSize; i++)
             {
-                _sparkPool[i] = BuildSparkBurstSystem($"ImpactSparks_{i}", 240, 0.34f, 0.78f);
+                _sparkPool[i] = BuildSparkBurstSystem($"ImpactSparks_{i}", 240, 0.18f, 0.36f);
                 _flashPool[i] = BuildFlashSystem($"ImpactFlash_{i}");
             }
 
@@ -614,6 +709,36 @@ namespace Steelbond.VFX
                 _footstepRingPool[i] = BuildFootstepRingSystem($"FootstepDeckRipple_{i}");
                 _footstepDustPool[i] = BuildFootstepDustSystem($"FootstepDeckDust_{i}");
             }
+
+            // 8. Wave 14 Layer C — Metallic Micro-Shrapnel Flake pool (Zero-GC)
+            for (int i = 0; i < ShrapnelPoolSize; i++)
+            {
+                _shrapnelPool[i] = BuildShrapnelFlakeSystem($"ImpactShrapnel_{i}");
+            }
+
+            // 9. Wave 14 Layer B — Pooled Kinetic Concussion & Dual Aftershock Shockwave Rings (Zero-GC)
+            _shockwaveQuadMesh = Track(BuildUnitQuadMesh());
+            for (int i = 0; i < ConcussionRingPoolSize; i++)
+            {
+                var ringGo = new GameObject($"ConcussionShockwaveRing_{i}");
+                ringGo.transform.SetParent(_poolRoot, false);
+                var mf = ringGo.AddComponent<MeshFilter>();
+                mf.sharedMesh = _shockwaveQuadMesh;
+                var mr = ringGo.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = _matConcussionShockwave;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                ringGo.SetActive(false);
+
+                _concussionRings[i] = new ConcussionRingSlot
+                {
+                    Go = ringGo,
+                    Transform = ringGo.transform,
+                    Renderer = mr,
+                    PropBlock = new MaterialPropertyBlock(),
+                    Active = false
+                };
+            }
         }
 
         private void CreateMaterials()
@@ -621,17 +746,28 @@ namespace Steelbond.VFX
             Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
             if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
 
-            var sparkTex = Track(CreateSparkStreakTex(64, 128));
+            var sparkTex = Track(CreateSparkStreakTex(32, 128));
             var glowTex = Track(CreateSoftCloudTex(128, turbulent: false));
             var steamTex = Track(CreateSoftCloudTex(128, turbulent: true));
             var ringTex = Track(CreateShockRingTex(256));
             var oilTex = Track(CreateOilDropletTex(64));
 
-            _matSparkAdditive = Track(CreateParticleMaterial("Mat_Vfx_SparkAdditive", shader, sparkTex, new Color(3.2f, 3.2f, 3.2f, 1f), additive: true));
-            _matGlowAdditive = Track(CreateParticleMaterial("Mat_Vfx_GlowAdditive", shader, glowTex, new Color(3.0f, 3.0f, 3.0f, 1f), additive: true));
+            _matSparkAdditive = Track(CreateParticleMaterial("Mat_Vfx_SparkAdditive", shader, sparkTex, new Color(4.6f, 4.2f, 3.6f, 1f), additive: true));
+            _matGlowAdditive = Track(CreateParticleMaterial("Mat_Vfx_GlowAdditive", shader, glowTex, new Color(4.2f, 4.0f, 3.6f, 1f), additive: true));
             _matRingAdditive = Track(CreateParticleMaterial("Mat_Vfx_RingAdditive", shader, ringTex, new Color(2.6f, 2.6f, 2.6f, 1f), additive: true));
             _matSteamAlpha = Track(CreateParticleMaterial("Mat_Vfx_SteamAlpha", shader, steamTex, Color.white, additive: false));
             _matOilAlpha = Track(CreateParticleMaterial("Mat_Vfx_OilAlpha", shader, oilTex, Color.white, additive: false));
+            _matShrapnelHot = Track(CreateParticleMaterial("Mat_Vfx_ShrapnelHot", shader, oilTex, new Color(2.4f, 1.5f, 0.7f, 1f), additive: false));
+
+            Shader shockShader = Shader.Find("Steelbond/VFX/ImpactShockwave");
+            if (shockShader != null)
+            {
+                _matConcussionShockwave = Track(new Material(shockShader) { name = "Mat_Vfx_ConcussionShockwave" });
+            }
+            else
+            {
+                _matConcussionShockwave = _matRingAdditive;
+            }
         }
 
         private static Material CreateParticleMaterial(string name, Shader shader, Texture2D tex, Color baseColor, bool additive)
@@ -660,9 +796,10 @@ namespace Steelbond.VFX
             main.loop = false;
             main.playOnAwake = false;
             main.startLifetime = new ParticleSystem.MinMaxCurve(minLife, maxLife);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(3.5f, 8.5f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.035f, 0.085f);
-            main.gravityModifier = 1.65f;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(5.0f, 12.5f);
+            // Localized 0.005-0.011m white-hot metallic sparks (0.15-0.50m Image 5 WRB shower, ZERO full-screen rays)
+            main.startSize = new ParticleSystem.MinMaxCurve(0.005f, 0.011f);
+            main.gravityModifier = 1.75f;
             main.maxParticles = maxParticles;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
@@ -671,16 +808,16 @@ namespace Steelbond.VFX
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            // Wide 78-degree cone sprays sparks tangentially across the struck armor plate surface (Image 1)
-            shape.angle = 78f;
-            shape.radius = 0.055f;
+            // Tight 28-degree directional tangent fan cone off the fist-on-armor seam
+            shape.angle = 28f;
+            shape.radius = 0.024f;
 
             var col = ps.collision;
             col.enabled = true;
             col.type = ParticleSystemCollisionType.Planes;
             col.SetPlane(0, _floorBouncePlane);
-            col.bounce = 0.52f;
-            col.dampen = 0.38f;
+            col.bounce = 0.45f;
+            col.dampen = 0.34f;
             col.lifetimeLoss = 0.10f;
 
             var colOverLife = ps.colorOverLifetime;
@@ -690,9 +827,174 @@ namespace Steelbond.VFX
             var rend = ps.GetComponent<ParticleSystemRenderer>();
             rend.sharedMaterial = _matSparkAdditive;
             rend.renderMode = ParticleSystemRenderMode.Stretch;
-            rend.velocityScale = 0.068f;
-            rend.lengthScale = 2.9f;
+            rend.velocityScale = 0.020f;
+            rend.lengthScale = 1.25f;
             return ps;
+        }
+
+        private ParticleSystem BuildShrapnelFlakeSystem(string name)
+        {
+            var ps = CreateParticleGo(name, _poolRoot);
+            var main = ps.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.72f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(5.5f, 13.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.014f, 0.034f);
+            main.startRotation3D = true;
+            main.startRotationX = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startRotationY = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startRotationZ = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1.0f, 0.72f, 0.32f, 1f),
+                new Color(0.28f, 0.32f, 0.38f, 1f));
+            main.gravityModifier = 2.4f;
+            main.maxParticles = 48;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var em = ps.emission;
+            em.enabled = false;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 52f;
+            shape.radius = 0.04f;
+
+            var rotLife = ps.rotationOverLifetime;
+            rotLife.enabled = true;
+            rotLife.z = new ParticleSystem.MinMaxCurve(-14f, 14f);
+
+            var col = ps.collision;
+            col.enabled = true;
+            col.type = ParticleSystemCollisionType.Planes;
+            col.SetPlane(0, _floorBouncePlane);
+            col.bounce = 0.42f;
+            col.dampen = 0.45f;
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = _matShrapnelHot;
+            rend.renderMode = ParticleSystemRenderMode.Billboard;
+            return ps;
+        }
+
+        private void SpawnConcussionShockwave(Vector3 pos, Vector3 punchNormal, float power01, bool isBlocked)
+        {
+            Quaternion ringRot = Quaternion.LookRotation(punchNormal.sqrMagnitude > 0.001f ? punchNormal.normalized : Vector3.forward, Vector3.up);
+            // Translucent cool-white / pale-ice-cyan air-compression wave (max alpha <= 0.36, zero opaque yellow ring)
+            Color primaryColor = isBlocked
+                ? new Color(0.82f, 1.30f, 1.65f, 0.34f)
+                : Color.Lerp(new Color(1.15f, 1.28f, 1.45f, 0.28f), new Color(1.35f, 1.42f, 1.52f, 0.36f), power01);
+
+            LaunchShockwaveRing(
+                pos,
+                ringRot,
+                delay: 0f,
+                duration: 0.18f,
+                startScale: 0.14f,
+                endScale: Mathf.Lerp(0.78f, 1.15f, power01),
+                hdrColor: primaryColor,
+                thickness: 0.042f);
+
+            // Subtle secondary delayed Aftershock Echo Ring (+0.07s, alpha <= 0.20)
+            if (!isBlocked && power01 >= 0.45f)
+            {
+                LaunchShockwaveRing(
+                    pos,
+                    ringRot,
+                    delay: 0.07f,
+                    duration: 0.20f,
+                    startScale: 0.14f,
+                    endScale: Mathf.Lerp(0.95f, 1.38f, power01),
+                    hdrColor: new Color(1.05f, 1.18f, 1.35f, 0.20f),
+                    thickness: 0.032f);
+            }
+        }
+
+        private void LaunchShockwaveRing(
+            Vector3 pos,
+            Quaternion rot,
+            float delay,
+            float duration,
+            float startScale,
+            float endScale,
+            Color hdrColor,
+            float thickness)
+        {
+            int idx = _concussionCursor;
+            _concussionCursor = (_concussionCursor + 1) % ConcussionRingPoolSize;
+
+            var slot = _concussionRings[idx];
+            if (slot.Go == null) return;
+
+            slot.Transform.SetPositionAndRotation(pos, rot);
+            slot.Transform.localScale = new Vector3(startScale, startScale, startScale);
+            slot.Active = true;
+            slot.DelayRemaining = delay;
+            slot.Elapsed = 0f;
+            slot.Duration = duration;
+            slot.StartScale = startScale;
+            slot.EndScale = endScale;
+            slot.HdrColor = hdrColor;
+            slot.Thickness = thickness;
+
+            slot.PropBlock.SetFloat(PropProgressId, 0f);
+            slot.PropBlock.SetColor(PropColorId, hdrColor);
+            slot.PropBlock.SetFloat(PropThicknessId, thickness);
+            slot.Renderer.SetPropertyBlock(slot.PropBlock);
+            slot.Go.SetActive(delay <= 0f);
+
+            _concussionRings[idx] = slot;
+        }
+
+        private void EmitCoreContactFlare(Vector3 pos, float power01)
+        {
+            int idx = _sparkCursor;
+            _sparkCursor = (_sparkCursor + 1) % SparkPoolSize;
+
+            var flash = _flashPool[idx];
+            flash.transform.SetPositionAndRotation(pos, Quaternion.identity);
+            var fMain = flash.main;
+            // Compact 0.20m crisp white-hot core flash (30ms) right on the contact seam
+            fMain.startLifetime = 0.030f;
+            float sz = Mathf.Lerp(0.16f, 0.24f, power01);
+            fMain.startSize = new ParticleSystem.MinMaxCurve(sz * 0.85f, sz * 1.15f);
+            fMain.startColor = new Color(1.0f, 0.99f, 0.95f, 1f);
+            flash.Emit(1);
+        }
+
+        private void EmitShrapnelFlakes(Vector3 pos, Quaternion orient, int count, float speed)
+        {
+            int idx = _shrapnelCursor;
+            _shrapnelCursor = (_shrapnelCursor + 1) % ShrapnelPoolSize;
+
+            var ps = _shrapnelPool[idx];
+            ps.transform.SetPositionAndRotation(pos, orient);
+            var main = ps.main;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.5f, speed);
+            ps.Emit(count);
+        }
+
+        private static Mesh BuildUnitQuadMesh()
+        {
+            var mesh = new Mesh { name = "Mesh_Vfx_ShockwaveQuad" };
+            mesh.vertices = new[]
+            {
+                new Vector3(-0.5f, -0.5f, 0f),
+                new Vector3( 0.5f, -0.5f, 0f),
+                new Vector3( 0.5f,  0.5f, 0f),
+                new Vector3(-0.5f,  0.5f, 0f)
+            };
+            mesh.uv = new[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(1f, 1f),
+                new Vector2(0f, 1f)
+            };
+            mesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         private ParticleSystem BuildFlashSystem(string name)
@@ -1324,16 +1626,19 @@ namespace Steelbond.VFX
 
         private static Texture2D CreateSparkStreakTex(int width, int height)
         {
-            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false, false) { name = "Tex_Vfx_SparkStreak" };
+            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false, false) { name = "Tex_Vfx_SparkNeedle" };
             var px = new Color32[width * height];
             for (int y = 0; y < height; y++)
             {
                 float ny = ((float)y / (height - 1)) * 2f - 1f;
+                // Tapered incandescent needle: bright hot tip fading smoothly down a razor-thin tail
+                float longFade = Mathf.Clamp01(1f - Mathf.Pow(Mathf.Abs(ny), 1.45f));
                 for (int x = 0; x < width; x++)
                 {
                     float nx = ((float)x / (width - 1)) * 2f - 1f;
-                    float dist = Mathf.Sqrt(nx * nx * 2.2f + ny * ny * 0.85f);
-                    float a = Mathf.Pow(Mathf.Clamp01(1f - dist), 2.1f);
+                    // Razor-sharp horizontal core (zero blobby oval)
+                    float crossCore = Mathf.Exp(-(nx * nx) * 18.0f);
+                    float a = Mathf.Clamp01(crossCore * longFade);
                     px[y * width + x] = new Color(1f, 1f, 1f, a);
                 }
             }

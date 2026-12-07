@@ -45,6 +45,7 @@ namespace Steelbond.RobotArt
         public const string MaterialsFolder = "Assets/Steelbond/Materials";
 
         private const string ShaderArmor = "Steelbond/RobotArmor";
+        private const string ShaderMechaClearcoat = "Steelbond/MechaArmor";
         private const string ShaderCore = "Steelbond/ReactorCore";
         private const string ShaderHydraulic = "Steelbond/HydraulicMetal";
 
@@ -127,16 +128,10 @@ namespace Steelbond.RobotArt
                 Material existing = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
                 if (existing != null)
                 {
-                    // Preserve Wave 8 Universal Render Pipeline/Lit calibration on Ironclad materials if already upgraded
-                    bool keepUrpLit = existing.shader != null && existing.shader.name == "Universal Render Pipeline/Lit"
-                        && (id == RobotMaterialId.IroncladArmorGunmetal || id == RobotMaterialId.IroncladArmorCobalt || id == RobotMaterialId.IroncladVisorCoreCyan);
-                    if (!keepUrpLit)
-                    {
-                        existing.shader = fresh.shader;
-                        existing.CopyPropertiesFromMaterial(fresh);
-                        existing.enableInstancing = true;
-                        EditorUtility.SetDirty(existing);
-                    }
+                    existing.shader = fresh.shader;
+                    existing.CopyPropertiesFromMaterial(fresh);
+                    existing.enableInstancing = true;
+                    EditorUtility.SetDirty(existing);
                     UnityEngine.Object.DestroyImmediate(fresh);
                     result[id] = existing;
                     RuntimeCache[id] = existing;
@@ -207,21 +202,21 @@ namespace Steelbond.RobotArt
             switch (id)
             {
                 case RobotMaterialId.IroncladArmorGunmetal:
-                    // Image-2 Target: Deep oiled dark-gunmetal / charcoal forged steel with crisp silver bevel edge-wear & cyan rim sheen!
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.IroncladGunmetal, useEditorTextures,
-                        baseColor: Hex("#454F5C"), metallic: 0.88f, smoothness: 0.56f, bumpScale: 1.18f,
-                        edgeWear: 0.52f, edgeColor: Hex("#AAB8C8"), rimSheen: 0.28f, rimColor: Hex("#48CCFF"),
-                        clearCoat: 0.24f);
+                    // Wave 14 Iter 2 Concept 3: Deep Dark British Racing Emerald Clearcoat (#123B24!)
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptClearcoatPaint, useEditorTextures,
+                        baseColor: Hex("#123B24"), metallic: 0.64f, smoothness: 0.86f, bumpScale: 0.88f,
+                        clearCoat: 0.92f, clearCoatSmooth: 0.94f, coatBoost: 0.78f, flake: 0.28f,
+                        edgeWear: 0.38f, edgeColor: Hex("#B58C4A"), rimSheen: 0.32f, rimColor: Hex("#46B882"));
                     break;
 
                 case RobotMaterialId.IroncladArmorCobalt:
-                    // Image-2 Target: Weathered burnished antique bronze-brass (helmet brow band & layered dorsal boxing-glove armor)!
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.IroncladCobalt, useEditorTextures,
-                        baseColor: Hex("#9E7A52"), metallic: 0.86f, smoothness: 0.54f, bumpScale: 1.14f,
-                        edgeWear: 0.48f, edgeColor: Hex("#D2BA96"), rimSheen: 0.16f, rimColor: Hex("#FFD090"),
-                        clearCoat: 0.16f);
+                    // Wave 14 Iter 2 Concept 3: Satin Burnished Champagne-Gold Trim (#B58C4A, Metallic 0.88, Smoothness 0.58!)
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptBrushedTrim, useEditorTextures,
+                        baseColor: Hex("#B58C4A"), metallic: 0.88f, smoothness: 0.58f, bumpScale: 1.00f,
+                        clearCoat: 0.16f, clearCoatSmooth: 0.78f, coatBoost: 0.24f, flake: 0.08f,
+                        edgeWear: 0.30f, edgeColor: Hex("#DCC292"), rimSheen: 0.18f, rimColor: Hex("#E6C88A"));
                     break;
 
                 case RobotMaterialId.IroncladHazardYellow:
@@ -233,43 +228,43 @@ namespace Steelbond.RobotArt
                     break;
 
                 case RobotMaterialId.IroncladVisorCoreCyan:
-                    // Controlled crisp electric cyan glow <= 1.0 HDR (ZERO pure-white blowout!)
+                    // Wave 14 Iter 2 Concept 3: Sharp razor-thin Electric-Cyan accent slits & visor (#2EEBFF, zero white blowout!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#1AD8FF"),
+                        coolColor: Hex("#2EEBFF"),
                         overheatColor: Hex("#FF5A1F"),
-                        hdrIntensity: 0.96f,
-                        swirlSpeed: 2.2f,
-                        pulseSpeed: 3.0f,
-                        bandFreq: 6.5f,
+                        hdrIntensity: 1.55f,
+                        swirlSpeed: 1.4f,
+                        pulseSpeed: 2.2f,
+                        bandFreq: 5.0f,
                         gridScale: 10f);
                     break;
 
                 case RobotMaterialId.ObsidianArmorCarbon:
-                    // Zeus-inspired monolithic gloss-matte jet-black obsidian carbon-steel!
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.ObsidianCarbon, useEditorTextures,
-                        baseColor: Hex("#161920"), metallic: 0.72f, smoothness: 0.56f, bumpScale: 1.10f,
-                        edgeWear: 0.34f, edgeColor: Hex("#4A5464"), rimSheen: 0.22f, rimColor: Hex("#48B8FF"),
-                        clearCoat: 0.34f);
+                    // Wave 14 Iter 2 Concept 2: Rich Velvet Blood-Crimson Automotive Clearcoat (#7E1219!)
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptClearcoatPaint, useEditorTextures,
+                        baseColor: Hex("#7E1219"), metallic: 0.64f, smoothness: 0.88f, bumpScale: 0.90f,
+                        clearCoat: 0.95f, clearCoatSmooth: 0.95f, coatBoost: 0.82f, flake: 0.30f,
+                        edgeWear: 0.40f, edgeColor: Hex("#B5844A"), rimSheen: 0.34f, rimColor: Hex("#E86048"));
                     break;
 
                 case RobotMaterialId.ObsidianArmorGraphite:
-                    // Zeus-inspired machined black-chrome gunmetal (collars, pile-driver barrels, joints)!
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.ObsidianCarbon, useEditorTextures,
-                        baseColor: Hex("#252A34"), metallic: 0.88f, smoothness: 0.60f, bumpScale: 0.95f,
-                        edgeWear: 0.32f, edgeColor: Hex("#6A7484"), rimSheen: 0.18f, rimColor: Hex("#6CC4FF"),
-                        clearCoat: 0.24f);
+                    // Wave 14 Iter 2 Concept 2: Heavy Satin Burnished Bronze-Gold Trim (#AF7D42, Metallic 0.88, Smoothness 0.56!)
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptBrushedTrim, useEditorTextures,
+                        baseColor: Hex("#AF7D42"), metallic: 0.88f, smoothness: 0.56f, bumpScale: 1.05f,
+                        clearCoat: 0.16f, clearCoatSmooth: 0.78f, coatBoost: 0.24f, flake: 0.08f,
+                        edgeWear: 0.32f, edgeColor: Hex("#D8B078"), rimSheen: 0.20f, rimColor: Hex("#E8A464"));
                     break;
 
                 case RobotMaterialId.ObsidianGoldAnodized:
-                    // Smoked dark machined titanium-gunmetal trim (eliminates white-clipped yellow shoulder glare!)
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.ObsidianGold, useEditorTextures,
-                        baseColor: Hex("#505866"), metallic: 0.86f, smoothness: 0.56f, bumpScale: 0.85f,
-                        edgeWear: 0.28f, edgeColor: Hex("#848E9E"), rimSheen: 0.14f, rimColor: Hex("#88C8FF"),
-                        clearCoat: 0.14f);
+                    // Smoked dark machined titanium-gunmetal lamellar trim for Concept 2 lower pauldron tiers
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptBrushedTrim, useEditorTextures,
+                        baseColor: Hex("#322C2A"), metallic: 0.86f, smoothness: 0.56f, bumpScale: 0.90f,
+                        clearCoat: 0.30f, clearCoatSmooth: 0.80f, coatBoost: 0.35f, flake: 0.08f,
+                        edgeWear: 0.34f, edgeColor: Hex("#B88446"), rimSheen: 0.26f, rimColor: Hex("#FF9A50"));
                     break;
 
                 case RobotMaterialId.ObsidianEndoDarkSteel:
@@ -280,28 +275,28 @@ namespace Steelbond.RobotArt
                     break;
 
                 case RobotMaterialId.ObsidianOpticCrimson:
-                    // Menacing narrow crimson slit visor (saturated red, <= 1.05 HDR, zero white clipping!)
+                    // Wave 14 Iter 2 Concept 2: Rich glowing warm Amber-Orange Juggernaut eyes (#FF8C1A, HDR 2.4!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#FF2030"),
-                        overheatColor: Hex("#FF5518"),
-                        hdrIntensity: 1.04f,
+                        coolColor: Hex("#FF8C1A"),
+                        overheatColor: Hex("#FF3810"),
+                        hdrIntensity: 2.40f,
                         swirlSpeed: 1.6f,
-                        pulseSpeed: 3.4f,
+                        pulseSpeed: 2.8f,
                         bandFreq: 5.0f,
-                        gridScale: 12f);
+                        gridScale: 10f);
                     break;
 
                 case RobotMaterialId.ObsidianCoreAmber:
-                    // Zeus-inspired subtle recessed emerald-green mechanical vent glow (shifts fiery red-amber on overheat; strictly <= 0.92 HDR, ZERO nuclear orb!)
+                    // Wave 14 Iter 2 Concept 2: Vibrant warm glowing Amber-Orange rim slits on pauldrons/chest/knees/boots (#FF8C1A, HDR 2.4!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#18E082"),
-                        overheatColor: Hex("#FF4814"),
-                        hdrIntensity: 0.92f,
-                        swirlSpeed: 2.4f,
-                        pulseSpeed: 3.2f,
-                        bandFreq: 7.5f,
+                        coolColor: Hex("#FF8C1A"),
+                        overheatColor: Hex("#FF340C"),
+                        hdrIntensity: 2.35f,
+                        swirlSpeed: 1.8f,
+                        pulseSpeed: 2.6f,
+                        bandFreq: 5.5f,
                         gridScale: 10f);
                     break;
 
@@ -353,21 +348,21 @@ namespace Steelbond.RobotArt
                     break;
 
                 case RobotMaterialId.IroncladFaceMesh:
-                    // Perforated dark brushed-steel speaker-grille face mesh for Atom-inspired Ironclad head!
+                    // Wave 14 Iter 2: Deep dark-charcoal recessed perforated honeycomb cooling grille (#12151A, Metallic 0.60, Smoothness 0.30 — NEVER light grey!)
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladFaceMesh, useEditorTextures,
-                        baseColor: Color.white, metallic: 0.84f, smoothness: 0.46f, bumpScale: 1.45f,
-                        edgeWear: 0.22f, edgeColor: Hex("#707A86"), rimSheen: 0.10f, rimColor: Hex("#48C8FF"),
-                        clearCoat: 0.05f);
+                        baseColor: Hex("#464C54"), metallic: 0.60f, smoothness: 0.30f, bumpScale: 1.75f,
+                        edgeWear: 0.14f, edgeColor: Hex("#3A4048"), rimSheen: 0.04f, rimColor: Hex("#505862"),
+                        clearCoat: 0.02f);
                     break;
 
                 case RobotMaterialId.ObsidianWarmSeamAmber:
-                    // Subtle warm furnace-amber internal chassis seam bleed for ObsidianRex collar/bicep slots (<= 0.86 HDR, zero glare!)
+                    // Subtle warm furnace-amber internal chassis seam bleed for ObsidianRex collar/bicep slots
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
                         coolColor: Hex("#FF9424"),
                         overheatColor: Hex("#FF3810"),
-                        hdrIntensity: 0.86f,
+                        hdrIntensity: 1.40f,
                         swirlSpeed: 1.8f,
                         pulseSpeed: 2.8f,
                         bandFreq: 6.0f,
@@ -375,42 +370,42 @@ namespace Steelbond.RobotArt
                     break;
 
                 case RobotMaterialId.ShogunArmorIndigo:
-                    // Noisy-Boy inspired glossy automotive-lacquer metallic indigo-violet (#1D1A60..#2E2890, Metallic 0.88, Smoothness 0.62!)
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.ShogunIndigo, useEditorTextures,
-                        baseColor: Hex("#8A84E8"), metallic: 0.88f, smoothness: 0.62f, bumpScale: 1.05f,
-                        edgeWear: 0.42f, edgeColor: Hex("#D4B458"), rimSheen: 0.30f, rimColor: Hex("#7E76FF"),
-                        clearCoat: 0.38f);
+                    // Wave 14 Iter 2 Concept 1: Deep Metallic Royal Plum-Violet Automotive Clearcoat (#2E1656 — zero plastic toy brightness!)
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptClearcoatPaint, useEditorTextures,
+                        baseColor: Hex("#2E1656"), metallic: 0.66f, smoothness: 0.86f, bumpScale: 0.90f,
+                        clearCoat: 0.94f, clearCoatSmooth: 0.94f, coatBoost: 0.78f, flake: 0.32f,
+                        edgeWear: 0.38f, edgeColor: Hex("#ADA390"), rimSheen: 0.34f, rimColor: Hex("#7E5ED8"));
                     break;
 
                 case RobotMaterialId.ShogunGoldAccent:
-                    // Vibrant anodized championship gold (#F0B418..#FFD248) for lightning trim, V-chevrons, medallions & wrist cuffs!
-                    mat = CreateArmorMaterial(
-                        GetMaterialName(id), PbrTextureSetId.ShogunGoldAccent, useEditorTextures,
-                        baseColor: Hex("#F5C438"), metallic: 0.92f, smoothness: 0.66f, bumpScale: 0.92f,
-                        edgeWear: 0.36f, edgeColor: Hex("#FFE898"), rimSheen: 0.22f, rimColor: Hex("#FFD452"),
-                        clearCoat: 0.30f);
+                    // Wave 14 Iter 2 Concept 1: Satin-Matte Brushed Champagne-Silver Trim (#ADA390, Smoothness 0.54 — NEVER clips blinding white!)
+                    mat = CreateClearcoatMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ConceptBrushedTrim, useEditorTextures,
+                        baseColor: Hex("#ADA390"), metallic: 0.88f, smoothness: 0.54f, bumpScale: 1.05f,
+                        clearCoat: 0.14f, clearCoatSmooth: 0.76f, coatBoost: 0.20f, flake: 0.08f,
+                        edgeWear: 0.26f, edgeColor: Hex("#D2C9B6"), rimSheen: 0.16f, rimColor: Hex("#C8D2E4"));
                     break;
 
                 case RobotMaterialId.ShogunCalligraphy:
-                    // Deep metallic indigo badge with bold gold Samurai Thunder Calligraphy crest!
+                    // Deep metallic plum-violet badge with brushed champagne-silver emblem
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.ShogunCalligraphy, useEditorTextures,
-                        baseColor: Color.white, metallic: 0.88f, smoothness: 0.64f, bumpScale: 1.02f,
-                        edgeWear: 0.30f, edgeColor: Hex("#F5C438"), rimSheen: 0.22f, rimColor: Hex("#FFD452"),
-                        clearCoat: 0.34f);
+                        baseColor: Color.white, metallic: 0.82f, smoothness: 0.62f, bumpScale: 1.00f,
+                        edgeWear: 0.26f, edgeColor: Hex("#ADA390"), rimSheen: 0.20f, rimColor: Hex("#7E5ED8"),
+                        clearCoat: 0.45f);
                     break;
 
                 case RobotMaterialId.ShogunAmberGlow:
-                    // Crisp golden-amber visor/core/lightning-seam LED glow (#FFB820, controlled HDR, zero whiteout!)
+                    // Wave 14 Iter 2 Concept 1: Sharp crisp Ice-Cyan micro-LED eyes, forearm dots & shin dots (#48EEFF!)
                     mat = CreateReactorMaterial(
                         GetMaterialName(id),
-                        coolColor: Hex("#FFB820"),
-                        overheatColor: Hex("#FF4810"),
-                        hdrIntensity: 1.04f,
-                        swirlSpeed: 2.2f,
-                        pulseSpeed: 3.0f,
-                        bandFreq: 6.5f,
+                        coolColor: Hex("#48EEFF"),
+                        overheatColor: Hex("#FF5A22"),
+                        hdrIntensity: 1.65f,
+                        swirlSpeed: 1.4f,
+                        pulseSpeed: 2.2f,
+                        bandFreq: 5.0f,
                         gridScale: 10f);
                     break;
 
@@ -424,6 +419,47 @@ namespace Steelbond.RobotArt
             }
 
             mat.enableInstancing = true;
+            return mat;
+        }
+
+        private static Material CreateClearcoatMaterial(
+            string matName,
+            PbrTextureSetId texId,
+            bool useEditorTextures,
+            Color baseColor,
+            float metallic,
+            float smoothness,
+            float bumpScale,
+            float clearCoat,
+            float clearCoatSmooth,
+            float coatBoost,
+            float flake,
+            float edgeWear,
+            Color edgeColor,
+            float rimSheen,
+            Color rimColor)
+        {
+            var mat = new Material(ResolveShader(ShaderMechaClearcoat)) { name = matName };
+            var tex = GetTextures(texId, useEditorTextures);
+
+            mat.SetTexture("_BaseMap", tex.Albedo);
+            mat.SetTexture("_BumpMap", tex.Normal);
+            mat.SetTexture("_MaskMap", tex.Mask);
+            mat.SetColor("_BaseColor", baseColor);
+            mat.SetFloat("_Metallic", metallic);
+            mat.SetFloat("_Smoothness", smoothness);
+            mat.SetFloat("_BumpScale", bumpScale);
+            mat.SetFloat("_OcclusionStrength", 0.90f);
+            mat.SetFloat("_ClearCoatMask", clearCoat);
+            mat.SetFloat("_ClearCoatSmoothness", clearCoatSmooth);
+            mat.SetFloat("_ClearCoatSpecBoost", coatBoost);
+            mat.SetFloat("_FlakeStrength", flake);
+            mat.SetFloat("_EdgeWear", edgeWear);
+            mat.SetColor("_EdgeWearColor", edgeColor);
+            mat.SetFloat("_RimSheen", rimSheen);
+            mat.SetColor("_RimColor", rimColor);
+            mat.SetColor("_EmissionColor", Color.black);
+            mat.SetColor("_HeatColor", new Color(2.4f, 0.68f, 0.14f, 1f));
             return mat;
         }
 
