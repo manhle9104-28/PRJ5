@@ -170,6 +170,7 @@ namespace Steelbond.Combat
         private readonly Collider[] _overlapBuffer = new Collider[24];
         private SelfCollisionCapsule[] _ownSelfCapsules = Array.Empty<SelfCollisionCapsule>();
         private BodyPartHitbox[] _ownArmorHitboxes = Array.Empty<BodyPartHitbox>();
+        private readonly RobotSolidBodyHull _solidHull = new RobotSolidBodyHull();
         private bool _opponentCapsulesBound;
 
         // QA / Verification telemetry
@@ -266,6 +267,12 @@ namespace Steelbond.Combat
         public int FlashKnockdownCount { get; private set; }
         public bool IsPlayingVictoryStalk => _isVictoryStalkDriving || (boxingAnimator != null && boxingAnimator.IsPlayingVictoryStalk);
         public float VictoryHeadTurnYawDeg => boxingAnimator != null ? boxingAnimator.VictoryHeadTurnYawDeg : 0f;
+        public bool IsReplayPaused => _isReplayPaused;
+        public float RingOuterExtent => ringHalfExtent + 0.34f;
+        public RobotSolidBodyHull SolidHull => _solidHull;
+        public string LastAttackDisplayNameVi { get; private set; } = string.Empty;
+        public string LastHitTargetDisplayNameVi { get; private set; } = string.Empty;
+        public Vector3 LastHitWorldPosition { get; private set; }
         public SelfCollisionCapsule[] OwnSelfCapsules => _ownSelfCapsules;
         public BodyPartHitbox[] OwnArmorHitboxes => _ownArmorHitboxes;
 
@@ -276,6 +283,8 @@ namespace Steelbond.Combat
             if (separationRadius > 0.70f) separationRadius = 0.56f;
             InitPhysicsLayerMask();
             RefreshStrikeVolumes();
+            RobotSolidCollisionSolver.EnsureExists();
+            if (rigRefs != null) _solidHull.RebuildFromOuterArmor(rigRefs);
         }
 
         private void OnEnable()
@@ -354,6 +363,8 @@ namespace Steelbond.Combat
 
             InitPhysicsLayerMask();
             RefreshStrikeVolumes();
+            RobotSolidCollisionSolver.EnsureExists();
+            if (rigRefs != null) _solidHull.RebuildFromOuterArmor(rigRefs);
             _opponentCapsulesBound = false;
             SyncOpponentCapsulesToAnimator();
 
@@ -448,6 +459,9 @@ namespace Steelbond.Combat
                 }
                 boxingAnimator.SetOpponentCapsules(opp._ownSelfCapsules);
                 boxingAnimator.SetOpponentArmorHitboxes(opp._ownArmorHitboxes);
+                if (rigRefs != null && !_solidHull.IsBuilt) _solidHull.RebuildFromOuterArmor(rigRefs);
+                if (opp.rigRefs != null && !opp._solidHull.IsBuilt) opp._solidHull.RebuildFromOuterArmor(opp.rigRefs);
+                boxingAnimator.SetSolidHulls(this, _solidHull, opp._solidHull);
                 _opponentCapsulesBound = (opp._ownSelfCapsules != null && opp._ownSelfCapsules.Length > 0) ||
                                          (opp._ownArmorHitboxes != null && opp._ownArmorHitboxes.Length > 0);
             }
@@ -1976,6 +1990,59 @@ namespace Steelbond.Combat
             }
         }
 
+        /// <summary>
+        /// Wave 16 Swept Outer-Armor Hull Contact Entrypoint: called by ProceduralBoxingAnimator the exact instant
+        /// a striking glove/shin's outer hull touches any of the opponent's 13 outer-armor capsules!
+        /// Routes straight through ResolvePhysicalSweepContact so damage, sparks, shockwave, Hit-Stop,
+        /// Smothering, Flash-KD, and Newton-3rd-Law recoil fire flush on the rendered clearcoat surface!
+        /// </summary>
+        public void NotifySolidHullStrikeContact(
+            BodyPartId hitPart,
+            SolidHullRegion hitRegion,
+            Vector3 contactPoint,
+            Vector3 contactNormal,
+            float strikerRadius)
+        {
+            if (!_isAttacking || _attackPhase != AttackMotionPhase.Active || _hitResolvedThisSwing) return;
+            FighterController defender = ResolveOpponent();
+            if (defender == null || defender.IsKnockedDown || defender._wakeupInvulnTimer > 0f) return;
+
+            BodyPartHitbox matchedHitbox = null;
+            Collider matchedCol = null;
+            bool isGuardRegion = (hitRegion == SolidHullRegion.LeftForearmGlove || hitRegion == SolidHullRegion.RightForearmGlove) &&
+                                 (defender.CurrentGuard == GuardState.HighGuard || defender.CurrentGuard == GuardState.LowGuard);
+
+            if (defender._ownArmorHitboxes != null)
+            {
+                float bestD = float.MaxValue;
+                for (int i = 0; i < defender._ownArmorHitboxes.Length; i++)
+                {
+                    var hb = defender._ownArmorHitboxes[i];
+                    if (hb == null || hb.HitCollider == null) continue;
+                    if (hb.Part != hitPart) continue;
+                    float d = Vector3.SqrMagnitude(hb.HitCollider.bounds.center - contactPoint);
+                    if (d < bestD)
+                    {
+                        bestD = d;
+                        matchedHitbox = hb;
+                        matchedCol = hb.HitCollider;
+                    }
+                }
+                if (matchedHitbox == null && defender._ownArmorHitboxes.Length > 0)
+                {
+                    matchedHitbox = defender._ownArmorHitboxes[0];
+                    matchedCol = matchedHitbox != null ? matchedHitbox.HitCollider : null;
+                }
+            }
+
+            StrikeVolume guardVol = isGuardRegion
+                ? (hitRegion == SolidHullRegion.LeftForearmGlove ? defender._leftGloveVolume : defender._rightGloveVolume)
+                : null;
+
+            float contactSpeedMps = Mathf.Max(_peakStrikeSpeedMps, _currentSpec.IsHeavy ? 10.2f : 8.6f);
+            ResolvePhysicalSweepContact(matchedCol, matchedHitbox, guardVol, contactPoint, contactNormal, strikerRadius, contactSpeedMps, isOuterArmorHullContact: true);
+        }
+
         private void ResolvePhysicalSweepContact(
             Collider hitCollider,
             BodyPartHitbox hitbox,
@@ -1983,7 +2050,8 @@ namespace Steelbond.Combat
             Vector3 exactContactPoint,
             Vector3 contactNormal,
             float strikerRadius,
-            float impactSpeedMps)
+            float impactSpeedMps,
+            bool isOuterArmorHullContact = false)
         {
             FighterController defender = ResolveOpponent();
             if (defender == null || defender.IsKnockedDown || defender._wakeupInvulnTimer > 0f) return;
@@ -1991,10 +2059,17 @@ namespace Steelbond.Combat
             _hitResolvedThisSwing = true;
             _hasPrevStrikeWorldCenter = false;
 
-            // Verify exact surface distance (must be <= 1cm and never inside collider!)
-            Vector3 verifiedSurface = hitCollider.ClosestPoint(exactContactPoint);
-            _lastContactSurfaceDistanceMeters = Vector3.Distance(exactContactPoint, verifiedSurface);
-            exactContactPoint = verifiedSurface;
+            // Verify exact surface distance (for outer-armor hull contact, preserve exact outermost clearcoat surface!)
+            if (!isOuterArmorHullContact && hitCollider != null)
+            {
+                Vector3 verifiedSurface = hitCollider.ClosestPoint(exactContactPoint);
+                _lastContactSurfaceDistanceMeters = Vector3.Distance(exactContactPoint, verifiedSurface);
+                exactContactPoint = verifiedSurface;
+            }
+            else
+            {
+                _lastContactSurfaceDistanceMeters = 0f;
+            }
             _lastImpactSpeedMps = impactSpeedMps;
 
             // Determine physical target part & whether glove met opponent's guarding glove/forearm!
@@ -2029,11 +2104,11 @@ namespace Steelbond.Combat
             }
             _wasBlockedThisSwing = wasBlocked;
 
-            // STOP THE STRIKING GLOVE FLUSH OUTSIDE THE CONTACT SURFACE (STRICT ZERO PENETRATION!)
+            // STOP THE STRIKING GLOVE FLUSH OUTSIDE THE CONTACT SURFACE (STRICT ZERO PENETRATION + 45ms COMPRESSION HOLD!)
             if (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm)
             {
                 Vector3 stoppedGloveCenter = exactContactPoint + contactNormal * (strikerRadius * 1.015f);
-                boxingAnimator?.LockArmToContactPoint(_currentSpec.AttackingArm == BodyPartId.LeftArm, stoppedGloveCenter);
+                boxingAnimator?.LockStrikeHardStop(_currentSpec.AttackingArm == BodyPartId.LeftArm, stoppedGloveCenter, 0.045f);
             }
 
             // Transition immediately into HitHold on contact so glove freezes on surface then recoils!
@@ -2187,6 +2262,16 @@ namespace Steelbond.Combat
                 Timestamp = Time.time
             };
             _lastHitInfo = hitInfo;
+
+            // Record decisive strike Vietnamese labels & exact world hit point for Final-KO Slow-Mo Replay banner!
+            string atkVi = GetAttackDisplayNameVi(_currentSpec.Type);
+            string partVi = GetBodyPartDisplayNameVi(targetPart);
+            LastAttackDisplayNameVi = atkVi;
+            LastHitTargetDisplayNameVi = partVi;
+            LastHitWorldPosition = exactContactPoint;
+            defender.LastAttackDisplayNameVi = atkVi;
+            defender.LastHitTargetDisplayNameVi = partVi;
+            defender.LastHitWorldPosition = exactContactPoint;
 
             // Update attacker stats, overdrive meter, and Coach-Robot Bond XP
             if (limbDamage != null)
@@ -2397,6 +2482,38 @@ namespace Steelbond.Combat
             if (_knockbackVelocity.magnitude > 8.5f)
             {
                 _knockbackVelocity = _knockbackVelocity.normalized * 8.5f;
+            }
+        }
+
+        public static string GetAttackDisplayNameVi(AttackType type)
+        {
+            switch (type)
+            {
+                case AttackType.LeftJab: return "ĐẤM THẲNG TRÁI";
+                case AttackType.RightCross: return "ĐẤM THẲNG PHẢI";
+                case AttackType.LeftHook: return "MÓC TRÁI";
+                case AttackType.RightHook: return "MÓC PHẢI";
+                case AttackType.Uppercut: return "MÓC NGƯỢC";
+                case AttackType.BodyRip: return "ĐÁNH SƯỜN";
+                case AttackType.OverdriveHaymaker: return "ĐÒN HỦY DIỆT OVERDRIVE";
+                case AttackType.LowLegKick: return "ĐÁ THẤP";
+                case AttackType.FrontPushKick: return "ĐẠP TRƯỚC";
+                case AttackType.RoundhouseKick: return "ĐÁ VÒNG CẦU";
+                case AttackType.KneeStrike: return "LÊN GỐI";
+                default: return "ĐÒN QUYẾT ĐỊNH";
+            }
+        }
+
+        public static string GetBodyPartDisplayNameVi(BodyPartId part)
+        {
+            switch (part)
+            {
+                case BodyPartId.Head: return "ĐẦU & CẢM BIẾN";
+                case BodyPartId.TorsoCore: return "LÕI NGỰC";
+                case BodyPartId.LeftArm: return "TAY TRÁI";
+                case BodyPartId.RightArm: return "TAY PHẢI";
+                case BodyPartId.Legs: return "CHÂN & TRỤ";
+                default: return "THÂN GIÁP";
             }
         }
 

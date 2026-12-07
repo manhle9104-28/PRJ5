@@ -22,7 +22,11 @@ namespace Steelbond.Cameras
         public const float SampleRateHz = 60f;
         public const float BufferDurationSeconds = 3.5f;
         public const int MaxFrames = 210; // 60Hz * 3.5s
+        public const int MaxDecisiveFrames = 144; // ~1.05s pre-impact + ~1.35s post-impact collapse
         public const int JointSlotCount = 28; // All 28 joint transforms in RobotRigRefs (+ Root world transform = 29)
+
+        private static KnockdownReplayRecorder s_ActiveInstance;
+        public static bool IsPlaying => s_ActiveInstance != null && s_ActiveInstance.IsPlayingReplay;
 
         [Header("Replay Configuration")]
         public float DefaultReplayDurationSeconds = 3.5f;
@@ -36,6 +40,8 @@ namespace Steelbond.Cameras
         public bool IsPlayingReplay { get; private set; }
         public float ReplayProgress01 { get; private set; }
         public float CurrentSlowMoScale { get; private set; } = 0.28f;
+        public bool HasSavedDecisiveBlow { get; private set; }
+        public string DecisiveBlowHeadlineVi { get; private set; } = string.Empty;
 
         private struct FighterPoseFrame
         {
@@ -76,10 +82,23 @@ namespace Steelbond.Cameras
         }
 
         private ReplayFrame[] _ringBuffer;
+        private ReplayFrame[] _savedDecisiveBuffer;
         private ReplayFrame _postKnockdownSnapshot;
         private int _writeHead;
         private int _recordedCount;
         private float _sampleAccumulator;
+
+        // Frozen decisive-blow snapshot state (playable post-KO and on-demand from End-Match menu)
+        private int _savedDecisiveFrameCount;
+        private int _savedImpactFrameIndex;
+        private bool _capturingDecisivePostFrames;
+        private int _decisivePostRemaining;
+        private Vector3 _savedDecisiveHitPos;
+        private Vector3 _savedDecisiveHitNormal = Vector3.up;
+        private int _savedDecisiveAttackerIndex;
+        private int _savedDecisiveVictimIndex = 1;
+        private bool _playingSavedDecisive;
+        private bool _decisiveImpactVfxTriggered;
 
         private RobotRigRefs _playerRig;
         private RobotRigRefs _opponentRig;
@@ -106,12 +125,14 @@ namespace Steelbond.Cameras
 
         private void Awake()
         {
+            s_ActiveInstance = this;
             AllocateRingBuffer();
             ServiceHub.Register<IReplaySystem>(this);
         }
 
         private void OnEnable()
         {
+            s_ActiveInstance = this;
             ServiceHub.Register<IReplaySystem>(this);
             CombatEvents.OnHitLanded += HandleHitLanded;
             CombatEvents.OnKnockdownStarted += HandleKnockdownStarted;
@@ -120,6 +141,7 @@ namespace Steelbond.Cameras
 
         private void OnDisable()
         {
+            if (s_ActiveInstance == this) s_ActiveInstance = null;
             CombatEvents.OnHitLanded -= HandleHitLanded;
             CombatEvents.OnKnockdownStarted -= HandleKnockdownStarted;
             CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
@@ -131,18 +153,30 @@ namespace Steelbond.Cameras
             {
                 CancelReplay();
             }
+            if (s_ActiveInstance == this) s_ActiveInstance = null;
             ServiceHub.Unregister<IReplaySystem>(this);
         }
 
         private void AllocateRingBuffer()
         {
-            if (_ringBuffer != null) return;
-            _ringBuffer = new ReplayFrame[MaxFrames];
-            for (int i = 0; i < MaxFrames; i++)
+            if (_ringBuffer == null)
             {
-                _ringBuffer[i] = ReplayFrame.Allocate();
+                _ringBuffer = new ReplayFrame[MaxFrames];
+                for (int i = 0; i < MaxFrames; i++)
+                {
+                    _ringBuffer[i] = ReplayFrame.Allocate();
+                }
+                _postKnockdownSnapshot = ReplayFrame.Allocate();
             }
-            _postKnockdownSnapshot = ReplayFrame.Allocate();
+
+            if (_savedDecisiveBuffer == null)
+            {
+                _savedDecisiveBuffer = new ReplayFrame[MaxDecisiveFrames];
+                for (int i = 0; i < MaxDecisiveFrames; i++)
+                {
+                    _savedDecisiveBuffer[i] = ReplayFrame.Allocate();
+                }
+            }
         }
 
         public void BeginRecording(RobotRigRefs playerRig, RobotRigRefs opponentRig)
@@ -159,7 +193,150 @@ namespace Steelbond.Cameras
             _writeHead = 0;
             _recordedCount = 0;
             _sampleAccumulator = 0f;
+            _capturingDecisivePostFrames = false;
+            _decisivePostRemaining = 0;
+            _savedDecisiveFrameCount = 0;
+            HasSavedDecisiveBlow = false;
+            DecisiveBlowHeadlineVi = string.Empty;
             IsRecording = (_playerRig != null || _opponentRig != null);
+        }
+
+        /// <summary>
+        /// Wave 16 — Freezes a dedicated snapshot of the decisive finishing blow (~1.05s pre-impact
+        /// windup + impact + ~1.30s post-impact dramatic collapse) so it can be played right after
+        /// the post-KO fall hold AND re-watched on demand from the End-Match menu.
+        /// </summary>
+        public void CaptureDecisiveBlow(
+            Vector3 hitWorldPos,
+            int attackerIndex,
+            int victimIndex,
+            string attackLabelVi,
+            string targetPartLabelVi)
+        {
+            AllocateRingBuffer();
+            if (_playerRig != null) CacheJointArrays(_playerRig, _playerJoints);
+            if (_opponentRig != null) CacheJointArrays(_opponentRig, _opponentJoints);
+
+            _savedDecisiveAttackerIndex = attackerIndex;
+            _savedDecisiveVictimIndex = victimIndex;
+            _savedDecisiveHitPos = hitWorldPos.sqrMagnitude > 0.001f
+                ? hitWorldPos
+                : ResolveFighterFocus(victimIndex);
+
+            Transform attTr = attackerIndex == 0 ? (_playerRig != null ? _playerRig.transform : null) : (_opponentRig != null ? _opponentRig.transform : null);
+            Transform vicTr = victimIndex == 0 ? (_playerRig != null ? _playerRig.transform : null) : (_opponentRig != null ? _opponentRig.transform : null);
+            if (attTr != null && vicTr != null)
+            {
+                Vector3 toAtt = attTr.position - vicTr.position;
+                toAtt.y = 0f;
+                _savedDecisiveHitNormal = toAtt.sqrMagnitude > 0.001f ? toAtt.normalized : Vector3.up;
+            }
+            else if (_lastKnownHit.HitNormal.sqrMagnitude > 0.001f)
+            {
+                _savedDecisiveHitNormal = _lastKnownHit.HitNormal.normalized;
+            }
+            else
+            {
+                _savedDecisiveHitNormal = Vector3.up;
+            }
+
+            string atk = string.IsNullOrWhiteSpace(attackLabelVi) ? "ĐÒN QUYẾT ĐỊNH" : attackLabelVi.Trim().ToUpperInvariant();
+            string tgt = string.IsNullOrWhiteSpace(targetPartLabelVi) ? "GIÁP CHÍNH" : targetPartLabelVi.Trim().ToUpperInvariant();
+            DecisiveBlowHeadlineVi = $"{atk} — {tgt}";
+
+            // Copy ~1.05s (63 frames) of pre-impact windup from rolling buffer into _savedDecisiveBuffer
+            const int preImpactFrames = 63;
+            int copyCount = Mathf.Min(_recordedCount, preImpactFrames);
+            int startIdx = (_writeHead - copyCount + MaxFrames) % MaxFrames;
+
+            for (int i = 0; i < copyCount; i++)
+            {
+                int srcIdx = (startIdx + i) % MaxFrames;
+                CopyReplayFrame(ref _ringBuffer[srcIdx], ref _savedDecisiveBuffer[i]);
+            }
+
+            // Ensure at least the current impact frame is captured even if called immediately
+            if (copyCount == 0)
+            {
+                CaptureFrame(ref _savedDecisiveBuffer[0]);
+                copyCount = 1;
+            }
+
+            _savedDecisiveFrameCount = copyCount;
+            _savedImpactFrameIndex = Mathf.Max(0, copyCount - 1);
+
+            // Continue capturing up to ~1.30s (78 frames) of post-impact collapse in LateUpdate
+            _decisivePostRemaining = Mathf.Min(78, MaxDecisiveFrames - _savedDecisiveFrameCount);
+            _capturingDecisivePostFrames = _decisivePostRemaining > 0;
+            HasSavedDecisiveBlow = true;
+        }
+
+        /// <summary>
+        /// Wave 16 — Plays the frozen decisive finishing blow in crisp slow-motion (default 0.24x,
+        /// ~3.8-4.4s real-time), re-triggering synchronized WRB sparks + shockwave at the exact
+        /// saved impact frame and restoring the live post-KO ring transforms + Time.timeScale = 1f on finish.
+        /// </summary>
+        public void StartSavedDecisiveBlowReplay(Action onComplete, float slowMoScale = 0.24f)
+        {
+            CancelPendingAutoTrigger();
+            AllocateRingBuffer();
+
+            if (!HasSavedDecisiveBlow || _savedDecisiveFrameCount < 2)
+            {
+                onComplete?.Invoke();
+                return;
+            }
+
+            if (IsPlayingReplay)
+            {
+                FinishReplayInternal();
+            }
+
+            // Stop appending any further post-collapse frames while playing back
+            _capturingDecisivePostFrames = false;
+            _decisivePostRemaining = 0;
+
+            if (_playerRig != null) CacheJointArrays(_playerRig, _playerJoints);
+            if (_opponentRig != null) CacheJointArrays(_opponentRig, _opponentJoints);
+            if (_playerRig != null && _playerBrain == null) _playerBrain = _playerRig.GetComponent<IFighterBrain>();
+            if (_opponentRig != null && _opponentBrain == null) _opponentBrain = _opponentRig.GetComponent<IFighterBrain>();
+
+            // Save current live fallen-loser / standing-winner poses for exact restoration
+            CaptureFrame(ref _postKnockdownSnapshot);
+
+            CurrentSlowMoScale = Mathf.Clamp(slowMoScale <= 0f ? 0.24f : slowMoScale, 0.14f, 0.60f);
+            float naturalRealDur = _savedDecisiveFrameCount / (SampleRateHz * CurrentSlowMoScale);
+            _playbackDurationReal = Mathf.Clamp(naturalRealDur, 3.6f, 4.4f);
+            _playbackElapsedReal = 0f;
+            ReplayProgress01 = 0f;
+            _onReplayComplete = onComplete;
+            _knockedFighterIndex = _savedDecisiveVictimIndex;
+            _playbackFocusPoint = _savedDecisiveHitPos;
+            _playbackStartIdx = 0;
+            _playbackFrameCount = _savedDecisiveFrameCount;
+            _playingSavedDecisive = true;
+            _decisiveImpactVfxTriggered = false;
+
+            PauseFightersForReplay(true);
+            IsPlayingReplay = true;
+
+            var syntheticHit = _lastKnownHit;
+            syntheticHit.AttackerIndex = _savedDecisiveAttackerIndex;
+            syntheticHit.DefenderIndex = _savedDecisiveVictimIndex;
+            syntheticHit.HitPoint = _savedDecisiveHitPos;
+            syntheticHit.HitNormal = _savedDecisiveHitNormal;
+            syntheticHit.CausedKnockdown = true;
+            syntheticHit.FinalDamage = Mathf.Max(syntheticHit.FinalDamage, 28f);
+            CombatEvents.RaiseSlowMoReplayStarted(syntheticHit, CurrentSlowMoScale);
+
+            var camDir = ResolveCameraDirector();
+            if (camDir != null)
+            {
+                Transform attTr = _savedDecisiveAttackerIndex == 0 ? (_playerRig != null ? _playerRig.transform : null) : (_opponentRig != null ? _opponentRig.transform : null);
+                Transform vicTr = _savedDecisiveVictimIndex == 0 ? (_playerRig != null ? _playerRig.transform : null) : (_opponentRig != null ? _opponentRig.transform : null);
+                camDir.EnterDecisiveBlowReplayCamera(_savedDecisiveHitPos, attTr, vicTr);
+                camDir.SetReplayCameraOverride(true, _savedDecisiveHitPos, 0f);
+            }
         }
 
         public void StopRecording()
@@ -231,6 +408,7 @@ namespace Steelbond.Cameras
             }
 
             // Pause live fighter AI & procedural animations cleanly
+            _playingSavedDecisive = false;
             PauseFightersForReplay(true);
 
             IsPlayingReplay = true;
@@ -268,10 +446,21 @@ namespace Steelbond.Cameras
                 _playbackElapsedReal += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 ReplayProgress01 = Mathf.Clamp01(_playbackElapsedReal / Mathf.Max(0.01f, _playbackDurationReal));
 
+                // Re-trigger synchronized WRB needle sparks + smooth shockwave right at the saved impact frame
+                if (_playingSavedDecisive && !_decisiveImpactVfxTriggered && _savedDecisiveFrameCount >= 2)
+                {
+                    float impactProgress = (float)_savedImpactFrameIndex / (_savedDecisiveFrameCount - 1);
+                    if (ReplayProgress01 >= impactProgress)
+                    {
+                        _decisiveImpactVfxTriggered = true;
+                        TriggerDecisiveImpactReplayFx();
+                    }
+                }
+
                 var camDir = ResolveCameraDirector();
                 if (camDir != null)
                 {
-                    Vector3 liveFocus = ResolveTrackedReplayFocus();
+                    Vector3 liveFocus = _playingSavedDecisive ? _savedDecisiveHitPos : ResolveTrackedReplayFocus();
                     camDir.SetReplayCameraOverride(true, liveFocus, ReplayProgress01);
                 }
 
@@ -290,7 +479,7 @@ namespace Steelbond.Cameras
                 return;
             }
 
-            if (!IsRecording) return;
+            if (!IsRecording && !_capturingDecisivePostFrames) return;
 
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
@@ -301,7 +490,10 @@ namespace Steelbond.Cameras
             while (_sampleAccumulator >= step && samplesThisFrame < 3)
             {
                 _sampleAccumulator -= step;
-                RecordCurrentFrame();
+                if (IsRecording)
+                    RecordCurrentFrame();
+                if (_capturingDecisivePostFrames)
+                    AppendDecisivePostFrame();
                 samplesThisFrame++;
             }
             if (_sampleAccumulator > step * 3f)
@@ -373,6 +565,67 @@ namespace Steelbond.Cameras
             }
         }
 
+        private void AppendDecisivePostFrame()
+        {
+            if (!_capturingDecisivePostFrames || _savedDecisiveBuffer == null) return;
+            if (_savedDecisiveFrameCount >= MaxDecisiveFrames || _decisivePostRemaining <= 0)
+            {
+                _capturingDecisivePostFrames = false;
+                _decisivePostRemaining = 0;
+                return;
+            }
+
+            CaptureFrame(ref _savedDecisiveBuffer[_savedDecisiveFrameCount]);
+            _savedDecisiveFrameCount++;
+            _decisivePostRemaining--;
+            if (_decisivePostRemaining <= 0)
+            {
+                _capturingDecisivePostFrames = false;
+            }
+        }
+
+        private static void CopyReplayFrame(ref ReplayFrame src, ref ReplayFrame dst)
+        {
+            if (dst.Player.JointLocalPos == null || dst.Opponent.JointLocalPos == null)
+                dst = ReplayFrame.Allocate();
+            dst.Timestamp = src.Timestamp;
+            CopyFighterPose(ref src.Player, ref dst.Player);
+            CopyFighterPose(ref src.Opponent, ref dst.Opponent);
+        }
+
+        private static void CopyFighterPose(ref FighterPoseFrame src, ref FighterPoseFrame dst)
+        {
+            dst.Valid = src.Valid;
+            dst.RootWorldPos = src.RootWorldPos;
+            dst.RootWorldRot = src.RootWorldRot;
+            if (src.JointLocalPos != null && dst.JointLocalPos != null)
+                Array.Copy(src.JointLocalPos, dst.JointLocalPos, JointSlotCount);
+            if (src.JointLocalRot != null && dst.JointLocalRot != null)
+                Array.Copy(src.JointLocalRot, dst.JointLocalRot, JointSlotCount);
+        }
+
+        private void TriggerDecisiveImpactReplayFx()
+        {
+            var replayHit = new AttackHitInfo
+            {
+                AttackerIndex = _savedDecisiveAttackerIndex,
+                DefenderIndex = _savedDecisiveVictimIndex,
+                Attack = AttackType.OverdriveHaymaker,
+                TargetPart = BodyPartId.Head,
+                RawDamage = 32f,
+                FinalDamage = 32f,
+                WasBlocked = false,
+                WasCritical = true,
+                CausedKnockdown = true,
+                HitPoint = _savedDecisiveHitPos,
+                HitNormal = _savedDecisiveHitNormal,
+                Timestamp = Time.unscaledTime + 0.001f
+            };
+            ServiceHub.CombatVfx?.SpawnHitSparks(replayHit);
+            var camDir = ResolveCameraDirector();
+            camDir?.TriggerPunchAftershockRipple(_savedDecisiveHitPos, 0.92f);
+        }
+
         private void ApplyInterpolatedReplayFrame(float progress01)
         {
             if (_playbackFrameCount < 2) return;
@@ -381,6 +634,13 @@ namespace Steelbond.Cameras
             int localA = Mathf.Clamp(Mathf.FloorToInt(floatIdx), 0, _playbackFrameCount - 1);
             int localB = Mathf.Clamp(localA + 1, 0, _playbackFrameCount - 1);
             float t = floatIdx - localA;
+
+            if (_playingSavedDecisive && _savedDecisiveBuffer != null)
+            {
+                ApplyBlendedFighterPose(_playerRig, _playerJoints, ref _savedDecisiveBuffer[localA].Player, ref _savedDecisiveBuffer[localB].Player, t);
+                ApplyBlendedFighterPose(_opponentRig, _opponentJoints, ref _savedDecisiveBuffer[localA].Opponent, ref _savedDecisiveBuffer[localB].Opponent, t);
+                return;
+            }
 
             int idxA = (_playbackStartIdx + localA) % MaxFrames;
             int idxB = (_playbackStartIdx + localB) % MaxFrames;
@@ -427,7 +687,9 @@ namespace Steelbond.Cameras
         private void FinishReplayInternal()
         {
             IsPlayingReplay = false;
+            _playingSavedDecisive = false;
             ReplayProgress01 = 1f;
+            Time.timeScale = 1f;
 
             // Restore exact post-knockdown poses cleanly
             RestoreExactFighterPose(_playerRig, _playerJoints, ref _postKnockdownSnapshot.Player);

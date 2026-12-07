@@ -68,6 +68,7 @@ namespace Steelbond.GameFlow
 
         private Transform _fightersContainer;
         private Coroutine _phaseCoroutine;
+        private Coroutine _postMatchCoroutine;
         private bool _pitStopTriggeredByQuickTest;
         private bool _matchEnded;
         private bool _isDualCompareActive;
@@ -75,8 +76,11 @@ namespace Steelbond.GameFlow
         private int _lastPlayerFlashKdCount;
         private int _lastOpponentFlashKdCount;
         private int _lastPlayerSmotheredCount;
+        private int _postMatchWinnerIndex = -1;
 
         public bool IsDualCompareActive => _isDualCompareActive;
+        public string PostMatchSequenceStage { get; private set; } = "None";
+        public bool IsEndMatchPanelVisible => HudController != null && HudController.IsMatchResultVisible;
 
         private void Awake()
         {
@@ -163,9 +167,11 @@ namespace Steelbond.GameFlow
         public void EnterHangarInspect()
         {
             CancelPhaseCoroutine();
+            CancelPostMatchSequence();
             _matchEnded = false;
             _pitStopTriggeredByQuickTest = false;
             _isDualCompareActive = false;
+            Time.timeScale = 1f;
 
             KnockdownController?.CancelKnockdown();
             if (PitStopController != null && PitStopController.IsActive)
@@ -174,6 +180,10 @@ namespace Steelbond.GameFlow
             }
             ReplayRecorder?.CancelReplay();
             ReplayRecorder?.StopRecording();
+            CameraDirector?.ExitPostKoCamera();
+            HudController?.HideDecisiveBlowReplayBanner();
+            HudController?.HidePostKoBanner();
+            HudController?.SetMatchResultPanelVisible(false);
             VfxManager?.ClearAllPersistentEffects();
 
             EnsureFightersSpawned();
@@ -238,12 +248,18 @@ namespace Steelbond.GameFlow
         public void EnterFight()
         {
             CancelPhaseCoroutine();
+            CancelPostMatchSequence();
             _matchEnded = false;
             _pitStopTriggeredByQuickTest = false;
             _isDualCompareActive = false;
+            Time.timeScale = 1f;
             if (VoiceManager != null) VoiceManager.ShowcaseModeActive = false;
             HudController?.SetVoiceTrainerOpen(false);
+            HudController?.HideDecisiveBlowReplayBanner();
+            HudController?.HidePostKoBanner();
+            HudController?.SetMatchResultPanelVisible(false);
             CameraDirector?.SetVoiceShowcaseFocus(false);
+            CameraDirector?.ExitPostKoCamera();
             HudController?.SetDualCompareActive(false);
 
             KnockdownController?.CancelKnockdown();
@@ -840,11 +856,13 @@ namespace Steelbond.GameFlow
             PollBoxingTacticalAlerts();
             HudController?.SetChinExposedWarning(false);
             _matchEnded = true;
+            _postMatchWinnerIndex = winnerIndex;
 
             CancelPhaseCoroutine();
+            CancelPostMatchSequence();
             KnockdownController?.CancelKnockdown();
+            // Cancel any pending/active mid-round replay cleanly to avoid double-replay!
             ReplayRecorder?.CancelReplay();
-            ReplayRecorder?.StopRecording();
 
             scoreboard.WinnerIndex = winnerIndex;
             scoreboard.StoppageReason = reason;
@@ -855,19 +873,172 @@ namespace Steelbond.GameFlow
                 PlayerFighter?.LimbDamage?.AwardBondXp(40);
             }
 
-            // Iconic Real Steel Zeus post-fight slow stalk away + 65-deg over-the-shoulder stare!
             FighterController winnerFighter = winnerIndex == 0 ? PlayerFighter : OpponentFighter;
             FighterController loserFighter = winnerIndex == 0 ? OpponentFighter : PlayerFighter;
+            int victimIndex = winnerIndex == 0 ? 1 : 0;
+
+            // Freeze decisive finishing blow snapshot immediately (captures ~1.05s pre-impact + ~1.30s live collapse during Phase 1!)
+            bool shouldCaptureDecisive = reason != FightStoppageReason.DecisionPoints && ReplayRecorder != null;
+            if (shouldCaptureDecisive)
+            {
+                RobotRigRefs loserRig = victimIndex == 0 ? PlayerRig : OpponentRig;
+                Vector3 hitPos = winnerFighter != null && winnerFighter.LastHitWorldPosition.sqrMagnitude > 0.001f
+                    ? winnerFighter.LastHitWorldPosition
+                    : (loserRig != null && loserRig.Head != null
+                        ? loserRig.Head.position
+                        : (loserFighter != null ? loserFighter.transform.position + Vector3.up * 1.4f : new Vector3(0f, 1.4f, 0f)));
+                string atkVi = winnerFighter != null && !string.IsNullOrWhiteSpace(winnerFighter.LastAttackDisplayNameVi)
+                    ? winnerFighter.LastAttackDisplayNameVi
+                    : "ĐÒN QUYẾT ĐỊNH";
+                string tgtVi = winnerFighter != null && !string.IsNullOrWhiteSpace(winnerFighter.LastHitTargetDisplayNameVi)
+                    ? winnerFighter.LastHitTargetDisplayNameVi
+                    : "GIÁP CHÍNH";
+                ReplayRecorder.CaptureDecisiveBlow(hitPos, winnerIndex, victimIndex, atkVi, tgtVi);
+            }
+
+            // Stop rolling ring-buffer overwrite (post-impact decisive collapse frames continue appending cleanly during Phase 1!)
+            ReplayRecorder?.StopRecording();
+
+            // Disable further combat attacks/AI while letting defeated fighter collapse and winner stalk away
+            if (PlayerFighter != null) PlayerFighter.IsEnabled = false;
+            if (OpponentFighter != null) OpponentFighter.IsEnabled = false;
+
+            // Iconic Real Steel Zeus post-fight slow stalk away + 65-deg over-the-shoulder stare!
             if (winnerFighter != null && loserFighter != null)
             {
                 winnerFighter.PlayVictoryStalkAndTurnBack(loserFighter.transform.position);
             }
 
             CombatAudio?.PlayBell(isMatchEnd: true);
-            CameraDirector?.SetCameraMode(CameraMode.BroadcastTV, instant: false);
 
+            // Transition to MatchResult phase with MatchResultPanel STRICTLY HIDDEN until Phase 3 completes!
+            HudController?.SetMatchResultPanelVisible(false);
             TransitionPhase(GameMatchPhase.MatchResult);
+
+            _postMatchCoroutine = StartCoroutine(RunPostMatchFinishSequenceCoroutine(winnerIndex, reason, summary, winnerFighter, loserFighter));
+        }
+
+        private IEnumerator RunPostMatchFinishSequenceCoroutine(
+            int winnerIndex,
+            FightStoppageReason reason,
+            string summary,
+            FighterController winnerFighter,
+            FighterController loserFighter)
+        {
+            Transform loserTr = loserFighter != null ? loserFighter.transform : (OpponentRig != null ? OpponentRig.transform : null);
+            Transform winnerTr = winnerFighter != null ? winnerFighter.transform : (PlayerRig != null ? PlayerRig.transform : null);
+
+            // PHASE 1 — PostKoFallHold (2.4s unscaled real-time, MatchResultPanel STRICTLY HIDDEN!)
+            PostMatchSequenceStage = "PostKoFallHold";
+            HudController?.SetMatchResultPanelVisible(false);
+            HudController?.ShowPostKoBanner($"●  {GetStoppageBannerHeadline(reason)}");
+            if (CameraDirector != null && loserTr != null && winnerTr != null)
+            {
+                CameraDirector.EnterPostKoFallHoldCamera(loserTr, winnerTr);
+            }
+            yield return new WaitForSecondsRealtime(2.4f);
+
+            // PHASE 2 — DecisiveBlowReplay (Automatic 0.24x slow-mo replay, MatchResultPanel STILL HIDDEN!)
+            HudController?.HidePostKoBanner();
+            if (ReplayRecorder != null && ReplayRecorder.HasSavedDecisiveBlow)
+            {
+                PostMatchSequenceStage = "DecisiveBlowReplay";
+                HudController?.SetMatchResultPanelVisible(false);
+                bool replayFinished = false;
+                ReplayRecorder.StartSavedDecisiveBlowReplay(() => replayFinished = true, 0.24f);
+                HudController?.ShowDecisiveBlowReplayBanner(ReplayRecorder.DecisiveBlowHeadlineVi);
+
+                while (!replayFinished)
+                {
+                    yield return null;
+                }
+
+                HudController?.HideDecisiveBlowReplayBanner();
+                Time.timeScale = 1f;
+            }
+
+            // PHASE 3 — PostReplayHold (1.4s unscaled real-time, MatchResultPanel STILL HIDDEN!) -> EndMatchShown
+            PostMatchSequenceStage = "PostReplayHold";
+            HudController?.SetMatchResultPanelVisible(false);
+            if (CameraDirector != null && loserTr != null && winnerTr != null)
+            {
+                CameraDirector.EnterPostKoFallHoldCamera(loserTr, winnerTr);
+            }
+            yield return new WaitForSecondsRealtime(1.4f);
+
+            // Reveal delayed End-Match summary window!
+            PostMatchSequenceStage = "EndMatchShown";
+            _postMatchCoroutine = null;
+            bool hasDecisive = ReplayRecorder != null && ReplayRecorder.HasSavedDecisiveBlow;
+            HudController?.ShowMatchResult(winnerIndex, reason, scoreboard, hasDecisive);
             CombatEvents.RaiseMatchEnded(winnerIndex, reason, scoreboard.Clone());
+        }
+
+        /// <summary>
+        /// Wave 16 — On-demand re-watch of the saved decisive finishing blow from the End-Match menu.
+        /// </summary>
+        public void WatchDecisiveBlowReplayAgain()
+        {
+            if (!_matchEnded || ReplayRecorder == null || !ReplayRecorder.HasSavedDecisiveBlow || ReplayRecorder.IsPlayingReplay)
+                return;
+
+            if (_postMatchCoroutine != null)
+            {
+                StopCoroutine(_postMatchCoroutine);
+                _postMatchCoroutine = null;
+            }
+            _postMatchCoroutine = StartCoroutine(WatchDecisiveBlowReplayAgainCoroutine());
+        }
+
+        private IEnumerator WatchDecisiveBlowReplayAgainCoroutine()
+        {
+            PostMatchSequenceStage = "DecisiveBlowReplay";
+            HudController?.SetMatchResultPanelVisible(false);
+
+            bool done = false;
+            ReplayRecorder.StartSavedDecisiveBlowReplay(() => done = true, 0.24f);
+            HudController?.ShowDecisiveBlowReplayBanner(ReplayRecorder.DecisiveBlowHeadlineVi);
+
+            while (!done)
+            {
+                yield return null;
+            }
+
+            HudController?.HideDecisiveBlowReplayBanner();
+            Time.timeScale = 1f;
+
+            FighterController winnerFighter = _postMatchWinnerIndex == 0 ? PlayerFighter : OpponentFighter;
+            FighterController loserFighter = _postMatchWinnerIndex == 0 ? OpponentFighter : PlayerFighter;
+            if (CameraDirector != null && winnerFighter != null && loserFighter != null)
+            {
+                CameraDirector.EnterPostKoFallHoldCamera(loserFighter.transform, winnerFighter.transform);
+            }
+
+            PostMatchSequenceStage = "EndMatchShown";
+            _postMatchCoroutine = null;
+            HudController?.SetMatchResultPanelVisible(true);
+        }
+
+        private void CancelPostMatchSequence()
+        {
+            if (_postMatchCoroutine != null)
+            {
+                StopCoroutine(_postMatchCoroutine);
+                _postMatchCoroutine = null;
+            }
+            PostMatchSequenceStage = "None";
+        }
+
+        private static string GetStoppageBannerHeadline(FightStoppageReason reason)
+        {
+            switch (reason)
+            {
+                case FightStoppageReason.CoreOverheatKO: return "KNOCKOUT!  —  QUÁ NHIỆT LÒ PHẢN ỨNG";
+                case FightStoppageReason.HeadOverloadKO: return "KNOCKOUT!  —  QUÁ TẢI CẢM BIẾN ĐẦU";
+                case FightStoppageReason.LegFailureTenCount: return "KNOCKOUT!  —  ĐẾM 10 KHÔNG GƯỢNG DẬY";
+                case FightStoppageReason.TechnicalInspectionTKO: return "TKO!  —  DỪNG TRẬN KỸ THUẬT";
+                default: return "HẾT GIỜ!  —  TÍNH ĐIỂM TRỌNG TÀI";
+            }
         }
 
         private void ResetBoxingAlertCounters()
@@ -1170,6 +1341,7 @@ namespace Steelbond.GameFlow
             HudController.OnPitStopFinishEarlyClicked -= HandleUiPitStopFinishEarly;
             HudController.OnRematchClicked -= Rematch;
             HudController.OnReturnToHangarClicked -= EnterHangarInspect;
+            HudController.OnWatchDecisiveReplayClicked -= WatchDecisiveBlowReplayAgain;
             HudController.OnQuickTestPitStopClicked -= TriggerTestPitStop;
             HudController.OnQuickTestKnockdownClicked -= HandleUiQuickKnockdown;
 
@@ -1199,6 +1371,7 @@ namespace Steelbond.GameFlow
             HudController.OnPitStopFinishEarlyClicked += HandleUiPitStopFinishEarly;
             HudController.OnRematchClicked += Rematch;
             HudController.OnReturnToHangarClicked += EnterHangarInspect;
+            HudController.OnWatchDecisiveReplayClicked += WatchDecisiveBlowReplayAgain;
             HudController.OnQuickTestPitStopClicked += TriggerTestPitStop;
             HudController.OnQuickTestKnockdownClicked += HandleUiQuickKnockdown;
         }

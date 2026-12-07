@@ -106,11 +106,19 @@ namespace Steelbond.Cameras
         private Vector3 _directionalKickOffset;
         private float _directionalKickRoll;
 
-        // Replay camera override
+        // Replay & Wave 16 Post-KO / Decisive-Blow camera overrides
         private bool _replayOverrideActive;
         private Vector3 _replayFocusPoint;
         private float _replayProgress01;
         private float _replayStartYawDeg;
+        private bool _decisiveReplayCameraActive;
+        private Transform _decisiveAttacker;
+        private Transform _decisiveVictim;
+        private bool _postKoFallHoldActive;
+        private Transform _postKoFallenLoser;
+        private Transform _postKoWinner;
+        private float _postKoHoldElapsed;
+        private float _postKoStartYawDeg;
 
         // URP Post-Processing Volume state
         private Volume _globalVolume;
@@ -207,6 +215,7 @@ namespace Steelbond.Cameras
 
         public void SetCameraMode(CameraMode mode, bool instant = false)
         {
+            _postKoFallHoldActive = false;
             CurrentMode = mode;
             if (mode != CameraMode.GarageInspect)
             {
@@ -385,6 +394,12 @@ namespace Steelbond.Cameras
             _replayOverrideActive = active;
             _replayFocusPoint = focusPoint;
             _replayProgress01 = Mathf.Clamp01(progress01);
+            if (!active)
+            {
+                _decisiveReplayCameraActive = false;
+                _decisiveAttacker = null;
+                _decisiveVictim = null;
+            }
 
             if (TargetCamera != null)
             {
@@ -392,6 +407,64 @@ namespace Steelbond.Cameras
                     ? CockpitNearClip
                     : DefaultNearClip;
             }
+        }
+
+        /// <summary>
+        /// Wave 16 — Dramatic low-angle sweeping camera focusing cleanly on the defeated fighter
+        /// lying on the steel canvas while the winner stands tall / begins their Zeus walk-away
+        /// (clamped Y >= 0.72m and strictly inside the steel ring cables).
+        /// </summary>
+        public void EnterPostKoFallHoldCamera(Transform fallenLoser, Transform winner)
+        {
+            _replayOverrideActive = false;
+            _decisiveReplayCameraActive = false;
+            _postKoFallHoldActive = true;
+            _postKoFallenLoser = fallenLoser;
+            _postKoWinner = winner;
+            _postKoHoldElapsed = 0f;
+
+            Vector3 loserPos = fallenLoser != null ? fallenLoser.position : Vector3.zero;
+            Vector3 winnerPos = winner != null ? winner.position : loserPos + Vector3.forward * 2.0f;
+            Vector3 loserToWinner = winnerPos - loserPos;
+            loserToWinner.y = 0f;
+            // Start low beside/behind the fallen loser looking across them toward the towering winner
+            Vector3 sideDir = loserToWinner.sqrMagnitude > 0.01f
+                ? Quaternion.Euler(0f, -125f, 0f) * loserToWinner.normalized
+                : new Vector3(0.75f, 0f, -0.66f);
+            _postKoStartYawDeg = Mathf.Atan2(sideDir.x, sideDir.z) * Mathf.Rad2Deg;
+        }
+
+        /// <summary>
+        /// Wave 16 — Tight dramatic slow-orbit replay camera (dist 2.35-2.95m, FOV 34-40 deg)
+        /// locked straight onto hitWorldPos so the decisive fist impact, WRB sparks, and shockwave
+        /// read clearly with zero ring-cable obstruction.
+        /// </summary>
+        public void EnterDecisiveBlowReplayCamera(Vector3 hitWorldPos, Transform attacker, Transform victim)
+        {
+            _postKoFallHoldActive = false;
+            _decisiveReplayCameraActive = true;
+            _decisiveAttacker = attacker;
+            _decisiveVictim = victim;
+            _replayOverrideActive = true;
+            _replayFocusPoint = hitWorldPos;
+            _replayProgress01 = 0f;
+
+            Vector3 fightAxis = (attacker != null && victim != null)
+                ? (victim.position - attacker.position)
+                : Vector3.forward;
+            fightAxis.y = 0f;
+            Vector3 perp = fightAxis.sqrMagnitude > 0.01f
+                ? Vector3.Cross(Vector3.up, fightAxis.normalized).normalized
+                : Vector3.right;
+            if (perp.x < 0f) perp = -perp;
+            _replayStartYawDeg = Mathf.Atan2(perp.x, perp.z) * Mathf.Rad2Deg - 28f;
+        }
+
+        public void ExitPostKoCamera()
+        {
+            _postKoFallHoldActive = false;
+            _postKoFallenLoser = null;
+            _postKoWinner = null;
         }
 
         public void TriggerCameraShake(float amplitude, float duration)
@@ -525,6 +598,11 @@ namespace Steelbond.Cameras
             {
                 ComputeReplayPose(out desiredPos, out desiredRot, out desiredFov);
                 smoothRate = 14f;
+            }
+            else if (_postKoFallHoldActive)
+            {
+                ComputePostKoFallHoldPose(dt, out desiredPos, out desiredRot, out desiredFov);
+                smoothRate = 6.5f;
             }
             else
             {
@@ -776,26 +854,95 @@ namespace Steelbond.Cameras
             Vector3 offset = orbitRot * (Vector3.forward * effectiveDist);
 
             pos = focusWorld + offset;
+            // Wave 16 Hangar Rear-View Cable Fix: keep single-robot 360° orbit cleanly inside the ±4.08m steel ring cable envelope
+            // so rear/side inspections never have a steel ring cable crossing the camera lens!
+            if (!dualReady)
+            {
+                pos = ClampInsideRingCableEnvelope(focusWorld, pos, 3.82f);
+            }
             pos.y = Mathf.Max(0.38f, pos.y);
             rot = Quaternion.LookRotation((focusWorld - pos).normalized, Vector3.up);
             fov = GarageInspectFov;
         }
 
+        private static Vector3 ClampInsideRingCableEnvelope(Vector3 focusWorld, Vector3 desiredPos, float maxHalfExtent)
+        {
+            if (Mathf.Abs(desiredPos.x) <= maxHalfExtent && Mathf.Abs(desiredPos.z) <= maxHalfExtent)
+                return desiredPos;
+
+            Vector3 delta = desiredPos - focusWorld;
+            float scale = 1f;
+            if (Mathf.Abs(delta.x) > 0.001f)
+            {
+                float limitX = delta.x > 0f ? (maxHalfExtent - focusWorld.x) : (-maxHalfExtent - focusWorld.x);
+                if (limitX / delta.x > 0f) scale = Mathf.Min(scale, limitX / delta.x);
+            }
+            if (Mathf.Abs(delta.z) > 0.001f)
+            {
+                float limitZ = delta.z > 0f ? (maxHalfExtent - focusWorld.z) : (-maxHalfExtent - focusWorld.z);
+                if (limitZ / delta.z > 0f) scale = Mathf.Min(scale, limitZ / delta.z);
+            }
+            scale = Mathf.Clamp(scale, 0.35f, 1f);
+            return focusWorld + delta * scale;
+        }
+
+        private void ComputePostKoFallHoldPose(float dt, out Vector3 pos, out Quaternion rot, out float fov)
+        {
+            _postKoHoldElapsed += dt;
+            Vector3 loserPos = _postKoFallenLoser != null ? _postKoFallenLoser.position : Vector3.zero;
+            Vector3 winnerPos = _postKoWinner != null ? _postKoWinner.position : loserPos + Vector3.forward * 2.2f;
+
+            // Anchor focus on the defeated fighter on the steel canvas with slight pull toward the towering winner
+            Vector3 target = Vector3.Lerp(loserPos + Vector3.up * 0.52f, winnerPos + Vector3.up * 1.15f, 0.24f);
+            float sweepYaw = _postKoStartYawDeg + _postKoHoldElapsed * 14f;
+            float pitch = Mathf.Lerp(9f, 15f, Mathf.Clamp01(_postKoHoldElapsed / 3.0f));
+            float dist = Mathf.Lerp(3.05f, 3.65f, Mathf.Clamp01(_postKoHoldElapsed / 3.0f));
+
+            Quaternion orbit = Quaternion.Euler(-pitch, sweepYaw, 0f);
+            pos = target + orbit * (Vector3.forward * dist);
+            pos = ClampInsideRingCableEnvelope(target, pos, 3.84f);
+            pos.y = Mathf.Max(0.72f, pos.y);
+            rot = Quaternion.LookRotation((target - pos).normalized, Vector3.up);
+            fov = Mathf.Lerp(38f, 42f, Mathf.Clamp01(_postKoHoldElapsed / 3.0f));
+        }
+
         private void ComputeReplayPose(out Vector3 pos, out Quaternion rot, out float fov)
         {
+            if (_decisiveReplayCameraActive)
+            {
+                // Wave 16 Decisive-Blow tight orbit (dist 2.35-2.95m, FOV 34-40 deg) locked onto hitWorldPos
+                float smoothT = Mathf.SmoothStep(0f, 1f, _replayProgress01);
+                float sweepYaw = _replayStartYawDeg + Mathf.Lerp(-24f, 68f, smoothT);
+                float pitch = Mathf.Lerp(4f, 11f, smoothT);
+                float dist = Mathf.Lerp(2.35f, 2.95f, smoothT);
+
+                Quaternion arc = Quaternion.Euler(-pitch, sweepYaw, 0f);
+                Vector3 target = _replayFocusPoint;
+                target.y = Mathf.Clamp(target.y, 0.85f, 2.25f);
+
+                pos = target + arc * (Vector3.forward * dist);
+                pos = ClampInsideRingCableEnvelope(target, pos, 3.84f);
+                pos.y = Mathf.Max(0.78f, pos.y);
+                float dutchRoll = Mathf.Sin(_replayProgress01 * Mathf.PI) * 3.8f;
+                rot = Quaternion.LookRotation((target - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, dutchRoll);
+                fov = Mathf.Lerp(34f, 40f, smoothT);
+                return;
+            }
+
             // Dramatic low-angle sweeping slow-mo hero arc around the knockdown impact for 2.32-2.56m boxers
-            float sweepYaw = _replayStartYawDeg + Mathf.Lerp(-32f, 82f, Mathf.SmoothStep(0f, 1f, _replayProgress01));
-            float pitch = Mathf.Lerp(2f, 12f, _replayProgress01);
-            float dist = Mathf.Lerp(2.75f, 3.45f, _replayProgress01);
+            float kdSweepYaw = _replayStartYawDeg + Mathf.Lerp(-32f, 82f, Mathf.SmoothStep(0f, 1f, _replayProgress01));
+            float kdPitch = Mathf.Lerp(2f, 12f, _replayProgress01);
+            float kdDist = Mathf.Lerp(2.75f, 3.45f, _replayProgress01);
 
-            Quaternion arc = Quaternion.Euler(-pitch, sweepYaw, 0f);
-            Vector3 target = _replayFocusPoint;
-            target.y = Mathf.Clamp(target.y, 0.80f, 2.25f);
+            Quaternion kdArc = Quaternion.Euler(-kdPitch, kdSweepYaw, 0f);
+            Vector3 kdTarget = _replayFocusPoint;
+            kdTarget.y = Mathf.Clamp(kdTarget.y, 0.80f, 2.25f);
 
-            pos = target + arc * (Vector3.forward * dist);
+            pos = kdTarget + kdArc * (Vector3.forward * kdDist);
+            pos = ClampInsideRingCableEnvelope(kdTarget, pos, 3.84f);
             pos.y = Mathf.Max(0.75f, pos.y);
-            float dutchRoll = Mathf.Sin(_replayProgress01 * Mathf.PI) * 4.5f;
-            rot = Quaternion.LookRotation((target - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, dutchRoll);
+            float kdDutch = Mathf.Sin(_replayProgress01 * Mathf.PI) * 4.5f;
+            rot = Quaternion.LookRotation((kdTarget - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, kdDutch);
             fov = Mathf.Lerp(36f, 42f, _replayProgress01);
         }
 

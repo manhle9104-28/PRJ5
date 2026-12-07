@@ -86,6 +86,7 @@ namespace Steelbond.UI
 
         public event Action OnRematchClicked;
         public event Action OnReturnToHangarClicked;
+        public event Action OnWatchDecisiveReplayClicked;
         public event Action OnQuickTestPitStopClicked;
         public event Action OnQuickTestKnockdownClicked;
 
@@ -212,8 +213,12 @@ namespace Steelbond.UI
         private UnityEngine.UI.Button _kdTapButton;
         private UnityEngine.UI.Text _kdTapBtnText;
 
-        // Slow-Mo Replay Overlay
+        // Slow-Mo Replay Overlay & Post-KO Banner
         private UnityEngine.UI.Text _replayBannerText;
+        private UnityEngine.UI.Text _replaySkipBtnText;
+        private bool _isDecisiveBlowReplayBannerActive;
+        private GameObject _postKoBannerGo;
+        private UnityEngine.UI.Text _postKoBannerText;
 
         // Pit-Stop 60s Workbench
         private UnityEngine.UI.Text _pitTimerText;
@@ -246,6 +251,7 @@ namespace Steelbond.UI
         private UnityEngine.UI.Text _resultStoppageText;
         private UnityEngine.UI.Text _resultSummaryText;
         private UnityEngine.UI.Text _resultStatsText;
+        private GameObject _watchDecisiveReplayBtnGo;
 
         // Local state
         private GameMatchPhase _currentPhase = GameMatchPhase.HangarInspect;
@@ -270,6 +276,9 @@ namespace Steelbond.UI
         public GameObject ShadowPipRoot => _shadowPipRoot;
         public bool IsChinExposedBadgeVisible => _chinExposedBadgeGo != null && _chinExposedBadgeGo.activeSelf;
         public bool IsSmotheredAlertVisible => _smotheredAlertGroup != null && _smotheredAlertGroup.alpha > 0.05f;
+        public bool IsMatchResultVisible => _resultRoot != null && _resultRoot.activeSelf;
+        public bool IsDecisiveReplayBannerVisible => _isDecisiveBlowReplayBannerActive && _replayRoot != null && _replayRoot.activeSelf;
+        public bool IsWatchDecisiveReplayButtonVisible => _watchDecisiveReplayBtnGo != null && _watchDecisiveReplayBtnGo.activeSelf;
 
         private void Awake()
         {
@@ -863,10 +872,59 @@ namespace Steelbond.UI
             }
         }
 
-        public void ShowMatchResult(int winnerIndex, FightStoppageReason reason, MatchScoreboardState scoreboard)
+        public void ShowPostKoBanner(string message)
+        {
+            BuildUiIfNeeded();
+            if (_postKoBannerText != null) _postKoBannerText.text = message ?? string.Empty;
+            if (_postKoBannerGo != null) _postKoBannerGo.SetActive(!string.IsNullOrEmpty(message));
+        }
+
+        public void HidePostKoBanner()
+        {
+            if (_postKoBannerGo != null) _postKoBannerGo.SetActive(false);
+        }
+
+        public void ShowDecisiveBlowReplayBanner(string headlineVi)
+        {
+            BuildUiIfNeeded();
+            _isDecisiveBlowReplayBannerActive = true;
+            if (_replayBannerText != null)
+            {
+                string detail = string.IsNullOrWhiteSpace(headlineVi) ? "ĐÒN QUYẾT ĐỊNH" : headlineVi.Trim().ToUpperInvariant();
+                _replayBannerText.text = $"●  REPLAY ĐÒN QUYẾT ĐỊNH 0.24x  —  {detail}";
+            }
+            if (_replaySkipBtnText != null)
+            {
+                _replaySkipBtnText.text = "[R] / [SPACE]  BỎ QUA REPLAY  >>";
+            }
+            if (_replayRoot != null) _replayRoot.SetActive(true);
+        }
+
+        public void HideDecisiveBlowReplayBanner()
+        {
+            _isDecisiveBlowReplayBannerActive = false;
+            if (_replaySkipBtnText != null)
+            {
+                _replaySkipBtnText.text = "[R]  BỎ QUA REPLAY  >>";
+            }
+            if (_replayRoot != null && _currentPhase != GameMatchPhase.SlowMoReplay)
+            {
+                _replayRoot.SetActive(false);
+            }
+        }
+
+        public void SetMatchResultPanelVisible(bool visible)
+        {
+            BuildUiIfNeeded();
+            if (_resultRoot != null) _resultRoot.SetActive(visible);
+        }
+
+        public void ShowMatchResult(int winnerIndex, FightStoppageReason reason, MatchScoreboardState scoreboard, bool hasDecisiveReplay = false)
         {
             BuildUiIfNeeded();
             SetPhase(GameMatchPhase.MatchResult);
+            HidePostKoBanner();
+            HideDecisiveBlowReplayBanner();
 
             bool playerWon = winnerIndex == 0;
             string playerName = _playerHud?.LastSnapshot?.FighterName ?? "IRONCLAD MK-IV";
@@ -908,6 +966,15 @@ namespace Steelbond.UI
                     $"Đòn trúng đích: <b>Bạn {pHits}</b>  vs  <b>Đối thủ {oHits}</b>\n" +
                     $"Số lần bị Knockdown: <b>Bạn {pKd}</b>  vs  <b>Đối thủ {oKd}</b>\n" +
                     $"Độ bền trung bình còn lại: <b>Bạn {pAvg}%</b>  vs  <b>Đối thủ {oAvg}%</b>";
+            }
+
+            if (_watchDecisiveReplayBtnGo != null)
+            {
+                _watchDecisiveReplayBtnGo.SetActive(hasDecisiveReplay);
+            }
+            if (_resultRoot != null)
+            {
+                _resultRoot.SetActive(true);
             }
         }
 
@@ -1019,6 +1086,7 @@ namespace Steelbond.UI
 
         private void HandleSlowMoReplayStarted(AttackHitInfo hit, float slowMoScale)
         {
+            if (_isDecisiveBlowReplayBannerActive) return;
             if (_replayBannerText != null)
             {
                 _replayBannerText.text = $"●  REPLAY CHẬM {slowMoScale:0.00}x  —  KNOCKDOWN ({GetBodyPartVietnamese(hit.TargetPart).ToUpperInvariant()})";
@@ -1027,7 +1095,12 @@ namespace Steelbond.UI
 
         private void HandleMatchEnded(int winnerIndex, FightStoppageReason reason, MatchScoreboardState scoreboard)
         {
-            ShowMatchResult(winnerIndex, reason, scoreboard);
+            // MatchDirector orchestrates the 3-phase Post-KO Fall Hold -> Decisive Replay -> Post-Replay Hold
+            // sequence and explicitly calls ShowMatchResult(..., hasDecisiveReplay) at EndMatchShown.
+            if (_resultRoot != null && !_resultRoot.activeSelf)
+            {
+                ShowMatchResult(winnerIndex, reason, scoreboard, _watchDecisiveReplayBtnGo != null && _watchDecisiveReplayBtnGo.activeSelf);
+            }
         }
 
         private void HandleGamePhaseChanged(GameMatchPhase prev, GameMatchPhase next)
@@ -1413,9 +1486,10 @@ namespace Steelbond.UI
             if (_fightHudRoot != null) _fightHudRoot.SetActive(isFightHud);
             if (_roundIntroRoot != null) _roundIntroRoot.SetActive(isIntro);
             if (_knockdownRoot != null) _knockdownRoot.SetActive(isKd);
-            if (_replayRoot != null) _replayRoot.SetActive(isReplay);
+            if (_replayRoot != null) _replayRoot.SetActive(isReplay || _isDecisiveBlowReplayBannerActive);
             if (_pitStopRoot != null) _pitStopRoot.SetActive(isPitStop);
-            if (_resultRoot != null) _resultRoot.SetActive(isResult);
+            if (_resultRoot != null && !isResult) _resultRoot.SetActive(false);
+            if (!isResult && _postKoBannerGo != null) _postKoBannerGo.SetActive(false);
             if (_shadowController != null)
             {
                 RefreshShadowUiState(_shadowController.IsActive, _shadowController.StatusText);
@@ -1571,7 +1645,11 @@ namespace Steelbond.UI
                 if (_controlsLegendPanel != null) _controlsLegendPanel.SetActive(_controlsLegendVisible);
             }
 
-            if (_currentPhase == GameMatchPhase.SlowMoReplay && WasKeyPressed(KeyCode.R, UnityEngine.InputSystem.Key.R))
+            bool replayOverlayActive = _currentPhase == GameMatchPhase.SlowMoReplay ||
+                                       (_replayRoot != null && _replayRoot.activeSelf);
+            if (replayOverlayActive &&
+                (WasKeyPressed(KeyCode.R, UnityEngine.InputSystem.Key.R) ||
+                 WasKeyPressed(KeyCode.Space, UnityEngine.InputSystem.Key.Space)))
             {
                 OnSkipReplayClicked?.Invoke();
             }
@@ -2627,17 +2705,44 @@ namespace Steelbond.UI
             var topBar = SteelbondUiPrimitives.CreatePanel("TopLetterbox", rootRt, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 74f), new Color(0.01f, 0.015f, 0.025f, 0.94f), false, false);
             var bannerRt = SteelbondUiPrimitives.CreateRect("Banner", topBar.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(-48f, 0f));
             _replayBannerText = SteelbondUiPrimitives.CreateText("Txt", bannerRt, "●  REPLAY CHẬM 0.28x  —  KNOCKDOWN IMPACT", 22, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleLeft, FontStyle.Bold, true);
+            _replayBannerText.resizeTextForBestFit = true;
+            _replayBannerText.resizeTextMinSize = 14;
+            _replayBannerText.resizeTextMaxSize = 22;
 
             var botBar = SteelbondUiPrimitives.CreatePanel("BottomLetterbox", rootRt, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(0f, 74f), new Color(0.01f, 0.015f, 0.025f, 0.94f), false, true);
-            var skipBtn = SteelbondUiPrimitives.CreateButton("SkipReplayBtn", botBar.rectTransform, "[R]  BỎ QUA REPLAY  >>", 16, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, () => OnSkipReplayClicked?.Invoke(), out _, out _);
+            var skipBtn = SteelbondUiPrimitives.CreateButton("SkipReplayBtn", botBar.rectTransform, "[R]  BỎ QUA REPLAY  >>", 15, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, () => OnSkipReplayClicked?.Invoke(), out _, out _replaySkipBtnText);
             var sRt = skipBtn.GetComponent<RectTransform>();
             sRt.anchorMin = new Vector2(1f, 0.5f);
             sRt.anchorMax = new Vector2(1f, 0.5f);
             sRt.pivot = new Vector2(1f, 0.5f);
             sRt.anchoredPosition = new Vector2(-28f, 0f);
-            sRt.sizeDelta = new Vector2(246f, 44f);
+            sRt.sizeDelta = new Vector2(296f, 44f);
+            if (_replaySkipBtnText != null)
+            {
+                _replaySkipBtnText.resizeTextForBestFit = true;
+                _replaySkipBtnText.resizeTextMinSize = 12;
+                _replaySkipBtnText.resizeTextMaxSize = 15;
+            }
 
             _replayRoot.SetActive(false);
+
+            // Non-blocking Post-KO Fall-Hold Broadcast Banner (top-center, keeps entire 3D ring clear!)
+            var postKoPanel = SteelbondUiPrimitives.CreatePanel(
+                "PostKoFallBanner", _canvasRoot,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -24f), new Vector2(760f, 54f),
+                new Color(0.32f, 0.05f, 0.07f, 0.92f), true, false);
+            _postKoBannerGo = postKoPanel.gameObject;
+            _postKoBannerText = SteelbondUiPrimitives.CreateText(
+                "Txt", postKoPanel.rectTransform,
+                "●  KNOCKOUT!  —  TRẬN ĐẤU KẾT THÚC", 22,
+                new Color(1f, 0.88f, 0.34f, 1f), TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            _postKoBannerText.rectTransform.offsetMin = new Vector2(18f, 4f);
+            _postKoBannerText.rectTransform.offsetMax = new Vector2(-18f, -4f);
+            _postKoBannerText.resizeTextForBestFit = true;
+            _postKoBannerText.resizeTextMinSize = 14;
+            _postKoBannerText.resizeTextMaxSize = 22;
+            _postKoBannerGo.SetActive(false);
         }
 
         private void BuildPitStopWorkbench()
@@ -2835,7 +2940,7 @@ namespace Steelbond.UI
             var backdrop = SteelbondUiPrimitives.CreatePanel("MatchResultRoot", _canvasRoot, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, new Color(0.02f, 0.03f, 0.05f, 0.72f), false, true);
             _resultRoot = backdrop.gameObject;
 
-            var card = SteelbondUiPrimitives.CreatePanel("ResultCard", backdrop.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820f, 510f), SteelbondUiTheme.BgGlassStrong, true, true);
+            var card = SteelbondUiPrimitives.CreatePanel("ResultCard", backdrop.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(840f, 566f), SteelbondUiTheme.BgGlassStrong, true, true);
 
             var headRt = SteelbondUiPrimitives.CreateRect("Headline", card.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(-56f, 64f));
             _resultHeadlineText = SteelbondUiPrimitives.CreateText("Txt", headRt, "CHIẾN THẮNG!", 26, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleCenter, FontStyle.Bold, true);
@@ -2855,13 +2960,33 @@ namespace Steelbond.UI
             _resultStatsText = SteelbondUiPrimitives.CreateText("Txt", statsBox.rectTransform, "", 17, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleCenter, FontStyle.Normal, false);
             _resultStatsText.lineSpacing = 1.45f;
 
+            var watchReplayBtn = SteelbondUiPrimitives.CreateButton(
+                "WatchDecisiveReplayBtn", card.rectTransform,
+                "▶  XEM LẠI ĐÒN QUYẾT ĐỊNH  (0.24x SLOW-MO)", 17,
+                new Color(0.14f, 0.34f, 0.58f, 0.98f), new Color(0.92f, 0.98f, 1f, 1f),
+                () => OnWatchDecisiveReplayClicked?.Invoke(), out _, out var wrTxt);
+            _watchDecisiveReplayBtnGo = watchReplayBtn.gameObject;
+            var wrRt = watchReplayBtn.GetComponent<RectTransform>();
+            wrRt.anchorMin = new Vector2(0f, 0f);
+            wrRt.anchorMax = new Vector2(1f, 0f);
+            wrRt.pivot = new Vector2(0.5f, 0f);
+            wrRt.anchoredPosition = new Vector2(0f, 102f);
+            wrRt.sizeDelta = new Vector2(-64f, 48f);
+            if (wrTxt != null)
+            {
+                wrTxt.resizeTextForBestFit = true;
+                wrTxt.resizeTextMinSize = 13;
+                wrTxt.resizeTextMaxSize = 17;
+            }
+            _watchDecisiveReplayBtnGo.SetActive(false);
+
             var rematchBtn = SteelbondUiPrimitives.CreateButton("RematchBtn", card.rectTransform, "↻  ĐẤU LẠI  (REMATCH)", 20, new Color(0.88f, 0.52f, 0.08f, 0.98f), Color.white, () => OnRematchClicked?.Invoke(), out _, out _);
             var rmRt = rematchBtn.GetComponent<RectTransform>();
             rmRt.anchorMin = new Vector2(0f, 0f);
             rmRt.anchorMax = new Vector2(0.49f, 0f);
             rmRt.pivot = new Vector2(0f, 0f);
             rmRt.anchoredPosition = new Vector2(32f, 28f);
-            rmRt.sizeDelta = new Vector2(-40f, 62f);
+            rmRt.sizeDelta = new Vector2(-40f, 60f);
 
             var hangarBtn = SteelbondUiPrimitives.CreateButton("ReturnHangarBtn", card.rectTransform, "⚙  VỀ HANGAR  (GARAGE)", 20, SteelbondUiTheme.BgButtonActive, Color.white, () => OnReturnToHangarClicked?.Invoke(), out _, out _);
             var hgRt = hangarBtn.GetComponent<RectTransform>();
@@ -2869,7 +2994,7 @@ namespace Steelbond.UI
             hgRt.anchorMax = new Vector2(1f, 0f);
             hgRt.pivot = new Vector2(1f, 0f);
             hgRt.anchoredPosition = new Vector2(-32f, 28f);
-            hgRt.sizeDelta = new Vector2(-40f, 62f);
+            hgRt.sizeDelta = new Vector2(-40f, 60f);
 
             _resultRoot.SetActive(false);
         }
