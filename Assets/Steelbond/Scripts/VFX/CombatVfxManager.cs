@@ -28,6 +28,8 @@ namespace Steelbond.VFX
         private const int OilPoolSize = 4;
         private const int ArmorBlastPoolSize = 4;
         private const int ShockwavePoolSize = 2;
+        private const int WindupSteamPoolSize = 4;
+        private const int FootstepPoolSize = 6;
 
         private Transform _poolRoot;
         private Transform _floorBouncePlane;
@@ -47,12 +49,18 @@ namespace Steelbond.VFX
         private readonly ParticleSystem[] _armorSmokePool = new ParticleSystem[ArmorBlastPoolSize];
         private readonly ParticleSystem[] _knockdownRingPool = new ParticleSystem[ShockwavePoolSize];
         private readonly ParticleSystem[] _knockdownDustPool = new ParticleSystem[ShockwavePoolSize];
+        private readonly ParticleSystem[] _windupSteamPool = new ParticleSystem[WindupSteamPoolSize];
+        private readonly ParticleSystem[] _footstepRingPool = new ParticleSystem[FootstepPoolSize];
+        private readonly ParticleSystem[] _footstepDustPool = new ParticleSystem[FootstepPoolSize];
+        private readonly PersistentLimbEmitter[] _surgeEmitters = new PersistentLimbEmitter[2];
 
         private int _sparkCursor;
         private int _guardCursor;
         private int _oilCursor;
         private int _armorCursor;
         private int _shockwaveCursor;
+        private int _windupSteamCursor;
+        private int _footstepCursor;
 
         private RobotRigRefs _playerRig;
         private RobotRigRefs _opponentRig;
@@ -81,6 +89,11 @@ namespace Steelbond.VFX
             CombatEvents.OnArenaHazardChanged += HandleArenaHazardChanged;
             CombatEvents.OnGamePhaseChanged += HandleGamePhaseChanged;
             CombatEvents.OnShowcaseActionRequested += HandleShowcaseActionRequested;
+            CombatEvents.OnHeavyWindupStarted += HandleHeavyWindupStarted;
+            CombatEvents.OnCounterBreakerLanded += HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed += HandleGuardCrushed;
+            CombatEvents.OnUnderdogSurgeChanged += HandleUnderdogSurgeChanged;
+            CombatEvents.OnFootstepPlanted += HandleFootstepPlanted;
         }
 
         private void OnDisable()
@@ -93,6 +106,11 @@ namespace Steelbond.VFX
             CombatEvents.OnArenaHazardChanged -= HandleArenaHazardChanged;
             CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
             CombatEvents.OnShowcaseActionRequested -= HandleShowcaseActionRequested;
+            CombatEvents.OnHeavyWindupStarted -= HandleHeavyWindupStarted;
+            CombatEvents.OnCounterBreakerLanded -= HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed -= HandleGuardCrushed;
+            CombatEvents.OnUnderdogSurgeChanged -= HandleUnderdogSurgeChanged;
+            CombatEvents.OnFootstepPlanted -= HandleFootstepPlanted;
         }
 
         private void OnDestroy()
@@ -125,6 +143,13 @@ namespace Steelbond.VFX
                 if (kv.Value.Steam != null) Destroy(kv.Value.Steam.gameObject);
             }
             _persistentEmitters.Clear();
+
+            for (int i = 0; i < _surgeEmitters.Length; i++)
+            {
+                if (_surgeEmitters[i].Sparks != null) Destroy(_surgeEmitters[i].Sparks.gameObject);
+                if (_surgeEmitters[i].Steam != null) Destroy(_surgeEmitters[i].Steam.gameObject);
+                _surgeEmitters[i] = default;
+            }
         }
 
         public void SpawnHitSparks(AttackHitInfo hitInfo)
@@ -145,40 +170,51 @@ namespace Steelbond.VFX
 
             if (hitInfo.WasBlocked)
             {
-                // Blue-white metallic guard clang shock ring + tight spark burst
+                // Blue-white metallic guard clang shock ring + crisp deflected sparks
                 var guardRing = _guardRingPool[_guardCursor];
                 _guardCursor = (_guardCursor + 1) % GuardPoolSize;
                 guardRing.transform.SetPositionAndRotation(pos, orient);
+                var gm = guardRing.main;
+                gm.startColor = new Color(0.45f, 0.92f, 1.0f, 1f);
+                gm.startSize = 0.95f;
                 guardRing.Emit(2);
 
-                EmitSparks(pos, orient, 14, new Color(0.55f, 0.92f, 1.0f, 1f), new Color(0.18f, 0.72f, 1.0f, 1f), 4.5f);
+                EmitSparks(pos, orient, 24, new Color(0.70f, 0.96f, 1.0f, 1f), new Color(0.22f, 0.76f, 1.0f, 1f), 6.2f);
                 return;
             }
 
             float power01 = Mathf.Clamp01(hitInfo.FinalDamage / 24f);
-            if (hitInfo.Attack == AttackType.OverdriveHaymaker || hitInfo.WasCritical || hitInfo.CausedKnockdown)
+            if (hitInfo.Attack == AttackType.OverdriveHaymaker || hitInfo.WasCritical || hitInfo.CausedKnockdown || hitInfo.WasCounterBreaker)
                 power01 = 1f;
 
-            int sparkCount = Mathf.RoundToInt(Mathf.Lerp(18f, 68f, power01));
-            float speedScale = Mathf.Lerp(4.2f, 9.2f, power01);
+            // Image 1 Real-Steel target: 45-75 fast tangential white-gold-orange steel grinding sparks bouncing off Y=0
+            int sparkCount = Mathf.RoundToInt(Mathf.Lerp(45f, 75f, power01));
+            float speedScale = Mathf.Lerp(6.8f, 13.2f, power01);
 
-            Color hotCore = new Color(1.0f, 0.95f, 0.76f, 1f);
-            Color hotTail = new Color(1.0f, 0.42f, 0.10f, 1f);
-            EmitSparks(pos, orient, sparkCount, hotCore, hotTail, speedScale);
+            Color hotCore = new Color(1.0f, 0.97f, 0.84f, 1f);
+            Color hotGoldOrange = new Color(1.0f, 0.56f, 0.12f, 1f);
+            EmitSparks(pos, orient, sparkCount, hotCore, hotGoldOrange, speedScale);
+
+            // Pressurized hydraulic mist puff on solid armor hits
+            if (power01 >= 0.25f)
+            {
+                EmitWindupOrImpactMist(pos, normal, Mathf.RoundToInt(Mathf.Lerp(5f, 12f, power01)),
+                    new Color(0.78f, 0.84f, 0.90f, 0.42f));
+            }
 
             // In Rain mode, electrical blue-white arc crackles snap on heavy hits
             if (_currentHazardMode == ArenaHazardMode.Rain && power01 > 0.35f)
             {
-                EmitSparks(pos, orient, Mathf.RoundToInt(14 + power01 * 22),
-                    new Color(0.75f, 0.98f, 1.0f, 1f),
+                EmitSparks(pos, orient, Mathf.RoundToInt(18 + power01 * 24),
+                    new Color(0.78f, 0.98f, 1.0f, 1f),
                     new Color(0.24f, 0.86f, 1.0f, 1f),
                     speedScale * 0.85f);
             }
 
             // Spray dark hydraulic oil droplets on strong/damaging hits
-            if (power01 > 0.45f || hitInfo.CausedArmorDetach)
+            if (power01 > 0.40f || hitInfo.CausedArmorDetach)
             {
-                SpawnOilSprayBurst(pos, normal, Mathf.RoundToInt(Mathf.Lerp(8f, 22f, power01)));
+                SpawnOilSprayBurst(pos, normal, Mathf.RoundToInt(Mathf.Lerp(10f, 24f, power01)));
             }
         }
 
@@ -476,14 +512,14 @@ namespace Steelbond.VFX
 
             CreateMaterials();
 
-            // 1. Impact Sparks + Central Impact Flash pool
+            // 1. Impact Sparks + Central Impact Flash pool (240 maxParticles for tangential grinding bursts & 90-spark Counter-Breakers)
             for (int i = 0; i < SparkPoolSize; i++)
             {
-                _sparkPool[i] = BuildSparkBurstSystem($"ImpactSparks_{i}", 120, 0.32f, 0.72f);
+                _sparkPool[i] = BuildSparkBurstSystem($"ImpactSparks_{i}", 240, 0.34f, 0.78f);
                 _flashPool[i] = BuildFlashSystem($"ImpactFlash_{i}");
             }
 
-            // 2. Blocked Guard Clang Shock Ring pool
+            // 2. Blocked Guard / Counter-Breaker / Guard-Crush Shock Ring pool
             for (int i = 0; i < GuardPoolSize; i++)
             {
                 _guardRingPool[i] = BuildGuardRingSystem($"GuardClangRing_{i}");
@@ -498,7 +534,7 @@ namespace Steelbond.VFX
             // 4. Armor Detach Blast pool (dense sparks + weld smoke puff)
             for (int i = 0; i < ArmorBlastPoolSize; i++)
             {
-                _armorSparkPool[i] = BuildSparkBurstSystem($"ArmorDetachSparks_{i}", 140, 0.45f, 0.95f);
+                _armorSparkPool[i] = BuildSparkBurstSystem($"ArmorDetachSparks_{i}", 180, 0.45f, 0.95f);
                 _armorSmokePool[i] = BuildSmokePuffSystem($"ArmorDetachSmoke_{i}");
             }
 
@@ -507,6 +543,19 @@ namespace Steelbond.VFX
             {
                 _knockdownRingPool[i] = BuildKnockdownRingSystem($"KnockdownShockwave_{i}");
                 _knockdownDustPool[i] = BuildKnockdownDustSystem($"KnockdownDust_{i}");
+            }
+
+            // 6. Twin-Cities Heavy Windup Hydraulic Steam & Impact Mist pool
+            for (int i = 0; i < WindupSteamPoolSize; i++)
+            {
+                _windupSteamPool[i] = BuildWindupSteamSystem($"WindupHydraulicSteam_{i}");
+            }
+
+            // 7. 1.5-Ton Footstep Deck Ripple & Dust/Oil Puff pool
+            for (int i = 0; i < FootstepPoolSize; i++)
+            {
+                _footstepRingPool[i] = BuildFootstepRingSystem($"FootstepDeckRipple_{i}");
+                _footstepDustPool[i] = BuildFootstepDustSystem($"FootstepDeckDust_{i}");
             }
         }
 
@@ -565,16 +614,17 @@ namespace Steelbond.VFX
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 52f;
-            shape.radius = 0.06f;
+            // Wide 78-degree cone sprays sparks tangentially across the struck armor plate surface (Image 1)
+            shape.angle = 78f;
+            shape.radius = 0.055f;
 
             var col = ps.collision;
             col.enabled = true;
             col.type = ParticleSystemCollisionType.Planes;
             col.SetPlane(0, _floorBouncePlane);
-            col.bounce = 0.48f;
-            col.dampen = 0.42f;
-            col.lifetimeLoss = 0.12f;
+            col.bounce = 0.52f;
+            col.dampen = 0.38f;
+            col.lifetimeLoss = 0.10f;
 
             var colOverLife = ps.colorOverLifetime;
             colOverLife.enabled = true;
@@ -583,8 +633,8 @@ namespace Steelbond.VFX
             var rend = ps.GetComponent<ParticleSystemRenderer>();
             rend.sharedMaterial = _matSparkAdditive;
             rend.renderMode = ParticleSystemRenderMode.Stretch;
-            rend.velocityScale = 0.055f;
-            rend.lengthScale = 2.4f;
+            rend.velocityScale = 0.068f;
+            rend.lengthScale = 2.9f;
             return ps;
         }
 
@@ -792,6 +842,121 @@ namespace Steelbond.VFX
             return ps;
         }
 
+        private ParticleSystem BuildWindupSteamSystem(string name)
+        {
+            var ps = CreateParticleGo(name, _poolRoot);
+            var main = ps.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.32f, 0.58f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.4f, 3.2f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.16f, 0.34f);
+            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startColor = new Color(0.84f, 0.90f, 0.96f, 0.48f);
+            main.gravityModifier = -0.22f;
+            main.maxParticles = 32;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var em = ps.emission;
+            em.enabled = false;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 28f;
+            shape.radius = 0.04f;
+
+            var sizeLife = ps.sizeOverLifetime;
+            sizeLife.enabled = true;
+            sizeLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.35f, 1f, 2.2f));
+
+            var colLife = ps.colorOverLifetime;
+            colLife.enabled = true;
+            colLife.color = BuildFadeOutGradient(0.48f);
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = _matSteamAlpha;
+            rend.renderMode = ParticleSystemRenderMode.Billboard;
+            return ps;
+        }
+
+        private ParticleSystem BuildFootstepRingSystem(string name)
+        {
+            var ps = CreateParticleGo(name, _poolRoot);
+            var main = ps.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = 0.30f;
+            main.startSpeed = 0f;
+            main.startSize = 0.95f;
+            main.startColor = new Color(0.68f, 0.78f, 0.88f, 0.38f);
+            main.maxParticles = 4;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var em = ps.emission;
+            em.enabled = false;
+
+            var sizeLife = ps.sizeOverLifetime;
+            sizeLife.enabled = true;
+            sizeLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.25f, 1f, 1.35f));
+
+            var colLife = ps.colorOverLifetime;
+            colLife.enabled = true;
+            colLife.color = BuildFadeOutGradient(0.42f);
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = _matRingAdditive;
+            rend.renderMode = ParticleSystemRenderMode.HorizontalBillboard;
+            return ps;
+        }
+
+        private ParticleSystem BuildFootstepDustSystem(string name)
+        {
+            var ps = CreateParticleGo(name, _poolRoot);
+            var main = ps.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.52f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.65f, 1.65f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.32f);
+            main.startColor = new Color(0.55f, 0.60f, 0.66f, 0.30f);
+            main.gravityModifier = 0.15f;
+            main.maxParticles = 24;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var em = ps.emission;
+            em.enabled = false;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Circle;
+            shape.radius = 0.18f;
+            shape.rotation = new Vector3(-90f, 0f, 0f);
+
+            var sizeLife = ps.sizeOverLifetime;
+            sizeLife.enabled = true;
+            sizeLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.45f, 1f, 1.85f));
+
+            var colLife = ps.colorOverLifetime;
+            colLife.enabled = true;
+            colLife.color = BuildFadeOutGradient(0.32f);
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = _matSteamAlpha;
+            rend.renderMode = ParticleSystemRenderMode.Billboard;
+            return ps;
+        }
+
+        private void EmitWindupOrImpactMist(Vector3 pos, Vector3 dir, int count, Color tint)
+        {
+            if (_poolRoot == null) InitializePools();
+            var ps = _windupSteamPool[_windupSteamCursor];
+            _windupSteamCursor = (_windupSteamCursor + 1) % WindupSteamPoolSize;
+            Vector3 d = dir.sqrMagnitude > 0.001f ? dir.normalized : Vector3.up;
+            ps.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(d, Vector3.up));
+            var main = ps.main;
+            main.startColor = tint;
+            ps.Emit(count);
+        }
+
         private void HandleHitLanded(AttackHitInfo hit)
         {
             SpawnHitSparks(hit);
@@ -848,6 +1013,161 @@ namespace Steelbond.VFX
         {
             if (binding == null || !isActiveAndEnabled) return;
             StartCoroutine(ShowcaseFeedbackCoroutine(binding));
+        }
+
+        private void HandleHeavyWindupStarted(int fighterIndex, AttackType attack, BodyPartId windupLimb, float windupDuration)
+        {
+            if (_poolRoot == null) InitializePools();
+            var rig = ResolveFighterRig(fighterIndex);
+            if (rig == null) return;
+
+            Transform ventJoint = windupLimb == BodyPartId.LeftArm
+                ? (rig.LeftShoulder != null ? rig.LeftShoulder : rig.ChestCore)
+                : windupLimb == BodyPartId.RightArm
+                    ? (rig.RightShoulder != null ? rig.RightShoulder : rig.ChestCore)
+                    : windupLimb == BodyPartId.Legs
+                        ? (rig.Pelvis != null ? rig.Pelvis : rig.RightHip)
+                        : rig.ChestCore;
+
+            Vector3 origin = ventJoint != null ? ventJoint.position : rig.transform.position + Vector3.up * 1.55f;
+            Vector3 ventDir = (Vector3.up * 0.72f - rig.transform.forward * 0.65f).normalized;
+            bool isOverdrive = attack == AttackType.OverdriveHaymaker;
+            Color steamColor = isOverdrive
+                ? new Color(1.0f, 0.84f, 0.62f, 0.52f)
+                : new Color(0.80f, 0.90f, 0.98f, 0.46f);
+
+            EmitWindupOrImpactMist(origin, ventDir, isOverdrive ? 14 : 9, steamColor);
+        }
+
+        private void HandleCounterBreakerLanded(int attackerIndex, int defenderIndex, Vector3 hitPoint)
+        {
+            if (_poolRoot == null) InitializePools();
+            Vector3 pos = hitPoint.sqrMagnitude > 0.001f ? hitPoint : ResolvePartPosition(defenderIndex, BodyPartId.TorsoCore);
+            Quaternion orient = Quaternion.identity;
+
+            // Electric cyan + molten gold double shockwave ring
+            var ringA = _guardRingPool[_guardCursor];
+            _guardCursor = (_guardCursor + 1) % GuardPoolSize;
+            ringA.transform.SetPositionAndRotation(pos, orient);
+            var mA = ringA.main;
+            mA.startColor = new Color(0.28f, 0.95f, 1.0f, 1f);
+            mA.startSize = 1.65f;
+            ringA.Emit(2);
+
+            var ringB = _guardRingPool[_guardCursor];
+            _guardCursor = (_guardCursor + 1) % GuardPoolSize;
+            ringB.transform.SetPositionAndRotation(pos, orient);
+            var mB = ringB.main;
+            mB.startColor = new Color(1.0f, 0.82f, 0.25f, 1f);
+            mB.startSize = 1.25f;
+            ringB.Emit(2);
+
+            // Dramatic 90-spark white-cyan-gold steel explosion
+            EmitSparks(pos, Quaternion.LookRotation(Vector3.up), 90,
+                new Color(0.88f, 0.99f, 1.0f, 1f),
+                new Color(1.0f, 0.72f, 0.16f, 1f),
+                12.5f);
+        }
+
+        private void HandleGuardCrushed(int brokenFighterIndex, Vector3 hitPoint)
+        {
+            if (_poolRoot == null) InitializePools();
+            Vector3 pos = hitPoint.sqrMagnitude > 0.001f ? hitPoint : ResolvePartPosition(brokenFighterIndex, BodyPartId.TorsoCore);
+
+            // Crimson-amber shield-shatter shock ring
+            var ring = _guardRingPool[_guardCursor];
+            _guardCursor = (_guardCursor + 1) % GuardPoolSize;
+            ring.transform.SetPositionAndRotation(pos, Quaternion.identity);
+            var rm = ring.main;
+            rm.startColor = new Color(1.0f, 0.26f, 0.12f, 1f);
+            rm.startSize = 1.75f;
+            ring.Emit(3);
+
+            EmitSparks(pos, Quaternion.LookRotation(Vector3.up), 58,
+                new Color(1.0f, 0.86f, 0.45f, 1f),
+                new Color(1.0f, 0.22f, 0.08f, 1f),
+                10.5f);
+
+            EmitWindupOrImpactMist(pos, Vector3.up, 12, new Color(0.95f, 0.56f, 0.36f, 0.45f));
+        }
+
+        private void HandleUnderdogSurgeChanged(int fighterIndex, bool active)
+        {
+            if (fighterIndex < 0 || fighterIndex >= _surgeEmitters.Length) return;
+            if (_poolRoot == null) InitializePools();
+
+            if (!active)
+            {
+                if (_surgeEmitters[fighterIndex].Sparks != null) SetEmitterRate(_surgeEmitters[fighterIndex].Sparks, 0f);
+                if (_surgeEmitters[fighterIndex].Steam != null) SetEmitterRate(_surgeEmitters[fighterIndex].Steam, 0f);
+                return;
+            }
+
+            var rig = ResolveFighterRig(fighterIndex);
+            if (rig == null) return;
+            Transform anchor = rig.GetPrimaryVfxAnchor(BodyPartId.TorsoCore);
+            if (anchor == null) anchor = rig.ChestCore != null ? rig.ChestCore : rig.transform;
+
+            if (_surgeEmitters[fighterIndex].Sparks == null || _surgeEmitters[fighterIndex].Steam == null)
+            {
+                _surgeEmitters[fighterIndex] = CreatePersistentLimbEmitterPair(anchor, $"UnderdogSurge_F{fighterIndex}");
+            }
+            else if (_surgeEmitters[fighterIndex].Anchor != anchor)
+            {
+                _surgeEmitters[fighterIndex].Anchor = anchor;
+                _surgeEmitters[fighterIndex].Sparks.transform.SetParent(anchor, false);
+                _surgeEmitters[fighterIndex].Sparks.transform.localPosition = Vector3.zero;
+                _surgeEmitters[fighterIndex].Steam.transform.SetParent(anchor, false);
+                _surgeEmitters[fighterIndex].Steam.transform.localPosition = Vector3.zero;
+            }
+
+            Color surgeColorA = fighterIndex == 0
+                ? new Color(0.32f, 0.94f, 1.0f, 0.95f)
+                : new Color(0.22f, 0.96f, 0.58f, 0.95f);
+            Color surgeColorB = fighterIndex == 0
+                ? new Color(0.14f, 0.65f, 1.0f, 0.85f)
+                : new Color(1.0f, 0.66f, 0.16f, 0.85f);
+
+            var spMain = _surgeEmitters[fighterIndex].Sparks.main;
+            spMain.startColor = new ParticleSystem.MinMaxGradient(surgeColorA, surgeColorB);
+            SetEmitterRate(_surgeEmitters[fighterIndex].Sparks, 9f);
+
+            var stMain = _surgeEmitters[fighterIndex].Steam.main;
+            stMain.startColor = new Color(surgeColorA.r, surgeColorA.g, surgeColorA.b, 0.24f);
+            SetEmitterRate(_surgeEmitters[fighterIndex].Steam, 8f);
+        }
+
+        private void HandleFootstepPlanted(int fighterIndex, Vector3 footWorldPos, float heaviness01)
+        {
+            if (_poolRoot == null) InitializePools();
+            float h = Mathf.Clamp01(heaviness01);
+            if (h < 0.18f) return;
+
+            Vector3 floorPos = new Vector3(footWorldPos.x, 0.025f, footWorldPos.z);
+            int idx = _footstepCursor;
+            _footstepCursor = (_footstepCursor + 1) % FootstepPoolSize;
+
+            var ring = _footstepRingPool[idx];
+            ring.transform.SetPositionAndRotation(floorPos, Quaternion.identity);
+            var rm = ring.main;
+            rm.startSize = Mathf.Lerp(0.55f, 1.25f, h);
+            rm.startColor = _currentHazardMode == ArenaHazardMode.Rain
+                ? new Color(0.75f, 0.94f, 1.0f, 0.55f * h)
+                : _currentHazardMode == ArenaHazardMode.OilSlick
+                    ? new Color(0.35f, 0.55f, 0.72f, 0.42f * h)
+                    : new Color(0.85f, 0.78f, 0.66f, 0.32f * h);
+            ring.Emit(1);
+
+            if (_currentHazardMode == ArenaHazardMode.OilSlick)
+            {
+                SpawnOilSprayBurst(floorPos + Vector3.up * 0.03f, Vector3.up, Mathf.RoundToInt(Mathf.Lerp(4f, 10f, h)));
+            }
+            else
+            {
+                var dust = _footstepDustPool[idx];
+                dust.transform.SetPositionAndRotation(floorPos, Quaternion.identity);
+                dust.Emit(Mathf.RoundToInt(Mathf.Lerp(4f, 11f, h)));
+            }
         }
 
         private IEnumerator ShowcaseFeedbackCoroutine(VoiceActionBinding binding)

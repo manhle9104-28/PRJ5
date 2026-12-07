@@ -37,6 +37,10 @@ namespace Steelbond.Audio
         private AudioClip _clipPunchWhoosh;
         private AudioClip _clipKickWhoosh;
         private AudioClip _clipServoWhir;
+        private AudioClip _clipBootStomp;
+        private AudioClip _clipHeavyWindupWhine;
+        private AudioClip _clipCounterBreakerClang;
+        private AudioClip _clipGuardCrushShatter;
         private AudioClip _clipKnockdownThud;
         private AudioClip _clipBellSingle;
         private AudioClip _clipBellTriple;
@@ -62,6 +66,7 @@ namespace Steelbond.Audio
         private float _lastKlaxonTime = -10f;
         private float _lastRefBeepTime = -10f;
         private float _lastVoiceAckTime = -10f;
+        private readonly float[] _lastFootstepTime = { -10f, -10f };
 
         private void Awake()
         {
@@ -85,6 +90,11 @@ namespace Steelbond.Audio
             CombatEvents.OnArenaHazardChanged += HandleArenaHazardChanged;
             CombatEvents.OnVitalsUpdated += HandleVitalsUpdated;
             CombatEvents.OnPitStopCompleted += HandlePitStopCompleted;
+            CombatEvents.OnFootstepPlanted += HandleFootstepPlanted;
+            CombatEvents.OnHeavyWindupStarted += HandleHeavyWindupStarted;
+            CombatEvents.OnCounterBreakerLanded += HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed += HandleGuardCrushed;
+            CombatEvents.OnUnderdogSurgeChanged += HandleUnderdogSurgeChanged;
         }
 
         private void OnDisable()
@@ -101,6 +111,11 @@ namespace Steelbond.Audio
             CombatEvents.OnArenaHazardChanged -= HandleArenaHazardChanged;
             CombatEvents.OnVitalsUpdated -= HandleVitalsUpdated;
             CombatEvents.OnPitStopCompleted -= HandlePitStopCompleted;
+            CombatEvents.OnFootstepPlanted -= HandleFootstepPlanted;
+            CombatEvents.OnHeavyWindupStarted -= HandleHeavyWindupStarted;
+            CombatEvents.OnCounterBreakerLanded -= HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed -= HandleGuardCrushed;
+            CombatEvents.OnUnderdogSurgeChanged -= HandleUnderdogSurgeChanged;
         }
 
         private void Start()
@@ -205,6 +220,28 @@ namespace Steelbond.Audio
         public void PlayKnockdownThud(Vector3 position)
         {
             PlayClip(_clipKnockdownThud, position, 1.0f, UnityEngine.Random.Range(0.95f, 1.02f));
+        }
+
+        public void PlayBootStomp(Vector3 position, float heaviness01)
+        {
+            float h = Mathf.Clamp01(heaviness01);
+            PlayClip(_clipBootStomp, position, Mathf.Lerp(0.24f, 0.56f, h), Mathf.Lerp(1.06f, 0.86f, h));
+        }
+
+        public void PlayHeavyWindupWhine(Vector3 position, float windupDuration)
+        {
+            float pitch = Mathf.Clamp(0.42f / Mathf.Max(0.22f, windupDuration), 0.78f, 1.28f);
+            PlayClip(_clipHeavyWindupWhine, position, 0.62f, pitch);
+        }
+
+        public void PlayCounterBreakerClang(Vector3 position)
+        {
+            PlayClip(_clipCounterBreakerClang, position, 1.0f, UnityEngine.Random.Range(0.96f, 1.04f));
+        }
+
+        public void PlayGuardCrushShatter(Vector3 position)
+        {
+            PlayClip(_clipGuardCrushShatter, position, 0.96f, UnityEngine.Random.Range(0.95f, 1.03f));
         }
 
         public void PlayOverheatAlarm(Vector3 position, float heat01)
@@ -344,6 +381,10 @@ namespace Steelbond.Audio
             _clipPunchWhoosh = Track(BuildPunchWhooshClip());
             _clipKickWhoosh = Track(BuildKickWhooshClip());
             _clipServoWhir = Track(BuildServoWhirClip());
+            _clipBootStomp = Track(BuildBootStompClip());
+            _clipHeavyWindupWhine = Track(BuildHeavyWindupWhineClip());
+            _clipCounterBreakerClang = Track(BuildCounterBreakerClangClip());
+            _clipGuardCrushShatter = Track(BuildGuardCrushShatterClip());
             _clipKnockdownThud = Track(BuildKnockdownThudClip());
             _clipBellSingle = Track(BuildRingBellClip(rings: 1));
             _clipBellTriple = Track(BuildRingBellClip(rings: 3));
@@ -577,6 +618,120 @@ namespace Steelbond.Audio
                 data[i] = SoftLimit(motor + hiss);
             }
             return CreateClip("SFX_ServoWhir", data);
+        }
+
+        private AudioClip BuildBootStompClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.32f);
+            float[] data = new float[len];
+            var rng = new System.Random(733);
+            float phaseSub = 0f;
+            float lp = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                // 1.5-ton boot landing thud onto diamond-plate steel deck
+                float subFreq = Mathf.Lerp(58f, 24f, Mathf.Clamp01(t / 0.18f));
+                phaseSub += 2f * Mathf.PI * subFreq / SampleRate;
+                float thud = Mathf.Sin(phaseSub) * Mathf.Exp(-t * 13f) * 0.92f;
+
+                // Short damped steel plate ring
+                float plateRing = (Mathf.Sin(2f * Mathf.PI * 185f * t) * 0.36f
+                                 + Mathf.Sin(2f * Mathf.PI * 412f * t) * 0.18f) * Mathf.Exp(-t * 28f);
+
+                // Brief pneumatic knee-servo compression hiss
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.72f + white * 0.28f;
+                float hissEnv = t > 0.02f ? Mathf.Exp(-(t - 0.02f) * 16f) : (t / 0.02f);
+                float kneeHiss = (white - lp) * hissEnv * 0.32f;
+
+                data[i] = SoftLimit((thud + plateRing + kneeHiss) * 1.25f);
+            }
+            return CreateClip("SFX_BootStomp", data);
+        }
+
+        private AudioClip BuildHeavyWindupWhineClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.46f);
+            float[] data = new float[len];
+            var rng = new System.Random(761);
+            float phase = 0f;
+            float lp = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float u = (float)i / len;
+                float env = Mathf.SmoothStep(0f, 0.18f, u) * (1f - Mathf.SmoothStep(0.82f, 1f, u));
+                // Twin-Cities rising hydraulic turbine charge whine
+                float freq = Mathf.Lerp(175f, 740f, u * u * 0.7f + u * 0.3f);
+                phase += 2f * Mathf.PI * freq / SampleRate;
+
+                float turbine = (Mathf.Sin(phase) * 0.55f
+                               + Mathf.Sin(phase * 2.01f) * 0.26f
+                               + Mathf.Sin(phase * 3.03f) * 0.14f) * env * 0.65f;
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.68f + white * 0.32f;
+                float steamValve = (white - lp) * env * 0.42f;
+
+                data[i] = SoftLimit((turbine + steamValve) * 1.15f);
+            }
+            return CreateClip("SFX_HeavyWindupWhine", data);
+        }
+
+        private AudioClip BuildCounterBreakerClangClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.72f);
+            float[] data = new float[len];
+            var rng = new System.Random(787);
+            float phaseSub = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                float subFreq = Mathf.Lerp(140f, 30f, Mathf.Pow(Mathf.Clamp01(t / 0.35f), 0.55f));
+                phaseSub += 2f * Mathf.PI * subFreq / SampleRate;
+                float sub = Mathf.Sin(phaseSub) * Mathf.Exp(-t * 6.0f) * 0.95f;
+
+                // Thunderous steel anvil FM clang + crisp upper bell partials
+                float mod = Mathf.Sin(2f * Mathf.PI * 592f * t) * 5.8f * Mathf.Exp(-t * 8.5f);
+                float anvil = (Mathf.Sin(2f * Mathf.PI * 282f * t + mod) * 0.52f
+                             + Mathf.Sin(2f * Mathf.PI * 618f * t) * 0.38f
+                             + Mathf.Sin(2f * Mathf.PI * 1194f * t) * 0.28f
+                             + Mathf.Sin(2f * Mathf.PI * 2145f * t) * 0.20f) * Mathf.Exp(-t * 5.4f);
+
+                float arc = (float)(rng.NextDouble() * 2.0 - 1.0) * Mathf.Exp(-t * 16f) * 0.52f;
+                data[i] = SoftLimit((sub + anvil * 0.90f + arc) * 1.45f);
+            }
+            return CreateClip("SFX_CounterBreakerClang", data);
+        }
+
+        private AudioClip BuildGuardCrushShatterClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.64f);
+            float[] data = new float[len];
+            var rng = new System.Random(811);
+            float lp = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                // Steel shield buckle crunch + descending metallic groan + pressure vent
+                float crunchFreq = Mathf.Lerp(520f, 130f, Mathf.Clamp01(t / 0.32f));
+                float mod = Mathf.Sin(2f * Mathf.PI * 345f * t) * 4.5f * Mathf.Exp(-t * 10f);
+                float buckle = (Mathf.Sin(2f * Mathf.PI * crunchFreq * t + mod) * 0.60f
+                              + Mathf.Sin(2f * Mathf.PI * 980f * t) * 0.32f * Mathf.Exp(-t * 18f)) * Mathf.Exp(-t * 7.2f);
+
+                float sub = Mathf.Sin(2f * Mathf.PI * 52f * t) * Mathf.Exp(-t * 8.5f) * 0.80f;
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.76f + white * 0.24f;
+                float vent = (white - lp * 0.5f) * Mathf.Exp(-t * 8f) * 0.55f;
+
+                data[i] = SoftLimit((buckle + sub + vent) * 1.35f);
+            }
+            return CreateClip("SFX_GuardCrushShatter", data);
         }
 
         private AudioClip BuildKnockdownThudClip()
@@ -919,6 +1074,37 @@ namespace Steelbond.Audio
         private void HandlePitStopCompleted(RepairSessionState state)
         {
             PlayRepairCue(RepairErrorType.None, success: true);
+        }
+
+        private void HandleFootstepPlanted(int fighterIndex, Vector3 footWorldPos, float heaviness01)
+        {
+            int slot = fighterIndex == 0 ? 0 : 1;
+            if (Time.unscaledTime - _lastFootstepTime[slot] < 0.13f) return;
+            _lastFootstepTime[slot] = Time.unscaledTime;
+            PlayBootStomp(footWorldPos, heaviness01);
+        }
+
+        private void HandleHeavyWindupStarted(int fighterIndex, AttackType attack, BodyPartId windupLimb, float windupDuration)
+        {
+            PlayHeavyWindupWhine(Vector3.zero, windupDuration);
+        }
+
+        private void HandleCounterBreakerLanded(int attackerIndex, int defenderIndex, Vector3 hitPoint)
+        {
+            PlayCounterBreakerClang(hitPoint);
+        }
+
+        private void HandleGuardCrushed(int brokenFighterIndex, Vector3 hitPoint)
+        {
+            PlayGuardCrushShatter(hitPoint);
+        }
+
+        private void HandleUnderdogSurgeChanged(int fighterIndex, bool active)
+        {
+            if (active)
+            {
+                PlayClip(_clipRepairCalibrate, Vector3.zero, 0.68f, 0.82f, spatial: false);
+            }
         }
     }
 }

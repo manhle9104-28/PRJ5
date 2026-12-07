@@ -78,11 +78,13 @@ namespace Steelbond.RobotArt
                 var strikes = rig.GetComponentsInChildren<StrikeVolume>(true);
                 var selfCaps = rig.GetComponentsInChildren<SelfCollisionCapsule>(true);
                 var driver = rig.GetComponent<RobotMechanicalDetailDriver>();
+                var impact = rig.GetComponent<RobotPartImpactDriver>();
                 int pistons = driver != null ? driver.PistonLinks.Count : 0;
+                bool impactOk = impact != null && impact.Rig == rig && impact.ShardMesh != null && impact.ShardMaterial != null;
 
                 PrefabUtility.SaveAsPrefabAsset(rig.gameObject, prefabPath);
 
-                return $"{modelId} -> {prefabPath} | Renderers={renderers.Length}, Tris={totalTris}, ArmorPlates={rig.ArmorPlates.Count}, Pistons={pistons}, Hitboxes={hitboxes.Length}, Strikes={strikes.Length}, SelfCaps={selfCaps.Length}, NullJoints={nullJoints}, MissingMeshes={missingMeshes}, MissingMats={missingMats}";
+                return $"{modelId} -> {prefabPath} | Renderers={renderers.Length}, Tris={totalTris}, ArmorPlates={rig.ArmorPlates.Count}, Pistons={pistons}, Hitboxes={hitboxes.Length}, Strikes={strikes.Length}, SelfCaps={selfCaps.Length}, ImpactDriver={(impactOk ? "OK" : "MISSING")}, NullJoints={nullJoints}, MissingMeshes={missingMeshes}, MissingMats={missingMats}";
             }
             finally
             {

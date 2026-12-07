@@ -61,6 +61,7 @@ namespace Steelbond.GameFlow
             var vfxManager = systemsGo.AddComponent<CombatVfxManager>();
             var combatAudio = systemsGo.AddComponent<ProceduralCombatAudio>();
             var voiceManager = systemsGo.AddComponent<VoiceCommandManager>();
+            var shadowCtrl = systemsGo.AddComponent<WebcamShadowController>();
             var knockdownCtrl = systemsGo.AddComponent<KnockdownRecoveryController>();
             var pitStopCtrl = systemsGo.AddComponent<PitStopRepairController>();
 
@@ -112,6 +113,7 @@ namespace Steelbond.GameFlow
             matchDirector.VfxManager = vfxManager;
             matchDirector.CombatAudio = combatAudio;
             matchDirector.VoiceManager = voiceManager;
+            matchDirector.ShadowController = shadowCtrl;
             matchDirector.KnockdownController = knockdownCtrl;
             matchDirector.PitStopController = pitStopCtrl;
             matchDirector.HudController = hudCtrl;

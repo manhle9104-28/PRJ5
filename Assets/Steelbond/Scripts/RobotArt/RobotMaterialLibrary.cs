@@ -28,7 +28,8 @@ namespace Steelbond.RobotArt
         IroncladDecal04 = 14,
         ObsidianDecalIX = 15,
         DarkMachinedAlloy = 16,
-        IroncladFaceMesh = 17
+        IroncladFaceMesh = 17,
+        ObsidianWarmSeamAmber = 18
     }
 
     /// <summary>
@@ -68,6 +69,7 @@ namespace Steelbond.RobotArt
                 case RobotMaterialId.ObsidianDecalIX:       return "Mat_Obsidian_DecalIX";
                 case RobotMaterialId.DarkMachinedAlloy:     return "Mat_DarkMachinedAlloy";
                 case RobotMaterialId.IroncladFaceMesh:      return "Mat_Ironclad_FaceMesh";
+                case RobotMaterialId.ObsidianWarmSeamAmber: return "Mat_Obsidian_WarmSeamAmber";
                 default: return "Mat_Endo_Titanium";
             }
         }
@@ -191,21 +193,21 @@ namespace Steelbond.RobotArt
             switch (id)
             {
                 case RobotMaterialId.IroncladArmorGunmetal:
-                    // Atom-inspired weathered brushed silver-titanium raw industrial steel!
+                    // Image-2 Target: Deep oiled dark-gunmetal / charcoal forged steel with crisp silver bevel edge-wear & cyan rim sheen!
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladGunmetal, useEditorTextures,
-                        baseColor: Hex("#848E98"), metallic: 0.86f, smoothness: 0.50f, bumpScale: 1.05f,
-                        edgeWear: 0.42f, edgeColor: Hex("#B6C0CA"), rimSheen: 0.16f, rimColor: Hex("#6CC8FF"),
-                        clearCoat: 0.08f);
+                        baseColor: Hex("#454F5C"), metallic: 0.88f, smoothness: 0.56f, bumpScale: 1.18f,
+                        edgeWear: 0.52f, edgeColor: Hex("#AAB8C8"), rimSheen: 0.28f, rimColor: Hex("#48CCFF"),
+                        clearCoat: 0.24f);
                     break;
 
                 case RobotMaterialId.IroncladArmorCobalt:
-                    // Atom-inspired burnished weathered bronze-copper boxing steel (arms, gauntlets, helmet brow)!
+                    // Image-2 Target: Weathered burnished antique bronze-brass (helmet brow band & layered dorsal boxing-glove armor)!
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladCobalt, useEditorTextures,
-                        baseColor: Hex("#967252"), metallic: 0.84f, smoothness: 0.48f, bumpScale: 1.05f,
-                        edgeWear: 0.44f, edgeColor: Hex("#C6AE94"), rimSheen: 0.14f, rimColor: Hex("#FFD098"),
-                        clearCoat: 0.08f);
+                        baseColor: Hex("#9E7A52"), metallic: 0.86f, smoothness: 0.54f, bumpScale: 1.14f,
+                        edgeWear: 0.48f, edgeColor: Hex("#D2BA96"), rimSheen: 0.16f, rimColor: Hex("#FFD090"),
+                        clearCoat: 0.16f);
                     break;
 
                 case RobotMaterialId.IroncladHazardYellow:
@@ -314,17 +316,19 @@ namespace Steelbond.RobotArt
                 case RobotMaterialId.IroncladDecal04:
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.IroncladDecal04, useEditorTextures,
-                        baseColor: Color.white, metallic: 0.74f, smoothness: 0.48f, bumpScale: 1.00f,
-                        edgeWear: 0.34f, edgeColor: Hex("#A6B6C6"), rimSheen: 0.12f, rimColor: Hex("#58D8FF"),
-                        clearCoat: 0.10f);
+                        baseColor: Color.white, metallic: 0.84f, smoothness: 0.54f, bumpScale: 1.05f,
+                        edgeWear: 0.36f, edgeColor: Hex("#8A96A6"), rimSheen: 0.18f, rimColor: Hex("#58D8FF"),
+                        clearCoat: 0.18f);
+                    mat.SetFloat("_DecalGlowBoost", 0.92f);
                     break;
 
                 case RobotMaterialId.ObsidianDecalIX:
                     mat = CreateArmorMaterial(
                         GetMaterialName(id), PbrTextureSetId.ObsidianDecalIX, useEditorTextures,
-                        baseColor: Color.white, metallic: 0.78f, smoothness: 0.56f, bumpScale: 1.10f,
-                        edgeWear: 0.32f, edgeColor: Hex("#6A7484"), rimSheen: 0.16f, rimColor: Hex("#52D6FF"),
-                        clearCoat: 0.22f);
+                        baseColor: Color.white, metallic: 0.82f, smoothness: 0.58f, bumpScale: 1.10f,
+                        edgeWear: 0.34f, edgeColor: Hex("#6A7484"), rimSheen: 0.20f, rimColor: Hex("#36E08A"),
+                        clearCoat: 0.24f);
+                    mat.SetFloat("_DecalGlowBoost", 0.90f);
                     break;
 
                 case RobotMaterialId.DarkMachinedAlloy:
@@ -341,6 +345,19 @@ namespace Steelbond.RobotArt
                         baseColor: Color.white, metallic: 0.84f, smoothness: 0.46f, bumpScale: 1.45f,
                         edgeWear: 0.22f, edgeColor: Hex("#707A86"), rimSheen: 0.10f, rimColor: Hex("#48C8FF"),
                         clearCoat: 0.05f);
+                    break;
+
+                case RobotMaterialId.ObsidianWarmSeamAmber:
+                    // Subtle warm furnace-amber internal chassis seam bleed for ObsidianRex collar/bicep slots (<= 0.86 HDR, zero glare!)
+                    mat = CreateReactorMaterial(
+                        GetMaterialName(id),
+                        coolColor: Hex("#FF9424"),
+                        overheatColor: Hex("#FF3810"),
+                        hdrIntensity: 0.86f,
+                        swirlSpeed: 1.8f,
+                        pulseSpeed: 2.8f,
+                        bandFreq: 6.0f,
+                        gridScale: 10f);
                     break;
 
                 case RobotMaterialId.EndoBraidedCable:

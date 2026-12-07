@@ -63,6 +63,7 @@ namespace Steelbond.Combat
         private float _visualHeatSyncTimer;
         private float _overheatAlarmCooldown;
         private bool _stoppageSignaled;
+        private bool _survivedKnockdownThisMatch;
 
         public event Action<int, FightStoppageReason> OnStoppageConditionMet;
 
@@ -75,6 +76,10 @@ namespace Steelbond.Combat
         public float CoreHeat01 => Mathf.Clamp01(CoreHeat / 100f);
         public float CoreOverheatTimer => coreOverheatTimer;
         public bool IsCoreOverheating => CoreHeat >= 99.5f;
+        public float GuardStability => vitals != null ? vitals.GuardStability : 100f;
+        public bool IsGuardCrushed => vitals != null && vitals.IsGuardCrushed;
+        public bool IsUnderdogSurgeActive => vitals != null && vitals.IsUnderdogSurgeActive;
+        public float UnderdogSpeedMultiplier => IsUnderdogSurgeActive ? 1.12f : 1.0f;
         public ArenaHazardMode CurrentHazardMode => currentHazardMode;
         public int BondLevel => vitals != null ? vitals.BondLevel : 1;
         public int BondXp => bondXp;
@@ -143,6 +148,10 @@ namespace Steelbond.Combat
             heatReductionBuffTimer = 0f;
             calibrationJitterTimer = 0f;
             _stoppageSignaled = false;
+            _survivedKnockdownThisMatch = false;
+            vitals.GuardStability = 100f;
+            vitals.IsGuardCrushed = false;
+            vitals.IsUnderdogSurgeActive = false;
 
             if (rigRefs != null)
             {
@@ -328,6 +337,7 @@ namespace Steelbond.Combat
             }
 
             // Emit Core events
+            EvaluateUnderdogSurgeState();
             CombatEvents.RaiseLimbDamageUpdated(FighterIndex, state);
             CombatEvents.RaiseVitalsUpdated(vitals.Clone());
 
@@ -452,8 +462,61 @@ namespace Steelbond.Combat
             vitals.IsKnockedDown = false;
             vitals.BalanceStability = 78f;
             vitals.Stamina = Mathf.Max(vitals.Stamina, 58f);
+            vitals.GuardStability = Mathf.Max(vitals.GuardStability, 70f);
+            vitals.IsGuardCrushed = false;
             headOverload = Mathf.Min(headOverload, 55f);
+            _survivedKnockdownThisMatch = true;
+            EvaluateUnderdogSurgeState();
             CombatEvents.RaiseVitalsUpdated(vitals.Clone());
+        }
+
+        /// <summary>
+        /// Drains GuardStability when blocking incoming blows. Returns true if GuardStability hits <= 0 (Guard Crush!).
+        /// </summary>
+        public bool DrainGuardStability(float drainAmount)
+        {
+            if (vitals == null || drainAmount <= 0f || vitals.IsGuardCrushed) return false;
+
+            vitals.GuardStability = Mathf.Clamp(vitals.GuardStability - drainAmount, 0f, 100f);
+            if (vitals.GuardStability <= 0.01f)
+            {
+                vitals.GuardStability = 0f;
+                vitals.IsGuardCrushed = true;
+                vitals.CurrentGuard = GuardState.None;
+                CombatEvents.RaiseVitalsUpdated(vitals.Clone());
+                return true;
+            }
+            CombatEvents.RaiseVitalsUpdated(vitals.Clone());
+            return false;
+        }
+
+        public void RecoverFromGuardCrush()
+        {
+            if (vitals == null) return;
+            vitals.IsGuardCrushed = false;
+            vitals.GuardStability = Mathf.Max(vitals.GuardStability, 65f);
+            CombatEvents.RaiseVitalsUpdated(vitals.Clone());
+        }
+
+        /// <summary>
+        /// Atom Underdog Bond Surge: activates when average limb integrity drops below 38%
+        /// OR after surviving a knockdown with Coach BondLevel >= 1 (+12% strike speed, +30% stamina regen!).
+        /// </summary>
+        public void EvaluateUnderdogSurgeState()
+        {
+            if (vitals == null) return;
+
+            bool prev = vitals.IsUnderdogSurgeActive;
+            float avg01 = vitals.GetAverageIntegrity01();
+            bool shouldBeActive = !vitals.IsKnockedDown && vitals.BondLevel >= 1 &&
+                                  (avg01 < 0.38f || _survivedKnockdownThisMatch || (prev && avg01 < 0.50f));
+
+            if (shouldBeActive != prev)
+            {
+                vitals.IsUnderdogSurgeActive = shouldBeActive;
+                CombatEvents.RaiseUnderdogSurgeChanged(FighterIndex, shouldBeActive);
+                CombatEvents.RaiseVitalsUpdated(vitals.Clone());
+            }
         }
 
         public void SetGuardState(GuardState guard)
@@ -795,9 +858,16 @@ namespace Steelbond.Combat
             vitals.CurrentGuard = GuardState.None;
             vitals.Stamina = vitals.MaxStamina;
             vitals.BalanceStability = 100f;
+            vitals.GuardStability = 100f;
+            vitals.IsGuardCrushed = false;
 
             if (fullReset)
             {
+                bool wasSurge = vitals.IsUnderdogSurgeActive;
+                _survivedKnockdownThisMatch = false;
+                vitals.IsUnderdogSurgeActive = false;
+                if (wasSurge) CombatEvents.RaiseUnderdogSurgeChanged(FighterIndex, false);
+
                 vitals.Head = PartDurabilityState.CreateHealthy(BodyPartId.Head);
                 vitals.TorsoCore = PartDurabilityState.CreateHealthy(BodyPartId.TorsoCore);
                 vitals.LeftArm = PartDurabilityState.CreateHealthy(BodyPartId.LeftArm);
@@ -898,16 +968,26 @@ namespace Steelbond.Combat
                 vitals.SetPart(head);
             }
 
-            // Passive stamina & balance recovery when standing
+            // Passive stamina, balance & GuardStability recovery when standing
             if (!vitals.IsKnockedDown)
             {
                 float staminaRegen = vitals.CoreHeat > 75f ? 8f : 15f;
                 if (vitals.CurrentGuard != GuardState.None) staminaRegen *= 0.45f;
+                if (vitals.IsUnderdogSurgeActive) staminaRegen *= 1.30f; // Atom Underdog Surge +30% stamina regen!
                 vitals.Stamina = Mathf.Clamp(vitals.Stamina + staminaRegen * dt, 0f, vitals.MaxStamina);
 
                 float balanceRegen = 10f * GetLegMobilityMultiplier();
                 vitals.BalanceStability = Mathf.Clamp(vitals.BalanceStability + balanceRegen * dt, 0f, 100f);
+
+                // Regenerate GuardStability cleanly when NOT actively holding guard and not guard-crushed
+                bool activelyBlocking = vitals.CurrentGuard == GuardState.HighGuard || vitals.CurrentGuard == GuardState.LowGuard;
+                if (!activelyBlocking && !vitals.IsGuardCrushed && vitals.GuardStability < 100f)
+                {
+                    vitals.GuardStability = Mathf.Clamp(vitals.GuardStability + 16f * dt, 0f, 100f);
+                }
             }
+
+            EvaluateUnderdogSurgeState();
 
             // Periodically sync shader heat glow & HUD vitals (every 0.15s)
             _visualHeatSyncTimer += dt;

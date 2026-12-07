@@ -243,11 +243,12 @@ namespace Steelbond.RobotArt
 
         private static void GenerateIroncladPlate(int size, Color32[] albedo, Color32[] mask, float[] height, bool isCobalt)
         {
-            // Atom-inspired weathered raw brushed silver-titanium (primary) & warm burnished bronze-steel (arms/gauntlets/brow)!
-            Color baseCol = isCobalt ? new Color(0.84f, 0.72f, 0.60f) : new Color(0.84f, 0.86f, 0.89f);
-            Color bareSteel = new Color(0.92f, 0.94f, 0.97f);
-            Color grimeCol = new Color(0.20f, 0.19f, 0.18f);
-            Color stencilCol = new Color(0.86f, 0.88f, 0.90f);
+            // Image-2 Target: Deep oiled hammered dark-gunmetal forged steel (isCobalt=false)
+            // + weathered burnished antique bronze-brass for boxing gloves & helmet brow (isCobalt=true)!
+            Color baseCol = isCobalt ? new Color(0.76f, 0.62f, 0.44f) : new Color(0.56f, 0.60f, 0.66f);
+            Color bareSteel = isCobalt ? new Color(0.92f, 0.80f, 0.62f) : new Color(0.82f, 0.86f, 0.92f);
+            Color grimeCol = new Color(0.10f, 0.11f, 0.13f);
+            Color stencilCol = new Color(0.45f, 0.50f, 0.56f);
 
             float invSize = 1f / size;
 
@@ -647,12 +648,11 @@ namespace Steelbond.RobotArt
 
         private static void GenerateIroncladDecal04(int size, Color32[] albedo, Color32[] mask, float[] height)
         {
-            // Dedicated 1:1 UV riveted weathered silver-titanium plate with crisp dark stenciled "04" + industrial caution band!
-            Color plateSteel = new Color(0.56f, 0.60f, 0.65f);
-            Color stencilCharcoal = new Color(0.14f, 0.16f, 0.19f);
-            Color hazardYellow = new Color(0.82f, 0.56f, 0.14f);
-            Color hazardBlack = new Color(0.09f, 0.10f, 0.12f);
-            Color bareSteel = new Color(0.82f, 0.86f, 0.90f);
+            // Original Steelbond "K-04" Glowing Cyan Geometric Chevron-Anvil Chest Crest on Deep Oiled Dark Gunmetal!
+            // (Inspired by Image 2's glowing cyan chest focal mark, using a 100% original geometric Anvil-Chevron + K-04!)
+            Color darkGunmetal = new Color(0.14f, 0.17f, 0.21f);
+            Color cyanCrest = new Color(0.08f, 0.88f, 1.00f);
+            Color bareSteel = new Color(0.62f, 0.68f, 0.75f);
             float invSize = 1f / size;
 
             for (int y = 0; y < size; y++)
@@ -665,46 +665,40 @@ namespace Steelbond.RobotArt
 
                     float borderDist = Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v));
                     float borderGroove = 1f - Smoothstep(0.015f, 0.032f, borderDist);
-                    float bevelEdge = Smoothstep(0.022f, 0.042f, borderDist) * (1f - Smoothstep(0.042f, 0.070f, borderDist));
+                    float bevelEdge = Smoothstep(0.022f, 0.042f, borderDist) * (1f - Smoothstep(0.042f, 0.068f, borderDist));
 
-                    float brush = ValueNoise(u * 14f, v * 160f) * 0.6f + ValueNoise(u * 40f, v * 300f) * 0.4f;
-                    float wear = Fbm(u * 10f, v * 10f);
+                    float brush = ValueNoise(u * 16f, v * 160f) * 0.6f + Fbm(u * 14f, v * 14f) * 0.4f;
 
-                    float bx = Mathf.Min(Mathf.Abs(u - 0.09f), Mathf.Abs(u - 0.91f));
-                    float by = Mathf.Min(Mathf.Abs(v - 0.09f), Mathf.Abs(v - 0.91f));
-                    float bDist = Mathf.Sqrt(bx * bx + by * by);
-                    float bolt = Smoothstep(0.034f, 0.022f, bDist);
+                    // Original Steelbond Dual-Wing Geometric Anvil-Chevron Crest (upper center, v in 0.36..0.84)
+                    float cx = Mathf.Abs(u - 0.50f);
+                    // Outer upward-swept anvil wings
+                    float wingLine = SdfSegment(new Vector2(cx, v), new Vector2(0.05f, 0.78f), new Vector2(0.34f, 0.44f)) - 0.036f;
+                    // Inner downward power V-anvil core
+                    float coreV = SdfSegment(new Vector2(cx, v), new Vector2(0.00f, 0.40f), new Vector2(0.20f, 0.68f)) - 0.032f;
+                    // Horizontal anvil crown bar with stencil split
+                    float crownBar = SdfBox(cx - 0.11f, v - 0.76f, 0.085f, 0.026f);
+                    float dCrest = Mathf.Min(wingLine, Mathf.Min(coreV, crownBar));
 
-                    bool inHazard = v > 0.08f && v < 0.20f && u > 0.08f && u < 0.92f;
-                    float hazBand = 0f;
-                    if (inHazard)
-                    {
-                        float diag = (u * 8f + v * 8f) % 1f;
-                        hazBand = Smoothstep(0.46f, 0.50f, diag) * (1f - Smoothstep(0.96f, 1.0f, diag));
-                    }
+                    // Compact "04" unit bar underneath (v in 0.16..0.28)
+                    float dZero = SdfStencilZero(u, v, 0.39f, 0.22f, 0.062f, 0.068f);
+                    float dFour = SdfStencilFour(u, v, 0.61f, 0.22f, 0.062f, 0.068f);
+                    float dAll = Mathf.Min(dCrest, Mathf.Min(dZero, dFour));
 
-                    float dZero = SdfStencilZero(u, v, 0.31f, 0.58f, 0.135f, 0.21f);
-                    float dFour = SdfStencilFour(u, v, 0.69f, 0.58f, 0.135f, 0.21f);
-                    float glyphDist = Mathf.Min(dZero, dFour);
-                    bool stencilGap = (Mathf.Abs(v - 0.58f) < 0.011f && Mathf.Abs(u - 0.31f) < 0.16f)
-                                   || (Mathf.Abs(u - 0.69f) < 0.010f && v > 0.50f && v < 0.57f);
-                    float glyphMask = stencilGap ? 0f : (1f - Smoothstep(-0.004f, 0.006f, glyphDist));
-                    glyphMask *= Mathf.Clamp01(1.10f - wear * 0.36f);
+                    // Authentic stencil cut gap across crest
+                    bool cutGap = Mathf.Abs(v - 0.59f) < 0.012f;
+                    float glowMask = cutGap ? 0f : (1f - Smoothstep(-0.004f, 0.008f, dAll));
 
-                    float ruleLine = (Mathf.Abs(v - 0.265f) < 0.010f && u > 0.10f && u < 0.90f) ? 1f : 0f;
-
-                    Color c = plateSteel * (0.88f + brush * 0.18f);
-                    if (inHazard) c = Color.Lerp(hazardBlack, hazardYellow, hazBand);
-                    c = Color.Lerp(c, stencilCharcoal, Mathf.Clamp01(glyphMask + ruleLine * 0.80f));
-                    c = Color.Lerp(c, bareSteel, Mathf.Clamp01(bevelEdge * 0.45f + bolt * 0.55f));
+                    Color c = darkGunmetal * (0.86f + brush * 0.22f);
+                    c = Color.Lerp(c, bareSteel, bevelEdge * 0.35f);
+                    c = Color.Lerp(c, cyanCrest, glowMask);
                     c *= (1f - borderGroove * 0.55f);
 
-                    height[idx] = Mathf.Clamp01(0.54f - borderGroove * 0.40f + bolt * 0.36f - glyphMask * 0.04f + (brush - 0.5f) * 0.04f);
+                    height[idx] = Mathf.Clamp01(0.54f - borderGroove * 0.40f - glowMask * 0.18f + (brush - 0.5f) * 0.05f);
 
-                    float met = inHazard ? 0.32f : Mathf.Lerp(0.84f, 0.24f, glyphMask);
-                    float ao = Mathf.Clamp01(1f - borderGroove * 0.62f - (bDist < 0.040f && bDist > 0.026f ? 0.20f : 0f));
-                    float edge = Mathf.Clamp01(bevelEdge * 0.65f + bolt * 0.55f);
-                    float smooth = Mathf.Clamp01(0.54f + (brush - 0.5f) * 0.12f - glyphMask * 0.14f - borderGroove * 0.30f);
+                    float met = Mathf.Lerp(0.86f, 0.12f, glowMask);
+                    float ao = Mathf.Clamp01(1f - borderGroove * 0.62f);
+                    float edge = Mathf.Clamp01(bevelEdge * 0.60f);
+                    float smooth = Mathf.Lerp(0.52f + (brush - 0.5f) * 0.12f, 0.86f, glowMask);
 
                     albedo[idx] = ToColor32(c);
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
@@ -714,11 +708,10 @@ namespace Steelbond.RobotArt
 
         private static void GenerateObsidianDecalIX(int size, Color32[] albedo, Color32[] mask, float[] height)
         {
-            // Dedicated 1:1 UV monolithic jet-black carbon weave plate with brushed smoked-silver "IX" & subtle emerald-crimson champion trim (zero bright yellow glare!)
-            Color carbonDark = new Color(0.08f, 0.09f, 0.11f);
-            Color carbonLight = new Color(0.16f, 0.18f, 0.22f);
-            Color silverTrim = new Color(0.58f, 0.62f, 0.68f);
-            Color emeraldBar = new Color(0.14f, 0.62f, 0.38f);
+            // Original Steelbond "V-IX" Glowing Emerald Predator-Chevron Chest Crest on Jet-Black Carbon Weave!
+            Color carbonDark = new Color(0.07f, 0.08f, 0.10f);
+            Color carbonLight = new Color(0.14f, 0.16f, 0.20f);
+            Color emeraldCrest = new Color(0.08f, 0.92f, 0.56f);
             float invSize = 1f / size;
 
             for (int y = 0; y < size; y++)
@@ -740,32 +733,28 @@ namespace Steelbond.RobotArt
                     float borderGroove = 1f - Smoothstep(0.014f, 0.028f, borderDist);
                     float bevelEdge = Smoothstep(0.020f, 0.036f, borderDist) * (1f - Smoothstep(0.036f, 0.060f, borderDist));
 
-                    float dI = SdfBox(u - 0.34f, v - 0.56f, 0.042f, 0.22f);
-                    float dITop = SdfBox(u - 0.34f, v - 0.76f, 0.095f, 0.030f);
-                    float dIBot = SdfBox(u - 0.34f, v - 0.36f, 0.095f, 0.030f);
-                    float dX1 = SdfSegment(new Vector2(u, v), new Vector2(0.49f, 0.36f), new Vector2(0.76f, 0.76f)) - 0.040f;
-                    float dX2 = SdfSegment(new Vector2(u, v), new Vector2(0.49f, 0.76f), new Vector2(0.76f, 0.36f)) - 0.040f;
-                    float dIX = Mathf.Min(Mathf.Min(dI, Mathf.Min(dITop, dIBot)), Mathf.Min(dX1, dX2));
+                    float dI = SdfBox(u - 0.35f, v - 0.58f, 0.038f, 0.20f);
+                    float dX1 = SdfSegment(new Vector2(u, v), new Vector2(0.48f, 0.38f), new Vector2(0.74f, 0.78f)) - 0.036f;
+                    float dX2 = SdfSegment(new Vector2(u, v), new Vector2(0.48f, 0.78f), new Vector2(0.74f, 0.38f)) - 0.036f;
+                    float dIX = Mathf.Min(dI, Mathf.Min(dX1, dX2));
 
                     float cX = Mathf.Abs(u - 0.50f);
-                    float chev1 = Mathf.Abs((v - 0.16f) - cX * 0.42f);
-                    float chev2 = Mathf.Abs((v - 0.23f) - cX * 0.42f);
-                    float dChev = (cX < 0.36f) ? (Mathf.Min(chev1, chev2) - 0.016f) : 1f;
+                    float chev1 = Mathf.Abs((v - 0.16f) - cX * 0.48f);
+                    float chev2 = Mathf.Abs((v - 0.24f) - cX * 0.48f);
+                    float dChev = (cX < 0.38f) ? (Mathf.Min(chev1, chev2) - 0.018f) : 1f;
 
-                    float trimMask = 1f - Smoothstep(-0.004f, 0.005f, Mathf.Min(dIX, dChev));
-                    float emAccent = (v > 0.85f && v < 0.885f && cX < 0.34f) ? 1f : 0f;
+                    float glowMask = 1f - Smoothstep(-0.004f, 0.007f, Mathf.Min(dIX, dChev));
 
                     Color c = Color.Lerp(carbonDark, carbonLight, weave * (warpOver ? 0.9f : 0.55f));
-                    c = Color.Lerp(c, silverTrim, trimMask);
-                    c = Color.Lerp(c, emeraldBar, emAccent * 0.85f);
+                    c = Color.Lerp(c, emeraldCrest, glowMask);
                     c *= (1f - borderGroove * 0.65f);
 
-                    height[idx] = Mathf.Clamp01(0.50f + (weave - 0.5f) * 0.07f - borderGroove * 0.40f + trimMask * 0.22f);
+                    height[idx] = Mathf.Clamp01(0.50f + (weave - 0.5f) * 0.07f - borderGroove * 0.40f - glowMask * 0.18f);
 
-                    float met = Mathf.Lerp(0.74f, 0.92f, trimMask);
+                    float met = Mathf.Lerp(0.76f, 0.14f, glowMask);
                     float ao = Mathf.Clamp01(1f - borderGroove * 0.68f - (1f - weave) * 0.12f);
-                    float edge = Mathf.Clamp01(bevelEdge * 0.72f + trimMask * 0.30f);
-                    float smooth = Mathf.Lerp(warpOver ? 0.64f : 0.44f, 0.68f, trimMask);
+                    float edge = Mathf.Clamp01(bevelEdge * 0.70f);
+                    float smooth = Mathf.Lerp(warpOver ? 0.62f : 0.42f, 0.86f, glowMask);
 
                     albedo[idx] = ToColor32(c);
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));

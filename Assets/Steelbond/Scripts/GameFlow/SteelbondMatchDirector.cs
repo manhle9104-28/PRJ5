@@ -33,6 +33,7 @@ namespace Steelbond.GameFlow
         public CombatVfxManager VfxManager;
         public ProceduralCombatAudio CombatAudio;
         public VoiceCommandManager VoiceManager;
+        public WebcamShadowController ShadowController;
         public KnockdownRecoveryController KnockdownController;
         public PitStopRepairController PitStopController;
         public SteelbondHudAndMenuController HudController;
@@ -119,6 +120,7 @@ namespace Steelbond.GameFlow
             {
                 HudController.BuildUiIfNeeded();
                 HudController.BindVoiceManager(VoiceManager);
+                HudController.BindShadowController(ShadowController);
                 HudController.SetSelectedPlayerModel(playerModelId);
                 HudController.SetSelectedInspectMode(currentInspectMode);
                 HudController.SetSelectedHazardMode(currentHazardMode);
@@ -482,6 +484,27 @@ namespace Steelbond.GameFlow
             if (_isDualCompareActive && OpponentRig != null && OpponentRig.gameObject.activeInHierarchy)
             {
                 OpponentFighter?.BoxingAnimator?.TriggerHangarShowcaseFlex();
+            }
+        }
+
+        public void ToggleShadowMode()
+        {
+            if (ShadowController == null) ResolveAllSystems();
+            ShadowController?.ToggleShadowMode();
+        }
+
+        public void SetShadowModeActive(bool active)
+        {
+            if (ShadowController == null) ResolveAllSystems();
+            ShadowController?.SetShadowModeActive(active);
+        }
+
+        private void HandleShadowPoseSampled(float leanX, float crouch01, bool highGuard, AttackType? triggeredStrike)
+        {
+            if (PlayerFighter == null) return;
+            if (CurrentPhase == GameMatchPhase.HangarInspect || CurrentPhase == GameMatchPhase.Fighting)
+            {
+                PlayerFighter.ApplyShadowPoseInput(leanX, crouch01, highGuard, triggeredStrike);
             }
         }
 
@@ -978,6 +1001,7 @@ namespace Steelbond.GameFlow
             if (VfxManager == null) VfxManager = FindSingle<CombatVfxManager>();
             if (CombatAudio == null) CombatAudio = FindSingle<ProceduralCombatAudio>();
             if (VoiceManager == null) VoiceManager = FindSingle<VoiceCommandManager>();
+            if (ShadowController == null) ShadowController = FindSingle<WebcamShadowController>();
             if (KnockdownController == null) KnockdownController = FindSingle<KnockdownRecoveryController>();
             if (PitStopController == null) PitStopController = FindSingle<PitStopRepairController>();
             if (HudController == null) HudController = FindSingle<SteelbondHudAndMenuController>();
@@ -1025,6 +1049,15 @@ namespace Steelbond.GameFlow
                     PitStopController.OnSessionFinished += HandlePitStopFinished;
                 }
             }
+
+            if (ShadowController != null)
+            {
+                ShadowController.OnShadowPoseSampled -= HandleShadowPoseSampled;
+                if (subscribe)
+                {
+                    ShadowController.OnShadowPoseSampled += HandleShadowPoseSampled;
+                }
+            }
         }
 
         private void WireHudEvents(bool subscribe)
@@ -1037,6 +1070,7 @@ namespace Steelbond.GameFlow
             HudController.OnDualCompareToggled -= SetDualCompareMode;
             HudController.OnHangarShowcaseFlexClicked -= TriggerHangarShowcaseFlex;
             HudController.OnVoiceStudioToggled -= HandleVoiceStudioToggled;
+            HudController.OnShadowCamToggleClicked -= ToggleShadowMode;
             HudController.OnHazardModeSelected -= SetHazardMode;
             HudController.OnDummyModeToggled -= SetDummyOpponent;
             HudController.OnStartFightClicked -= EnterFight;
@@ -1064,6 +1098,7 @@ namespace Steelbond.GameFlow
             HudController.OnDualCompareToggled += SetDualCompareMode;
             HudController.OnHangarShowcaseFlexClicked += TriggerHangarShowcaseFlex;
             HudController.OnVoiceStudioToggled += HandleVoiceStudioToggled;
+            HudController.OnShadowCamToggleClicked += ToggleShadowMode;
             HudController.OnHazardModeSelected += SetHazardMode;
             HudController.OnDummyModeToggled += SetDummyOpponent;
             HudController.OnStartFightClicked += EnterFight;

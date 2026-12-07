@@ -45,6 +45,7 @@ namespace Steelbond.AI
         private bool _hasTelegraphedHeavy;
         private bool _isCoolingRetreat;
         private float _dummyGuardTimer;
+        private float _counterBreakerCooldown;
 
         public bool IsTrainingDummy
         {
@@ -104,6 +105,7 @@ namespace Steelbond.AI
             _isCoolingRetreat = false;
             _decisionTimer = 0.55f;
             _dummyGuardTimer = 2.5f;
+            _counterBreakerCooldown = 0f;
         }
 
         private void Update()
@@ -114,11 +116,17 @@ namespace Steelbond.AI
             if (!selfFighter.IsEnabled ||
                 selfFighter.CurrentPhase != GameMatchPhase.Fighting ||
                 selfFighter.IsKnockedDown ||
+                selfFighter.IsStaggerLocked ||
                 targetFighter == null ||
                 targetFighter.IsKnockedDown)
             {
+                if (selfFighter.IsStaggerLocked)
+                {
+                    _hasTelegraphedHeavy = false;
+                    _heavyTelegraphPauseTimer = 0f;
+                }
                 selfFighter.SetAIMoveInput(Vector2.zero);
-                if (!selfFighter.IsKnockedDown)
+                if (!selfFighter.IsKnockedDown && !selfFighter.IsStaggerLocked)
                 {
                     selfFighter.SetGuard(GuardState.None);
                 }
@@ -181,6 +189,21 @@ namespace Steelbond.AI
             if (myVitals == null || playerVitals == null) return;
 
             float dist = HorizontalDistance(selfFighter.transform.position, targetFighter.transform.position);
+            if (_counterBreakerCooldown > 0f) _counterBreakerCooldown -= dt;
+
+            // 0. Opportunistic punish if player just got Guard Crushed or Counter-Broken!
+            if ((targetFighter.IsGuardCrushed || targetFighter.IsCounterStaggered) &&
+                !selfFighter.IsAttacking && !_hasTelegraphedHeavy && dist <= 1.80f && _decisionTimer <= 0.15f)
+            {
+                selfFighter.SetGuard(GuardState.None);
+                selfFighter.QueueAttack(AttackType.RightCross, BodyPartId.Head);
+                if (difficulty != AIDifficultyProfile.Rookie && myVitals.RightArm.CurrentIntegrity > 25f)
+                {
+                    selfFighter.QueueAttack(AttackType.LeftHook, BodyPartId.Head);
+                }
+                _decisionTimer = GetPostComboCooldown();
+                return;
+            }
 
             // 1. Fair Heavy Telegraph Commit Window
             if (_hasTelegraphedHeavy)
@@ -222,6 +245,23 @@ namespace Steelbond.AI
                 if (_guardHoldTimer <= 0f)
                 {
                     selfFighter.SetGuard(GuardState.None);
+                }
+            }
+            else if (targetFighter.IsInHeavyWindup && !selfFighter.IsAttacking && dist <= 1.72f && _counterBreakerCooldown <= 0f)
+            {
+                // Wave 5 Twin-Cities Counter-Breaker instinct: occasionally interrupt player's heavy shoulder pull with a crisp Jab!
+                float cbChance = difficulty == AIDifficultyProfile.Champion ? 0.42f
+                    : (difficulty == AIDifficultyProfile.Contender ? 0.25f : 0.10f);
+                _counterBreakerCooldown = 1.6f;
+                if (myVitals.LeftArm.CurrentIntegrity > 25f && Random.value < cbChance)
+                {
+                    selfFighter.SetGuard(GuardState.None);
+                    selfFighter.QueueAttack(AttackType.LeftJab, BodyPartId.Head);
+                    _decisionTimer = GetPostComboCooldown() * 0.8f;
+                }
+                else
+                {
+                    TryReactDefensivelyToPlayer(myVitals);
                 }
             }
             else if (targetFighter.IsAttacking && targetFighter.CurrentAttackPhase == AttackMotionPhase.Telegraph && dist < 2.65f)
@@ -330,6 +370,16 @@ namespace Steelbond.AI
             bool onOilWithWeakLegs = selfFighter.CurrentHazard == ArenaHazardMode.OilSlick && myVitals.Legs.CurrentIntegrity < 45f;
 
             // Read Player's Guard:
+            // - If player's GuardStability is cracked (<= 55%), lean into heavy shoulder-pull strikes to force Guard Crush!
+            if ((playerGuard == GuardState.HighGuard || playerGuard == GuardState.LowGuard) &&
+                playerVitals.GuardStability <= 55f && !rightArmWeak && Random.value < 0.58f)
+            {
+                AttackType breaker = playerGuard == GuardState.HighGuard ? AttackType.BodyRip : AttackType.RightHook;
+                selfFighter.QueueAttack(breaker, playerGuard == GuardState.HighGuard ? BodyPartId.TorsoCore : BodyPartId.Head);
+                _decisionTimer = GetPostComboCooldown();
+                return;
+            }
+
             // - If player holds HighGuard -> punish Legs / TorsoCore with LowLegKick, KneeStrike, or BodyRip!
             if (playerGuard == GuardState.HighGuard)
             {

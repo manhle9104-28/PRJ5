@@ -29,8 +29,11 @@ namespace Steelbond.UI
             public UnityEngine.UI.Image HeatFill;
             public UnityEngine.UI.Text HeatValueText;
             public UnityEngine.UI.Image StaminaFill;
+            public UnityEngine.UI.Image GuardStabFill;
+            public UnityEngine.UI.Text GuardStabText;
             public UnityEngine.UI.Image OverdriveFill;
             public UnityEngine.UI.Text OverdriveText;
+            public GameObject UnderdogBadgeGo;
             public RobotVitalsSnapshot LastSnapshot;
         }
 
@@ -63,6 +66,7 @@ namespace Steelbond.UI
         public event Action<bool> OnDualCompareToggled;
         public event Action OnHangarShowcaseFlexClicked;
         public event Action<bool> OnVoiceStudioToggled;
+        public event Action OnShadowCamToggleClicked;
         public event Action<ArenaHazardMode> OnHazardModeSelected;
         public event Action<bool> OnDummyModeToggled;
         public event Action OnStartFightClicked;
@@ -87,6 +91,7 @@ namespace Steelbond.UI
         private Canvas _canvas;
         private RectTransform _canvasRoot;
         private VoiceCommandManager _voiceManager;
+        private WebcamShadowController _shadowController;
 
         // Top-level layer roots
         private GameObject _hangarRoot;
@@ -115,6 +120,24 @@ namespace Steelbond.UI
         private UnityEngine.UI.Text _hangarVoiceStatusText;
         private UnityEngine.UI.Image _hangarMicFill;
         private UnityEngine.UI.Text _voiceTrainerToggleText;
+        private UnityEngine.UI.Image _hangarShadowBtnBg;
+        private UnityEngine.UI.Text _hangarShadowBtnText;
+        private UnityEngine.UI.Image _fightShadowBtnBg;
+        private UnityEngine.UI.Text _fightShadowBtnText;
+
+        // Wave 5 Mirrored Shadow Cam PiP & Dynamic Combat Callouts
+        private GameObject _shadowPipRoot;
+        private RectTransform _shadowPipRect;
+        private UnityEngine.UI.RawImage _shadowPipPreviewImg;
+        private UnityEngine.UI.Text _shadowPipModeBadge;
+        private UnityEngine.UI.Text _shadowPipStatusText;
+        private UnityEngine.UI.Image _shadowLeftBarFill;
+        private UnityEngine.UI.Image _shadowCenterBarFill;
+        private UnityEngine.UI.Image _shadowRightBarFill;
+        private CanvasGroup _combatCalloutGroup;
+        private UnityEngine.UI.Image _combatCalloutBg;
+        private UnityEngine.UI.Text _combatCalloutText;
+        private float _combatCalloutTimer;
 
         // Fight HUD widgets
         private FighterHudWidgets _playerHud;
@@ -260,8 +283,14 @@ namespace Steelbond.UI
             {
                 ResolveVoiceManager();
             }
+            if (_shadowController == null)
+            {
+                ResolveShadowController();
+            }
 
             UpdateVoiceLiveMeters(dt);
+            UpdateShadowPipMonitor(dt);
+            UpdateCombatCalloutBanner(dt);
             UpdateCockpitVisorVisuals(dt);
             UpdateOverheatPulses();
             HandleGlobalHudShortcuts();
@@ -303,6 +332,8 @@ namespace Steelbond.UI
             BuildSlowMoReplayOverlay();
             BuildPitStopWorkbench();
             BuildMatchResultOverlay();
+            BuildShadowPipMonitor();
+            BuildCombatCalloutBanner();
 
             _uiBuilt = true;
             ApplyPhaseVisibility(_currentPhase);
@@ -362,6 +393,12 @@ namespace Steelbond.UI
             RefreshVoiceWidgets();
         }
 
+        public void BindShadowController(WebcamShadowController shadowController)
+        {
+            _shadowController = shadowController;
+            RefreshShadowUiState(_shadowController != null && _shadowController.IsActive, _shadowController?.StatusText);
+        }
+
         public void SetPhase(GameMatchPhase phase)
         {
             _currentPhase = phase;
@@ -416,6 +453,7 @@ namespace Steelbond.UI
                     : "PHÒNG HUẤN LUYỆN GIỌNG NÓI (24 LỆNH)  ▸";
             }
             if (open) RefreshVoiceWidgets();
+            UpdateShadowPipAnchor();
             if (changed) OnVoiceStudioToggled?.Invoke(open);
         }
 
@@ -510,6 +548,28 @@ namespace Steelbond.UI
             if (target.StaminaFill != null)
             {
                 target.StaminaFill.rectTransform.anchorMax = new Vector2(stam01, 1f);
+            }
+
+            float guard01 = Mathf.Clamp01(snapshot.GuardStability / 100f);
+            if (target.GuardStabFill != null)
+            {
+                target.GuardStabFill.rectTransform.anchorMax = new Vector2(guard01, 1f);
+                target.GuardStabFill.color = snapshot.IsGuardCrushed
+                    ? SteelbondUiTheme.AccentCrimson
+                    : guard01 < 0.40f ? SteelbondUiTheme.AccentAmber : new Color(0.24f, 0.84f, 0.68f, 1f);
+            }
+            if (target.GuardStabText != null)
+            {
+                target.GuardStabText.text = snapshot.IsGuardCrushed
+                    ? "VỠ THỦ! (GUARD CRUSH)"
+                    : $"GIÁP THỦ {snapshot.GuardStability:0}%";
+                target.GuardStabText.color = snapshot.IsGuardCrushed
+                    ? SteelbondUiTheme.AccentCrimson
+                    : guard01 < 0.40f ? SteelbondUiTheme.AccentAmber : SteelbondUiTheme.TextPrimary;
+            }
+            if (target.UnderdogBadgeGo != null)
+            {
+                target.UnderdogBadgeGo.SetActive(snapshot.IsUnderdogSurgeActive);
             }
 
             float od01 = Mathf.Clamp01(snapshot.OverdriveCharge / 100f);
@@ -831,6 +891,11 @@ namespace Steelbond.UI
             CombatEvents.OnSlowMoReplayStarted += HandleSlowMoReplayStarted;
             CombatEvents.OnMatchEnded += HandleMatchEnded;
             CombatEvents.OnGamePhaseChanged += HandleGamePhaseChanged;
+            CombatEvents.OnCounterBreakerLanded += HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed += HandleGuardCrushed;
+            CombatEvents.OnUnderdogSurgeChanged += HandleUnderdogSurgeChanged;
+            CombatEvents.OnRapidVoiceChainQueued += HandleRapidVoiceChainQueued;
+            CombatEvents.OnShadowModeStateChanged += HandleShadowModeStateChanged;
         }
 
         private void UnsubscribeEvents()
@@ -845,6 +910,11 @@ namespace Steelbond.UI
             CombatEvents.OnSlowMoReplayStarted -= HandleSlowMoReplayStarted;
             CombatEvents.OnMatchEnded -= HandleMatchEnded;
             CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
+            CombatEvents.OnCounterBreakerLanded -= HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed -= HandleGuardCrushed;
+            CombatEvents.OnUnderdogSurgeChanged -= HandleUnderdogSurgeChanged;
+            CombatEvents.OnRapidVoiceChainQueued -= HandleRapidVoiceChainQueued;
+            CombatEvents.OnShadowModeStateChanged -= HandleShadowModeStateChanged;
 
             if (_voiceManager != null)
             {
@@ -929,6 +999,195 @@ namespace Steelbond.UI
         private void HandleGamePhaseChanged(GameMatchPhase prev, GameMatchPhase next)
         {
             SetPhase(next);
+            UpdateShadowPipAnchor();
+        }
+
+        private void HandleCounterBreakerLanded(int attackerIndex, int defenderIndex, Vector3 hitPoint)
+        {
+            string who = attackerIndex == 0 ? "BẠN" : "ĐỐI THỦ";
+            ShowCombatCallout(
+                $"» PHÁ ĐÒN!  (COUNTER BREAKER +35% — {who})",
+                new Color(0.05f, 0.28f, 0.38f, 0.94f),
+                SteelbondUiTheme.AccentCyan,
+                2.3f);
+        }
+
+        private void HandleGuardCrushed(int brokenFighterIndex, Vector3 hitPoint)
+        {
+            string victim = brokenFighterIndex == 0 ? "GIÁP THỦ BẠN VỠ!" : "ĐỐI THỦ VỠ THỦ!";
+            ShowCombatCallout(
+                $"» VỠ THỦ!  (GUARD CRUSH — {victim})",
+                new Color(0.42f, 0.08f, 0.10f, 0.94f),
+                SteelbondUiTheme.AccentAmber,
+                2.5f);
+        }
+
+        private void HandleUnderdogSurgeChanged(int fighterIndex, bool active)
+        {
+            var hud = fighterIndex == 0 ? _playerHud : _opponentHud;
+            if (hud?.UnderdogBadgeGo != null) hud.UnderdogBadgeGo.SetActive(active);
+
+            if (active)
+            {
+                string who = fighterIndex == 0 ? "CHIẾN BINH BẠN" : "ĐỐI THỦ";
+                ShowCombatCallout(
+                    $"» Ý CHÍ THÉP!  (UNDERDOG SURGE — {who} +12% TỐC ĐỘ)",
+                    new Color(0.10f, 0.24f, 0.44f, 0.94f),
+                    SteelbondUiTheme.AccentAmber,
+                    2.6f);
+            }
+        }
+
+        private void HandleRapidVoiceChainQueued(string[] moveNamesVn, float confidence01)
+        {
+            if (moveNamesVn == null || moveNamesVn.Length == 0) return;
+            int pct = Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f);
+            string chain = string.Join(" -> ", moveNamesVn).ToUpperInvariant();
+            ShowVoiceToast($"» CHUỖI LỆNH NHANH: {chain}  ({pct}%)");
+            ShowCombatCallout(
+                $"» CHUỖI LỆNH NHANH: {chain}  ({pct}%)",
+                new Color(0.06f, 0.22f, 0.34f, 0.92f),
+                SteelbondUiTheme.AccentCyan,
+                2.4f);
+            RefreshVoiceWidgets();
+        }
+
+        private void HandleShadowModeStateChanged(bool active, string statusText)
+        {
+            RefreshShadowUiState(active, statusText);
+        }
+
+        private void ResolveShadowController()
+        {
+            if (WebcamShadowController.Instance != null)
+            {
+                BindShadowController(WebcamShadowController.Instance);
+                return;
+            }
+            var found = FindObjectsByType<WebcamShadowController>();
+            if (found != null && found.Length > 0)
+            {
+                BindShadowController(found[0]);
+            }
+        }
+
+        public void ShowCombatCallout(string message, Color bgColor, Color textColor, float duration = 2.2f)
+        {
+            if (_combatCalloutText != null)
+            {
+                _combatCalloutText.text = message;
+                _combatCalloutText.color = textColor;
+            }
+            if (_combatCalloutBg != null) _combatCalloutBg.color = bgColor;
+            _combatCalloutTimer = duration;
+            if (_combatCalloutGroup != null) _combatCalloutGroup.alpha = 1f;
+        }
+
+        private void UpdateCombatCalloutBanner(float dt)
+        {
+            if (_combatCalloutGroup == null) return;
+            if (_combatCalloutTimer > 0f)
+            {
+                _combatCalloutTimer -= dt;
+                _combatCalloutGroup.alpha = Mathf.Clamp01(_combatCalloutTimer / 0.45f);
+            }
+            else if (_combatCalloutGroup.alpha > 0f)
+            {
+                _combatCalloutGroup.alpha = 0f;
+            }
+        }
+
+        private void RefreshShadowUiState(bool active, string statusText)
+        {
+            bool showPip = active && (_currentPhase == GameMatchPhase.HangarInspect ||
+                                      _currentPhase == GameMatchPhase.Fighting ||
+                                      _currentPhase == GameMatchPhase.RoundIntro);
+            if (_shadowPipRoot != null) _shadowPipRoot.SetActive(showPip);
+
+            Color activeCol = new Color(0.10f, 0.56f, 0.36f, 0.96f);
+            if (_hangarShadowBtnBg != null) _hangarShadowBtnBg.color = active ? activeCol : SteelbondUiTheme.BgButton;
+            if (_hangarShadowBtnText != null)
+            {
+                _hangarShadowBtnText.text = active
+                    ? "● SHADOW CAM: ĐANG BẬT  [F9]"
+                    : "[F9]  SHADOW CAM (CHARLIE MODE)";
+                _hangarShadowBtnText.color = active ? Color.white : SteelbondUiTheme.AccentAmber;
+            }
+            if (_fightShadowBtnBg != null) _fightShadowBtnBg.color = active ? activeCol : SteelbondUiTheme.BgButton;
+            if (_fightShadowBtnText != null)
+            {
+                _fightShadowBtnText.text = active ? "[F9] Shadow ON" : "[F9] Shadow";
+            }
+            if (_shadowPipStatusText != null && !string.IsNullOrEmpty(statusText))
+            {
+                _shadowPipStatusText.text = statusText;
+            }
+            UpdateShadowPipAnchor();
+        }
+
+        private void UpdateShadowPipAnchor()
+        {
+            if (_shadowPipRect == null) return;
+
+            if (_currentPhase == GameMatchPhase.HangarInspect)
+            {
+                if (_voiceTrainerOpen)
+                {
+                    // Bottom-left right next to LeftControlDock so center robot & right Voice Studio stay 100% clear
+                    _shadowPipRect.anchorMin = new Vector2(0f, 0f);
+                    _shadowPipRect.anchorMax = new Vector2(0f, 0f);
+                    _shadowPipRect.pivot = new Vector2(0f, 0f);
+                    _shadowPipRect.anchoredPosition = new Vector2(424f, 24f);
+                }
+                else
+                {
+                    // Top-right cleanly clear of StartFightButton at bottom-right
+                    _shadowPipRect.anchorMin = new Vector2(1f, 1f);
+                    _shadowPipRect.anchorMax = new Vector2(1f, 1f);
+                    _shadowPipRect.pivot = new Vector2(1f, 1f);
+                    _shadowPipRect.anchoredPosition = new Vector2(-24f, -22f);
+                }
+            }
+            else
+            {
+                // Fighting: cleanly stacked above BottomRightControls (ends at y=154)
+                _shadowPipRect.anchorMin = new Vector2(1f, 0f);
+                _shadowPipRect.anchorMax = new Vector2(1f, 0f);
+                _shadowPipRect.pivot = new Vector2(1f, 0f);
+                _shadowPipRect.anchoredPosition = new Vector2(-24f, 168f);
+            }
+        }
+
+        private void UpdateShadowPipMonitor(float dt)
+        {
+            if (_shadowPipRoot == null || !_shadowPipRoot.activeSelf || _shadowController == null) return;
+
+            if (_shadowPipPreviewImg != null)
+            {
+                Texture tex = _shadowController.ActivePreviewTexture;
+                if (_shadowPipPreviewImg.texture != tex)
+                {
+                    _shadowPipPreviewImg.texture = tex;
+                }
+                _shadowPipPreviewImg.uvRect = _shadowController.IsUsingPhysicalWebcam
+                    ? new Rect(1f, 0f, -1f, 1f)
+                    : new Rect(0f, 0f, 1f, 1f);
+            }
+
+            if (_shadowPipModeBadge != null)
+            {
+                _shadowPipModeBadge.text = _shadowController.IsUsingPhysicalWebcam ? "[WEBCAM]" : "[MOUSE]";
+            }
+            if (_shadowPipStatusText != null)
+            {
+                _shadowPipStatusText.text = _shadowController.LastTriggeredMoveLabel;
+            }
+            if (_shadowLeftBarFill != null)
+                _shadowLeftBarFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(_shadowController.LeftZoneMotion01), 1f);
+            if (_shadowCenterBarFill != null)
+                _shadowCenterBarFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(_shadowController.CenterGuardZone01), 1f);
+            if (_shadowRightBarFill != null)
+                _shadowRightBarFill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(_shadowController.RightZoneMotion01), 1f);
         }
 
         private void ApplyPhaseVisibility(GameMatchPhase phase)
@@ -949,6 +1208,10 @@ namespace Steelbond.UI
             if (_replayRoot != null) _replayRoot.SetActive(isReplay);
             if (_pitStopRoot != null) _pitStopRoot.SetActive(isPitStop);
             if (_resultRoot != null) _resultRoot.SetActive(isResult);
+            if (_shadowController != null)
+            {
+                RefreshShadowUiState(_shadowController.IsActive, _shadowController.StatusText);
+            }
 
             RefreshCockpitVisibility();
         }
@@ -1340,7 +1603,7 @@ namespace Steelbond.UI
             var dock = SteelbondUiPrimitives.CreatePanel(
                 "LeftControlDock", rootRt,
                 new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
-                new Vector2(28f, -104f), new Vector2(382f, 848f),
+                new Vector2(28f, -104f), new Vector2(382f, 892f),
                 SteelbondUiTheme.BgGlass, true, true);
 
             float y = -16f;
@@ -1449,17 +1712,17 @@ namespace Steelbond.UI
                 });
 
             y -= 16f;
-            AddSectionHeader(dock.rectTransform, "6. CHỈ ĐẠO GIỌNG NÓI (VOICE CONTROL)", ref y);
+            AddSectionHeader(dock.rectTransform, "6. GIỌNG NÓI & SHADOW CAM (VOICE / CHARLIE)", ref y);
             var voiceBox = SteelbondUiPrimitives.CreatePanel(
                 "HangarVoiceCard", dock.rectTransform,
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
-                new Vector2(0f, y), new Vector2(-28f, 118f),
+                new Vector2(0f, y), new Vector2(-28f, 162f),
                 SteelbondUiTheme.BgCard, true, false);
 
-            var statusRt = SteelbondUiPrimitives.CreateRect("Status", voiceBox.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(-20f, 24f));
-            _hangarVoiceStatusText = SteelbondUiPrimitives.CreateText("StatusTxt", statusRt, "Đang kiểm tra Micro...", 13, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleLeft, FontStyle.Normal, false);
+            var statusRt = SteelbondUiPrimitives.CreateRect("Status", voiceBox.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -8f), new Vector2(-20f, 22f));
+            _hangarVoiceStatusText = SteelbondUiPrimitives.CreateText("StatusTxt", statusRt, "Đang kiểm tra Micro...", 12, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleLeft, FontStyle.Normal, false);
 
-            var micTrack = SteelbondUiPrimitives.CreatePanel("MicTrack", voiceBox.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -38f), new Vector2(-20f, 14f), SteelbondUiTheme.BgTrack, false, false);
+            var micTrack = SteelbondUiPrimitives.CreatePanel("MicTrack", voiceBox.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -36f), new Vector2(-20f, 12f), SteelbondUiTheme.BgTrack, false, false);
             _hangarMicFill = CreateFillBar("MicFill", micTrack.rectTransform, SteelbondUiTheme.AccentCyan);
 
             var openBtn = SteelbondUiPrimitives.CreateButton(
@@ -1469,11 +1732,24 @@ namespace Steelbond.UI
                 () => SetVoiceTrainerOpen(!_voiceTrainerOpen),
                 out _, out _voiceTrainerToggleText);
             var openRt = openBtn.GetComponent<RectTransform>();
-            openRt.anchorMin = new Vector2(0f, 0f);
-            openRt.anchorMax = new Vector2(1f, 0f);
-            openRt.pivot = new Vector2(0.5f, 0f);
-            openRt.anchoredPosition = new Vector2(0f, 10f);
+            openRt.anchorMin = new Vector2(0f, 1f);
+            openRt.anchorMax = new Vector2(1f, 1f);
+            openRt.pivot = new Vector2(0.5f, 1f);
+            openRt.anchoredPosition = new Vector2(0f, -58f);
             openRt.sizeDelta = new Vector2(-20f, 40f);
+
+            var shadowBtn = SteelbondUiPrimitives.CreateButton(
+                "HangarShadowCamBtn", voiceBox.rectTransform,
+                "[F9]  SHADOW CAM (CHARLIE MODE)", 13,
+                SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentAmber,
+                () => OnShadowCamToggleClicked?.Invoke(),
+                out _hangarShadowBtnBg, out _hangarShadowBtnText);
+            var shRt = shadowBtn.GetComponent<RectTransform>();
+            shRt.anchorMin = new Vector2(0f, 0f);
+            shRt.anchorMax = new Vector2(1f, 0f);
+            shRt.pivot = new Vector2(0.5f, 0f);
+            shRt.anchoredPosition = new Vector2(0f, 10f);
+            shRt.sizeDelta = new Vector2(-20f, 40f);
 
             // Bottom-Right Start Fight Strip
             var startStrip = SteelbondUiPrimitives.CreateRect("StartFightStrip", rootRt, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-32f, 26f), new Vector2(440f, 96f));
@@ -1565,7 +1841,7 @@ namespace Steelbond.UI
 
             var panel = SteelbondUiPrimitives.CreatePanel(
                 name, parent, anchor, anchor, anchor,
-                new Vector2(xPos, -20f), new Vector2(474f, 244f),
+                new Vector2(xPos, -20f), new Vector2(474f, 266f),
                 SteelbondUiTheme.BgGlass, true, false);
 
             Color accent = isLeft ? SteelbondUiTheme.AccentCyan : SteelbondUiTheme.AccentCrimson;
@@ -1583,8 +1859,13 @@ namespace Steelbond.UI
             var nameRt = SteelbondUiPrimitives.CreateRect("Name", panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -10f), new Vector2(215f, 28f));
             w.NameText = SteelbondUiPrimitives.CreateText("NameTxt", nameRt, isLeft ? "IRONCLAD MK-IV" : "OBSIDIAN REX", 19, accent, TextAnchor.MiddleLeft, FontStyle.Bold, true);
 
-            var bondPill = SteelbondUiPrimitives.CreatePanel("BondBadge", panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(236f, -11f), new Vector2(124f, 24f), SteelbondUiTheme.BgCard, true, false);
+            var bondPill = SteelbondUiPrimitives.CreatePanel("BondBadge", panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(236f, -11f), new Vector2(118f, 24f), SteelbondUiTheme.BgCard, true, false);
             w.BondText = SteelbondUiPrimitives.CreateText("BondTxt", bondPill.rectTransform, "LIÊN KẾT Lv.1", 12, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleCenter, FontStyle.Bold, false);
+
+            var surgePill = SteelbondUiPrimitives.CreatePanel("UnderdogBadge", panel.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16f, -182f), new Vector2(72f, 20f), new Color(0.75f, 0.36f, 0.06f, 0.94f), true, false);
+            SteelbondUiPrimitives.CreateText("SurgeTxt", surgePill.rectTransform, "Ý CHÍ THÉP", 9, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold, false);
+            w.UnderdogBadgeGo = surgePill.gameObject;
+            w.UnderdogBadgeGo.SetActive(false);
 
             var kdLblRt = SteelbondUiPrimitives.CreateRect("KdLbl", panel.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-78f, -12f), new Vector2(36f, 22f));
             SteelbondUiPrimitives.CreateText("Txt", kdLblRt, "KD", 12, SteelbondUiTheme.TextMuted, TextAnchor.MiddleRight, FontStyle.Bold, false);
@@ -1654,20 +1935,24 @@ namespace Steelbond.UI
                 barY -= 26f;
             }
 
-            // Footer: Core Heat + Stamina + Overdrive
-            var heatTrack = SteelbondUiPrimitives.CreatePanel("HeatTrack", panel.rectTransform, new Vector2(0f, 0f), new Vector2(0.50f, 0f), new Vector2(0f, 0f), new Vector2(16f, 34f), new Vector2(-20f, 18f), SteelbondUiTheme.BgTrack, false, false);
+            // Footer: Core Heat + Stamina + Guard Stability + Overdrive
+            var heatTrack = SteelbondUiPrimitives.CreatePanel("HeatTrack", panel.rectTransform, new Vector2(0f, 0f), new Vector2(0.50f, 0f), new Vector2(0f, 0f), new Vector2(16f, 54f), new Vector2(-20f, 17f), SteelbondUiTheme.BgTrack, false, false);
             w.HeatFill = CreateFillBar("HeatFill", heatTrack.rectTransform, SteelbondUiTheme.AccentCyan);
             w.HeatFill.rectTransform.anchorMax = new Vector2(0f, 1f);
             w.HeatValueText = SteelbondUiPrimitives.CreateText("HeatTxt", heatTrack.rectTransform, "NHIỆT 0%", 11, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold, true);
 
-            var stamTrack = SteelbondUiPrimitives.CreatePanel("StamTrack", panel.rectTransform, new Vector2(0.51f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(4f, 34f), new Vector2(-20f, 18f), SteelbondUiTheme.BgTrack, false, false);
+            var stamTrack = SteelbondUiPrimitives.CreatePanel("StamTrack", panel.rectTransform, new Vector2(0.51f, 0f), new Vector2(1f, 0f), new Vector2(0f, 0f), new Vector2(4f, 54f), new Vector2(-20f, 17f), SteelbondUiTheme.BgTrack, false, false);
             w.StaminaFill = CreateFillBar("StamFill", stamTrack.rectTransform, new Color(0.18f, 0.78f, 0.88f, 1f));
             SteelbondUiPrimitives.CreateText("StamTxt", stamTrack.rectTransform, "THỂ LỰC (STAMINA)", 11, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold, true);
 
-            var odTrack = SteelbondUiPrimitives.CreatePanel("OverdriveTrack", panel.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(-32f, 18f), SteelbondUiTheme.BgTrack, false, false);
+            var guardTrack = SteelbondUiPrimitives.CreatePanel("GuardStabilityTrack", panel.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 32f), new Vector2(-32f, 16f), SteelbondUiTheme.BgTrack, false, false);
+            w.GuardStabFill = CreateFillBar("GuardFill", guardTrack.rectTransform, new Color(0.24f, 0.84f, 0.68f, 1f));
+            w.GuardStabText = SteelbondUiPrimitives.CreateText("GuardTxt", guardTrack.rectTransform, "GIÁP THỦ 100%", 10, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+
+            var odTrack = SteelbondUiPrimitives.CreatePanel("OverdriveTrack", panel.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 10f), new Vector2(-32f, 16f), SteelbondUiTheme.BgTrack, false, false);
             w.OverdriveFill = CreateFillBar("OdFill", odTrack.rectTransform, SteelbondUiTheme.AccentCobalt);
             w.OverdriveFill.rectTransform.anchorMax = new Vector2(0f, 1f);
-            w.OverdriveText = SteelbondUiPrimitives.CreateText("OdTxt", odTrack.rectTransform, "OVERDRIVE 0%", 11, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            w.OverdriveText = SteelbondUiPrimitives.CreateText("OdTxt", odTrack.rectTransform, "OVERDRIVE 0%", 10, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleCenter, FontStyle.Bold, true);
 
             return w;
         }
@@ -1751,36 +2036,38 @@ namespace Steelbond.UI
 
         private void BuildControlsAndQuickTestHud(Transform parent)
         {
-            var container = SteelbondUiPrimitives.CreateRect("BottomRightControls", parent, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 20f), new Vector2(476f, 134f));
+            var container = SteelbondUiPrimitives.CreateRect("BottomRightControls", parent, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-24f, 20f), new Vector2(566f, 134f));
 
             var legend = SteelbondUiPrimitives.CreatePanel("ControlsLegend", container, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 88f), SteelbondUiTheme.BgGlass, true, false);
             _controlsLegendPanel = legend.gameObject;
             var lTxt = SteelbondUiPrimitives.CreateText(
                 "LegendText", legend.rectTransform,
                 "<color=#18E0FF>ĐIỀU KHIỂN [H Ẩn/Hiện]:</color>  <b>WASD</b> Di chuyển  •  <b>J/K/U/I/O/L</b> Đấm  •  <b>M/N/B/C</b> Đá\n" +
-                "<b>Space</b> Overdrive  •  <b>Shift/Ctrl</b> Thủ  •  <b>Z/X</b> Né  •  <b>6–0/Mic</b> Lệnh Thoại  •  <b>1–5</b> Camera",
+                "<b>Space</b> Overdrive  •  <b>Shift/Ctrl</b> Thủ  •  <b>Z/X</b> Né  •  <b>6–0/Mic</b> Lệnh Nhanh  •  <b>F9</b> Shadow Cam",
                 12, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleLeft, FontStyle.Normal, false);
             lTxt.rectTransform.offsetMin = new Vector2(12f, 6f);
             lTxt.rectTransform.offsetMax = new Vector2(-12f, -6f);
             lTxt.lineSpacing = 1.25f;
 
-            // Quick-Test Strip
+            // Quick-Test Strip (5 compact buttons)
             var testBar = SteelbondUiPrimitives.CreateRect("QuickTestBar", container, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(0f, 38f));
-            string[] quickLabels = { "[F6] Sửa 60s", "[F7] AI Đấu", "[F8] Knockdown", "[Tab] Hangar" };
+            string[] quickLabels = { "[F6] Sửa 60s", "[F7] AI Đấu", "[F8] Knockdown", "[F9] Shadow", "[Tab] Hangar" };
             Action[] quickActions =
             {
                 () => OnQuickTestPitStopClicked?.Invoke(),
                 () => OnDummyModeToggled?.Invoke(!_isDummyOpponent),
                 () => OnQuickTestKnockdownClicked?.Invoke(),
+                () => OnShadowCamToggleClicked?.Invoke(),
                 () => OnReturnToHangarClicked?.Invoke()
             };
 
-            float bw = 114f;
+            float bw = 108f;
             float gap = 6f;
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
-                var btn = SteelbondUiPrimitives.CreateButton($"QuickBtn_{i}", testBar, quickLabels[i], 12, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, quickActions[i], out _, out var txt);
+                var btn = SteelbondUiPrimitives.CreateButton($"QuickBtn_{i}", testBar, quickLabels[i], 11, SteelbondUiTheme.BgButton, SteelbondUiTheme.TextPrimary, quickActions[i], out var qBg, out var txt);
                 if (i == 1) _dummyQuickBtnText = txt;
+                if (i == 3) { _fightShadowBtnBg = qBg; _fightShadowBtnText = txt; }
                 var rt = btn.GetComponent<RectTransform>();
                 rt.anchorMin = new Vector2(0f, 0f);
                 rt.anchorMax = new Vector2(0f, 1f);
@@ -1788,6 +2075,67 @@ namespace Steelbond.UI
                 rt.anchoredPosition = new Vector2(i * (bw + gap), 0f);
                 rt.sizeDelta = new Vector2(bw, 0f);
             }
+        }
+
+        private void BuildShadowPipMonitor()
+        {
+            var card = SteelbondUiPrimitives.CreatePanel(
+                "ShadowPipMonitor", _canvasRoot,
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-24f, -22f), new Vector2(236f, 224f),
+                SteelbondUiTheme.BgGlassStrong, true, true);
+            _shadowPipRoot = card.gameObject;
+            _shadowPipRect = card.rectTransform;
+
+            var hdrRt = SteelbondUiPrimitives.CreateRect("Hdr", _shadowPipRect, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -4f), new Vector2(-16f, 22f));
+            SteelbondUiPrimitives.CreateText("Title", hdrRt, "● SHADOW CAM [F9]", 11, SteelbondUiTheme.StatusHealthy, TextAnchor.MiddleLeft, FontStyle.Bold, false);
+            _shadowPipModeBadge = SteelbondUiPrimitives.CreateText("Mode", hdrRt, "[MOUSE]", 10, SteelbondUiTheme.AccentAmber, TextAnchor.MiddleRight, FontStyle.Bold, false);
+
+            // 220 x 165 Mirrored PiP Preview RawImage
+            var prevRt = SteelbondUiPrimitives.CreateRect("PipPreview", _shadowPipRect, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(220f, 165f));
+            _shadowPipPreviewImg = prevRt.gameObject.AddComponent<UnityEngine.UI.RawImage>();
+            _shadowPipPreviewImg.color = Color.white;
+            _shadowPipPreviewImg.raycastTarget = false;
+
+            // Live 3-zone motion bars overlaid along bottom of PiP preview
+            var zRow = SteelbondUiPrimitives.CreateRect("ZoneBars", prevRt, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 4f), new Vector2(-8f, 14f));
+            _shadowLeftBarFill = CreatePipZoneBar(zRow, "L", 0f, 0.32f, SteelbondUiTheme.AccentCyan, "TRÁI");
+            _shadowCenterBarFill = CreatePipZoneBar(zRow, "C", 0.34f, 0.66f, SteelbondUiTheme.StatusHealthy, "THỦ");
+            _shadowRightBarFill = CreatePipZoneBar(zRow, "R", 0.68f, 1f, SteelbondUiTheme.AccentAmber, "PHẢI");
+
+            var footRt = SteelbondUiPrimitives.CreateRect("Status", _shadowPipRect, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 4f), new Vector2(-16f, 22f));
+            _shadowPipStatusText = SteelbondUiPrimitives.CreateText("Txt", footRt, "Sẵn sàng phản chiếu", 11, SteelbondUiTheme.TextPrimary, TextAnchor.MiddleCenter, FontStyle.Bold, false);
+            _shadowPipStatusText.resizeTextForBestFit = true;
+            _shadowPipStatusText.resizeTextMinSize = 9;
+            _shadowPipStatusText.resizeTextMaxSize = 11;
+
+            _shadowPipRoot.SetActive(false);
+        }
+
+        private static UnityEngine.UI.Image CreatePipZoneBar(Transform parent, string name, float xMin, float xMax, Color col, string lbl)
+        {
+            var track = SteelbondUiPrimitives.CreatePanel($"Zone_{name}", parent, new Vector2(xMin, 0f), new Vector2(xMax, 1f), new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, new Color(0.02f, 0.03f, 0.05f, 0.78f), false, false);
+            var fill = CreateFillBar("Fill", track.rectTransform, col);
+            fill.rectTransform.anchorMax = new Vector2(0f, 1f);
+            SteelbondUiPrimitives.CreateText("Lbl", track.rectTransform, lbl, 9, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            return fill;
+        }
+
+        private void BuildCombatCalloutBanner()
+        {
+            _combatCalloutBg = SteelbondUiPrimitives.CreatePanel(
+                "Wave5CombatCalloutBanner", _canvasRoot,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -138f), new Vector2(720f, 48f),
+                new Color(0.05f, 0.25f, 0.36f, 0.94f), true, false);
+            _combatCalloutGroup = _combatCalloutBg.gameObject.AddComponent<CanvasGroup>();
+            _combatCalloutGroup.alpha = 0f;
+            _combatCalloutGroup.blocksRaycasts = false;
+
+            _combatCalloutText = SteelbondUiPrimitives.CreateText("CalloutTxt", _combatCalloutBg.rectTransform, "", 20, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            _combatCalloutText.resizeTextForBestFit = true;
+            _combatCalloutText.resizeTextMinSize = 14;
+            _combatCalloutText.resizeTextMaxSize = 21;
         }
 
         private void BuildRoundIntroBanner()

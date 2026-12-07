@@ -16,15 +16,16 @@ namespace Steelbond.Combat
     }
 
     /// <summary>
-    /// Wave 4 Real-Steel Procedural Boxing Animator:
-    /// - Full Two-Bone Analytic Arm IK (Shoulder -> Elbow -> Glove Knuckle Center) reading live bone lengths at init
-    /// - High-guard / low-guard / orthodox boxing glove targets cleanly 0.30-0.38m in front of sternum (zero chest clipping!)
-    /// - Decisive boxing/UFC/Real-Steel punch arcs with exponential snap ease-out to full extension (elbow >= 172 deg),
-    ///   35-45 deg hip/shoulder torque & rear-heel pivot on Cross, ~90 deg horizontal Hooks, knee-dip Uppercut,
-    ///   opposite glove ALWAYS returning to high guard, and snappy articulated Kicks
-    /// - Surface-clamped glove stop on physical contact (no penetration into opponent!)
-    /// - Arm-body self-collision + clinch collision with spring-damper bounce (k = 900, zeta = 0.35)
-    /// - Hangar Showcase Flex & Voice Studio live 3D Move Showcase + Knockdown/3-Stance Recovery + Replay pause
+    /// Wave 5 Full-Throttle Real-Steel Procedural Boxing Animator:
+    /// - Analytic Two-Bone Arm IK (Shoulder -> Elbow -> Glove Knuckle Center) with live bone lengths
+    /// - Analytic Two-Bone Leg IK (Hip -> Knee -> Foot) + Hard Y >= 0.000m Boot-Sole Floor Lock (zero floor clipping!)
+    /// - 1.5-Ton Motion-Capture Step-Slide Gait (4.5cm swing lift, RaiseFootstepPlanted stomps, Pelvis CoM suspension dip,
+    ///   Sugar Ray Leonard boxing head-weave & breathing rhythm)
+    /// - Multi-Ton Twin-Cities Shoulder-Pull Heavy Windups (deep rear-shoulder coil & hydraulic leg sink)
+    /// - Decisive full-extension Jab/Cross (>=174 deg), centered ~90 deg Hooks, knee-dip Uppercut, snappy Kicks
+    /// - Continuous per-frame glove & forearm surface pushout against BOTH own SelfCollisionCapsules (k=900, zeta=0.35 bounce)
+    ///   AND ALL opponent SelfCollisionCapsules + BodyPartHitbox armor colliders across EVERY phase (zero armor penetration!)
+    /// - Charlie-Atom Webcam Shadowing live pose overlay + Hangar Showcase Flex & Voice Studio live 3D Move Showcase
     /// </summary>
     [DisallowMultipleComponent]
     public class ProceduralBoxingAnimator : MonoBehaviour
@@ -53,6 +54,23 @@ namespace Steelbond.Combat
             public bool Valid;
         }
 
+        private struct LegChainRig
+        {
+            public Transform Hip;
+            public Transform Thigh;
+            public Transform Knee;
+            public Transform Shin;
+            public Transform Foot;
+            public float UpperLength;
+            public float LowerLength;
+            public float SoleHeightFromFootPivot;
+            public Vector3 RestFootRootLocal;
+            public Quaternion UpperRestToDown;
+            public Quaternion LowerRestToDown;
+            public Renderer[] BootRenderers;
+            public bool Valid;
+        }
+
         private struct ArmSpringState
         {
             public Vector3 OffsetChestLocal;
@@ -70,8 +88,8 @@ namespace Steelbond.Combat
 
         [Header("Procedural Tuning")]
         [SerializeField] private float blendSharpness = 18f;
-        [SerializeField] private float idleBobFrequency = 2.65f;
-        [SerializeField] private float strideFrequency = 6.2f;
+        [SerializeField] private float idleBobFrequency = 2.55f;
+        [SerializeField] private float strideFrequency = 5.4f;
         [SerializeField] private float southpawMirror = 1f; // +1 orthodox (left lead), -1 southpaw
 
         [Header("Arm-Body Self-Collision Spring-Damper (k=900, zeta=0.35)")]
@@ -84,15 +102,25 @@ namespace Steelbond.Combat
         private Vector3 _currentPelvisPosOffset;
         private bool _restPoseCaptured;
 
-        // Analytic Two-Bone Arm IK + Self-Collision caches
+        // Analytic Two-Bone Arm & Leg IK + Self/Opponent Collision Caches
         private ArmChainRig _leftArmChain;
         private ArmChainRig _rightArmChain;
+        private LegChainRig _leftLegChain;
+        private LegChainRig _rightLegChain;
         private ArmSpringState _leftArmSpring;
         private ArmSpringState _rightArmSpring;
         private SelfCollisionCapsule[] _ownCapsules = Array.Empty<SelfCollisionCapsule>();
         private SelfCollisionCapsule[] _opponentCapsules = Array.Empty<SelfCollisionCapsule>();
-        private float _lastSelfCollisionDepthMeters;
-        private int _selfCollisionBounceCount;
+        private BodyPartHitbox[] _opponentArmorHitboxes = Array.Empty<BodyPartHitbox>();
+
+        // 1.5-Ton Step-Slide Gait & CoM Hydraulic Suspension State
+        private float _gaitPhase;
+        private bool _leftFootWasAirborne;
+        private bool _rightFootWasAirborne;
+        private Vector3 _comOffset;
+        private Vector3 _comVelocity;
+        private Vector3 _prevLocalVelocity;
+        private float _footstepEventCooldown;
 
         // Live motion inputs driven by FighterController / MatchDirector
         private Vector3 _localMoveVelocity;
@@ -100,6 +128,12 @@ namespace Steelbond.Combat
         private GameMatchPhase _matchPhase = GameMatchPhase.HangarInspect;
         private bool _isProceduralPaused;
         private bool _isHitStopFrozen;
+
+        // Charlie-Atom Webcam Shadowing live pose overlay
+        private float _shadowOverrideTimer;
+        private float _shadowLeanX;
+        private float _shadowCrouch01;
+        private bool _shadowHighGuard;
 
         // Active Attack Arc state + Live Aim & Contact Clamp
         private AttackType _activeAttack;
@@ -114,12 +148,10 @@ namespace Steelbond.Combat
         private Vector3 _contactClampGloveWorld;
         private float _contactClampReleaseBlend = 1f;
 
-        // Directional Hit Flinch state
+        // Directional Hit Flinch, Heavy Counter-Breaker/Guard-Crush Stagger & OilSlick Stumble
         private BodyPartId _flinchPart = BodyPartId.TorsoCore;
         private float _flinchStrength;
         private float _flinchSideSign = 1f;
-
-        // OilSlick / Stumble state
         private float _stumbleStrength;
         private float _stumbleSideSign = 1f;
 
@@ -132,7 +164,7 @@ namespace Steelbond.Combat
         private float _knockdownSideRoll = 1f;
 
         // Hangar Shadowbox Showcase Flex & Voice Studio Move Showcase state (never modifies _restPoses!)
-        private const float HangarFlexTotalDuration = 2.55f;
+        private const float HangarFlexTotalDuration = 2.85f;
         private bool _isHangarFlexActive;
         private float _hangarFlexElapsed;
         private int _hangarFlexAudioCueStage;
@@ -145,11 +177,15 @@ namespace Steelbond.Combat
         private bool _showcaseSettlingOut;
         private bool _showcaseStepCueFired;
 
-        // Clocks
+        // Clocks & QA Telemetry
         private float _animTime;
-        private float _stridePhase;
         private float _glitchTimer;
         private float _glitchSign = 1f;
+        private float _lastSelfCollisionDepthMeters;
+        private float _lastOpponentArmorPushMeters;
+        private int _selfCollisionBounceCount;
+        private float _minStandingFootBoundsY = 0.004f;
+        private int _footstepsPlantedCount;
 
         public bool IsProceduralPaused => _isProceduralPaused;
         public bool IsKnockedDown => _isKnockedDown;
@@ -161,7 +197,10 @@ namespace Steelbond.Combat
         public float LeftElbowAngleDegrees => _leftArmSpring.LastElbowAngleDeg;
         public float RightElbowAngleDegrees => _rightArmSpring.LastElbowAngleDeg;
         public float LastSelfCollisionDepthMeters => _lastSelfCollisionDepthMeters;
+        public float LastOpponentArmorPushMeters => _lastOpponentArmorPushMeters;
         public int SelfCollisionBounceCount => _selfCollisionBounceCount;
+        public float MinStandingFootBoundsY => _minStandingFootBoundsY;
+        public int FootstepsPlantedCount => _footstepsPlantedCount;
         public float LeftArmTotalReach => _leftArmChain.Valid ? (_leftArmChain.UpperLength + _leftArmChain.LowerLength) : 0.90f;
         public float RightArmTotalReach => _rightArmChain.Valid ? (_rightArmChain.UpperLength + _rightArmChain.LowerLength) : 0.90f;
 
@@ -214,10 +253,15 @@ namespace Steelbond.Combat
             _opponentCapsules = opponentCapsules ?? Array.Empty<SelfCollisionCapsule>();
         }
 
+        public void SetOpponentArmorHitboxes(BodyPartHitbox[] opponentArmorHitboxes)
+        {
+            _opponentArmorHitboxes = opponentArmorHitboxes ?? Array.Empty<BodyPartHitbox>();
+        }
+
         /// <summary>
-        /// Captures the exact rest localPosition & localRotation of all 29 joints in RobotRigRefs,
-        /// measures live upper-arm and forearm bone lengths for analytic two-bone IK, and caches
-        /// SelfCollisionCapsules and glove StrikeVolumes.
+        /// Captures exact rest localPosition & localRotation of all 29 joints in RobotRigRefs,
+        /// measures live arm AND leg bone lengths + boot sole thickness for analytic two-bone IK,
+        /// and caches SelfCollisionCapsules and StrikeVolumes.
         /// </summary>
         public void CaptureRestPose()
         {
@@ -259,7 +303,7 @@ namespace Steelbond.Combat
 
             _restPoseCaptured = _restPoses.Count > 0;
             RefreshCollisionCaches();
-            MeasureArmChainsFromRestPose();
+            MeasureArmAndLegChainsFromRestPose();
         }
 
         public void RefreshCollisionCaches()
@@ -272,10 +316,12 @@ namespace Steelbond.Combat
             _ownCapsules = rigRefs.GetComponentsInChildren<SelfCollisionCapsule>(true);
         }
 
-        private void MeasureArmChainsFromRestPose()
+        private void MeasureArmAndLegChainsFromRestPose()
         {
             _leftArmChain = BuildArmChain(rigRefs.LeftShoulder, rigRefs.LeftUpperArm, rigRefs.LeftElbow, rigRefs.LeftForearm, rigRefs.LeftFist);
             _rightArmChain = BuildArmChain(rigRefs.RightShoulder, rigRefs.RightUpperArm, rigRefs.RightElbow, rigRefs.RightForearm, rigRefs.RightFist);
+            _leftLegChain = BuildLegChain(rigRefs.LeftHip, rigRefs.LeftThigh, rigRefs.LeftKnee, rigRefs.LeftShin, rigRefs.LeftFoot);
+            _rightLegChain = BuildLegChain(rigRefs.RightHip, rigRefs.RightThigh, rigRefs.RightKnee, rigRefs.RightShin, rigRefs.RightFoot);
         }
 
         private ArmChainRig BuildArmChain(Transform shoulder, Transform upperArm, Transform elbow, Transform forearm, Transform fist)
@@ -287,8 +333,8 @@ namespace Steelbond.Combat
                 Elbow = elbow,
                 Forearm = forearm,
                 Fist = fist,
-                GloveRadius = 0.135f,
-                GloveLocalCenter = new Vector3(0f, -0.11f, 0.01f),
+                GloveRadius = 0.125f,
+                GloveLocalCenter = new Vector3(0f, -0.12f, 0.012f),
                 UpperRestToDown = Quaternion.identity,
                 LowerRestToDown = Quaternion.identity,
                 Valid = false
@@ -296,7 +342,6 @@ namespace Steelbond.Combat
 
             if (shoulder == null || elbow == null || fist == null) return chain;
 
-            // Find glove StrikeVolume mounted on Fist (or child of Fist)
             StrikeVolume sv = fist.GetComponentInChildren<StrikeVolume>(true);
             if (sv != null && !sv.IsKick)
             {
@@ -305,7 +350,6 @@ namespace Steelbond.Combat
                 chain.GloveLocalCenter = fist.InverseTransformPoint(sv.WorldCenter);
             }
 
-            // Measure live bone lengths from exact joint rest transforms
             Vector3 upperLocal = shoulder.InverseTransformPoint(elbow.position);
             float l1 = upperLocal.magnitude;
 
@@ -323,10 +367,61 @@ namespace Steelbond.Combat
             return chain;
         }
 
-        /// <summary>
-        /// Pauses all procedural joint overrides cleanly so IReplaySystem can scrub recorded
-        /// 29-joint poses during Slow-Mo Knockdown Replay without fighting this component.
-        /// </summary>
+        private LegChainRig BuildLegChain(Transform hip, Transform thigh, Transform knee, Transform shin, Transform foot)
+        {
+            var chain = new LegChainRig
+            {
+                Hip = hip,
+                Thigh = thigh,
+                Knee = knee,
+                Shin = shin,
+                Foot = foot,
+                SoleHeightFromFootPivot = 0.088f,
+                UpperRestToDown = Quaternion.identity,
+                LowerRestToDown = Quaternion.identity,
+                BootRenderers = Array.Empty<Renderer>(),
+                Valid = false
+            };
+
+            if (hip == null || knee == null || foot == null) return chain;
+
+            Vector3 upperLocal = hip.InverseTransformPoint(knee.position);
+            float l1 = upperLocal.magnitude;
+            Vector3 lowerLocal = knee.InverseTransformPoint(foot.position);
+            float l2 = lowerLocal.magnitude;
+
+            if (l1 < 0.05f || l2 < 0.05f) return chain;
+
+            // Measure exact vertical sole thickness from Foot pivot down to lowest boot mesh vertex at rest!
+            Renderer[] footRenderers = foot.GetComponentsInChildren<Renderer>(true);
+            chain.BootRenderers = footRenderers;
+
+            float footPivotWorldY = foot.position.y;
+            float lowestY = footPivotWorldY - 0.075f;
+            bool foundRenderer = false;
+            for (int i = 0; i < footRenderers.Length; i++)
+            {
+                if (footRenderers[i] == null || !footRenderers[i].enabled) continue;
+                float minY = footRenderers[i].bounds.min.y;
+                if (!foundRenderer || minY < lowestY)
+                {
+                    lowestY = minY;
+                    foundRenderer = true;
+                }
+            }
+
+            float measuredSoleThickness = foundRenderer ? Mathf.Max(0.045f, footPivotWorldY - lowestY) : 0.078f;
+            // Add crisp 5mm clearance margin so boot sole NEVER dips below Y = 0.000m on any frame
+            chain.SoleHeightFromFootPivot = measuredSoleThickness + 0.005f;
+            chain.RestFootRootLocal = transform.InverseTransformPoint(foot.position);
+            chain.UpperLength = l1;
+            chain.LowerLength = l2;
+            chain.UpperRestToDown = Quaternion.FromToRotation(upperLocal.normalized, Vector3.down);
+            chain.LowerRestToDown = Quaternion.FromToRotation(lowerLocal.normalized, Vector3.down);
+            chain.Valid = true;
+            return chain;
+        }
+
         public void PauseProceduralOverrides(bool paused)
         {
             _isProceduralPaused = paused;
@@ -357,6 +452,17 @@ namespace Steelbond.Combat
         public void SetGuardState(GuardState guard)
         {
             _guardState = guard;
+        }
+
+        /// <summary>
+        /// Drives live Charlie-Atom Webcam Shadowing upper-body lean, crouch & guard smoothly in Hangar & Fight.
+        /// </summary>
+        public void SetShadowPoseOverride(float leanX, float crouch01, bool highGuard)
+        {
+            _shadowLeanX = Mathf.Clamp(leanX, -1f, 1f);
+            _shadowCrouch01 = Mathf.Clamp01(crouch01);
+            _shadowHighGuard = highGuard;
+            _shadowOverrideTimer = 0.35f;
         }
 
         public void SetPunchAimTarget(Vector3? targetWorldPos)
@@ -391,10 +497,6 @@ namespace Steelbond.Combat
             ClearContactClamp();
         }
 
-        /// <summary>
-        /// Locks the punching glove IK target strictly onto the swept contact surface so the glove
-        /// stops cleanly at the opponent's armor/face with zero penetration during Hit-Hold, then recoils.
-        /// </summary>
         public void LockArmToContactPoint(bool isLeftArm, Vector3 stoppedGloveCenterWorld)
         {
             _hasContactClamp = true;
@@ -409,20 +511,12 @@ namespace Steelbond.Combat
             _contactClampReleaseBlend = 0f;
         }
 
-        /// <summary>
-        /// QA / Verification helper: briefly pushes an arm inward toward the torso capsule so
-        /// the spring-damper arm-body self-collision bounce can be demonstrated and verified on demand.
-        /// </summary>
         public void TriggerTestSelfCollisionImpulse(bool leftArm = true)
         {
             if (leftArm) _leftArmSpring.TestInwardPushTimer = 0.14f;
             else _rightArmSpring.TestInwardPushTimer = 0.14f;
         }
 
-        /// <summary>
-        /// Plays a crisp 1-2 heavyweight shadowbox combo (Left Jab -> Right Cross -> athletic guard bob & settle)
-        /// right inside the Hangar without modifying captured rest poses.
-        /// </summary>
         public void TriggerHangarShowcaseFlex()
         {
             if (_isKnockedDown || _isProceduralPaused) return;
@@ -441,11 +535,6 @@ namespace Steelbond.Combat
             StopShowcaseAction();
         }
 
-        /// <summary>
-        /// Live 3D Move Showcase for Hangar / Voice Command Studio: immediately snaps to boxing guard
-        /// and performs the exact punch, kick, movement step, guard/slip, or multi-step custom combo
-        /// with piston articulation, servo audio, and strike spark feedback without touching _restPoses.
-        /// </summary>
         public void PlayShowcaseAction(VoiceActionBinding binding)
         {
             if (binding == null || _isKnockedDown || _isProceduralPaused) return;
@@ -514,6 +603,14 @@ namespace Steelbond.Combat
             _flinchSideSign = sideSign >= 0f ? 1f : -1f;
         }
 
+        public void TriggerHeavyStagger(float intensity01, BodyPartId hitPart, float sideSign = 1f)
+        {
+            TriggerHitReaction(hitPart, Mathf.Clamp01(intensity01), sideSign);
+            TriggerStumble(Mathf.Clamp01(intensity01), sideSign);
+            // Heavy mechanical chassis shock into Pelvis CoM suspension
+            _comVelocity += new Vector3(sideSign * 0.65f, -0.55f, -0.90f);
+        }
+
         public void TriggerStumble(float intensity01, float sideSign = 1f)
         {
             _stumbleStrength = Mathf.Clamp01(Mathf.Max(_stumbleStrength, intensity01));
@@ -565,7 +662,16 @@ namespace Steelbond.Combat
             _stumbleStrength = 0f;
             _guardState = GuardState.None;
             _localMoveVelocity = Vector3.zero;
+            _prevLocalVelocity = Vector3.zero;
             _currentPelvisPosOffset = Vector3.zero;
+            _comOffset = Vector3.zero;
+            _comVelocity = Vector3.zero;
+            _leftFootWasAirborne = false;
+            _rightFootWasAirborne = false;
+            _shadowOverrideTimer = 0f;
+            _shadowLeanX = 0f;
+            _shadowCrouch01 = 0f;
+            _shadowHighGuard = false;
             _isHitStopFrozen = false;
             _isProceduralPaused = false;
             _isHangarFlexActive = false;
@@ -586,11 +692,11 @@ namespace Steelbond.Combat
                 _currentEulerOffsets[kv.Key] = Vector3.zero;
             }
 
-            MeasureArmChainsFromRestPose();
+            MeasureArmAndLegChainsFromRestPose();
         }
 
         // ------------------------------------------------------------------
-        // Main Procedural LateUpdate (Core/Legs FK -> Two-Bone Arm IK -> Self-Collision Bounce)
+        // Main Procedural LateUpdate (Core FK -> Two-Bone Leg IK + Ground Lock -> Two-Bone Arm IK + All-Phase Surface Pushout)
         // ------------------------------------------------------------------
 
         private void LateUpdate()
@@ -602,16 +708,29 @@ namespace Steelbond.Combat
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
-            if (_isHitStopFrozen)
-            {
-                return;
-            }
+            if (_isHitStopFrozen) return;
 
             _animTime += dt;
+            if (_footstepEventCooldown > 0f) _footstepEventCooldown -= dt;
+
+            // Decay shadow override smoothly if no fresh webcam frame arrives
+            if (_shadowOverrideTimer > 0f)
+            {
+                _shadowOverrideTimer -= dt;
+                if (_shadowOverrideTimer <= 0f)
+                {
+                    _shadowHighGuard = false;
+                }
+            }
+            else
+            {
+                _shadowLeanX = Mathf.MoveTowards(_shadowLeanX, 0f, dt * 4f);
+                _shadowCrouch01 = Mathf.MoveTowards(_shadowCrouch01, 0f, dt * 4f);
+            }
 
             // Decay transient reactions
-            _flinchStrength = Mathf.Max(0f, _flinchStrength - dt * 3.8f);
-            _stumbleStrength = Mathf.Max(0f, _stumbleStrength - dt * 2.2f);
+            _flinchStrength = Mathf.Max(0f, _flinchStrength - dt * 3.4f);
+            _stumbleStrength = Mathf.Max(0f, _stumbleStrength - dt * 2.1f);
             _recoveryStumbleDip = Mathf.Max(0f, _recoveryStumbleDip - dt * 3.0f);
 
             // Limb damage glitch tick
@@ -622,7 +741,9 @@ namespace Steelbond.Combat
                 _glitchSign = -_glitchSign;
             }
 
-            // Target torso / head / leg Euler deltas (and FK arm deltas ONLY used during Knockdown)
+            // Integrate 1.5-ton Pelvis CoM Hydraulic Suspension spring-damper (absorbs footsteps & sudden direction changes!)
+            StepCenterOfMassSuspension(dt);
+
             Vector3 targetPelvisPos = Vector3.zero;
             Vector3 pelvisRot = Vector3.zero;
             Vector3 spineRot = Vector3.zero;
@@ -633,11 +754,11 @@ namespace Steelbond.Combat
             Vector3 lShoulderFk = Vector3.zero, lUpperArmFk = Vector3.zero, lElbowFk = Vector3.zero;
             Vector3 rShoulderFk = Vector3.zero, rUpperArmFk = Vector3.zero, rElbowFk = Vector3.zero;
 
-            Vector3 lHipRot = Vector3.zero, lThighRot = Vector3.zero, lKneeRot = Vector3.zero, lShinRot = Vector3.zero, lFootRot = Vector3.zero;
-            Vector3 rHipRot = Vector3.zero, rThighRot = Vector3.zero, rKneeRot = Vector3.zero, rShinRot = Vector3.zero, rFootRot = Vector3.zero;
+            Vector3 lHipFk = Vector3.zero, lThighFk = Vector3.zero, lKneeFk = Vector3.zero, lShinFk = Vector3.zero, lFootFk = Vector3.zero;
+            Vector3 rHipFk = Vector3.zero, rThighFk = Vector3.zero, rKneeFk = Vector3.zero, rShinFk = Vector3.zero, rFootFk = Vector3.zero;
 
-            // Active arm IK mode parameters (set cleanly by Hangar, Flex, Showcase, or Combat!)
             bool useTwoBoneArmIK = !_isKnockedDown && _leftArmChain.Valid && _rightArmChain.Valid;
+            bool useTwoBoneLegIK = !_isKnockedDown && _leftLegChain.Valid && _rightLegChain.Valid;
             bool isHangarOpenPose = false;
             float hangarToBoxingBlend = 1f;
             GuardState effectiveGuard = _guardState;
@@ -653,7 +774,7 @@ namespace Steelbond.Combat
                     ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
                     ref lShoulderFk, ref lUpperArmFk, ref lElbowFk,
                     ref rShoulderFk, ref rUpperArmFk, ref rElbowFk,
-                    ref lHipRot, ref lKneeRot, ref rHipRot, ref rKneeRot);
+                    ref lHipFk, ref lKneeFk, ref rHipFk, ref rKneeFk);
             }
             else if (_matchPhase == GameMatchPhase.HangarInspect || _matchPhase == GameMatchPhase.PitStopRepair)
             {
@@ -663,8 +784,8 @@ namespace Steelbond.Combat
                     EvaluateVoiceShowcaseCoreAndLegs(
                         dt,
                         ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref neckRot, ref headRot,
-                        ref lHipRot, ref lThighRot, ref lKneeRot, ref lFootRot,
-                        ref rHipRot, ref rThighRot, ref rKneeRot, ref rFootRot,
+                        ref lHipFk, ref lThighFk, ref lKneeFk, ref lFootFk,
+                        ref rHipFk, ref rThighFk, ref rKneeFk, ref rFootFk,
                         out effectiveGuard, out effectiveAttack, out effectiveAttackPhase, out effectiveAttackProgress01,
                         out hangarToBoxingBlend);
                 }
@@ -674,57 +795,74 @@ namespace Steelbond.Combat
                     EvaluateHangarFlexCoreAndLegs(
                         dt,
                         ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref neckRot, ref headRot,
-                        ref lHipRot, ref lThighRot, ref lKneeRot, ref lFootRot,
-                        ref rHipRot, ref rThighRot, ref rKneeRot, ref rFootRot,
+                        ref lHipFk, ref lThighFk, ref lKneeFk, ref lFootFk,
+                        ref rHipFk, ref rThighFk, ref rKneeFk, ref rFootFk,
                         out effectiveAttack, out effectiveAttackPhase, out effectiveAttackProgress01,
                         out hangarToBoxingBlend);
                     effectiveGuard = GuardState.None;
                 }
                 else
                 {
-                    isHangarOpenPose = true;
-                    hangarToBoxingBlend = 0f;
+                    isHangarOpenPose = _shadowOverrideTimer <= 0f;
+                    hangarToBoxingBlend = _shadowOverrideTimer > 0f ? 1f : 0f;
                     effectiveAttackPhase = AttackMotionPhase.None;
-                    effectiveGuard = GuardState.None;
+                    effectiveGuard = _shadowHighGuard ? GuardState.HighGuard : GuardState.None;
                     EvaluateHangarShowcaseCoreAndLegs(
                         ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
-                        ref lHipRot, ref lKneeRot, ref lFootRot,
-                        ref rHipRot, ref rKneeRot, ref rFootRot);
+                        ref lHipFk, ref lKneeFk, ref lFootFk,
+                        ref rHipFk, ref rKneeFk, ref rFootFk);
                 }
             }
             else
             {
-                // Live Combat: Core, Spine, Head & Legs
+                // Live Combat: Core, Spine, Head & Kick FK
                 EvaluateBoxingStanceCoreAndLegs(
                     dt,
                     ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref neckRot, ref headRot,
-                    ref lHipRot, ref lThighRot, ref lKneeRot, ref lFootRot,
-                    ref rHipRot, ref rThighRot, ref rKneeRot, ref rFootRot);
+                    ref lHipFk, ref lThighFk, ref lKneeFk, ref lFootFk,
+                    ref rHipFk, ref rThighFk, ref rKneeFk, ref rFootFk);
 
                 ApplyGuardCoreAndLegOffsets(
                     _guardState,
                     ref targetPelvisPos, ref spineRot, ref chestRot, ref headRot,
-                    ref lHipRot, ref lKneeRot, ref rHipRot, ref rKneeRot);
+                    ref lHipFk, ref lKneeFk, ref rHipFk, ref rKneeFk);
 
                 if (_attackPhase != AttackMotionPhase.None)
                 {
                     ApplyAttackCoreAndLegOffsets(
                         _activeAttack, _attackPhase, _attackPhaseProgress01,
                         ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
-                        ref lHipRot, ref lKneeRot, ref lFootRot,
-                        ref rHipRot, ref rKneeRot, ref rFootRot);
+                        ref lHipFk, ref lKneeFk, ref lFootFk,
+                        ref rHipFk, ref rKneeFk, ref rFootFk);
                 }
 
                 ApplyFlinchAndStumbleCoreOffsets(
                     ref targetPelvisPos, ref spineRot, ref chestRot, ref headRot,
-                    ref lHipRot, ref rHipRot);
+                    ref lHipFk, ref rHipFk);
 
                 ApplyLimbDamageCoreAndLegDegradation(
                     ref targetPelvisPos, ref spineRot, ref chestRot, ref headRot,
-                    ref lHipRot, ref lKneeRot, ref rHipRot, ref rKneeRot);
+                    ref lHipFk, ref lKneeFk, ref rHipFk, ref rKneeFk);
             }
 
-            // Apply Pelvis, Spine, ChestCore, Neck, Head & Legs FIRST so Shoulder world positions are 100% up-to-date for Arm IK!
+            // Apply live Charlie-Atom Shadowing Mode torso weave & crouch cleanly!
+            if (!_isKnockedDown && (_shadowOverrideTimer > 0f || Mathf.Abs(_shadowLeanX) > 0.01f || _shadowCrouch01 > 0.01f))
+            {
+                targetPelvisPos += new Vector3(_shadowLeanX * 0.18f, -_shadowCrouch01 * 0.16f, 0f);
+                spineRot += new Vector3(_shadowCrouch01 * 14f, -_shadowLeanX * 12f, -_shadowLeanX * 22f);
+                chestRot += new Vector3(_shadowCrouch01 * 6f, -_shadowLeanX * 6f, -_shadowLeanX * 10f);
+                headRot += new Vector3(-_shadowCrouch01 * 8f, _shadowLeanX * 14f, _shadowLeanX * 14f);
+                if (_shadowHighGuard) effectiveGuard = GuardState.HighGuard;
+            }
+
+            // Add 1.5-ton CoM hydraulic suspension dip & inertia lag (never drops Pelvis too low for Leg IK!)
+            if (!_isKnockedDown)
+            {
+                targetPelvisPos += _comOffset;
+                targetPelvisPos.y = Mathf.Clamp(targetPelvisPos.y, -0.24f, 0.10f);
+            }
+
+            // 1. Apply Pelvis, Spine, ChestCore, Neck, Head FIRST!
             bool fastSnap = effectiveAttackPhase == AttackMotionPhase.Active || effectiveAttackPhase == AttackMotionPhase.HitHold;
             float coreSharpness = fastSnap ? blendSharpness * 2.15f : (_flinchStrength > 0.25f ? blendSharpness * 1.55f : blendSharpness);
             float tCore = 1f - Mathf.Exp(-coreSharpness * dt);
@@ -741,22 +879,40 @@ namespace Steelbond.Combat
             ApplyJointRotation(rigRefs.Neck, neckRot, tCore);
             ApplyJointRotation(rigRefs.Head, headRot, tCore);
 
-            ApplyJointRotation(rigRefs.LeftHip, lHipRot, tCore);
-            ApplyJointRotation(rigRefs.LeftThigh, lThighRot, tCore);
-            ApplyJointRotation(rigRefs.LeftKnee, lKneeRot, tCore);
-            ApplyJointRotation(rigRefs.LeftShin, lShinRot, tCore);
-            ApplyJointRotation(rigRefs.LeftFoot, lFootRot, tCore);
+            // 2. Solve Legs: Analytic Two-Bone Leg IK + 1.5-Ton Step-Slide Gait + Hard Y >= 0.000m Floor Lock!
+            bool isRightLegKicking = effectiveAttackPhase != AttackMotionPhase.None && IsKickAttack(effectiveAttack);
+            if (useTwoBoneLegIK)
+            {
+                SolveBothLegsWithGroundLockedIK(
+                    dt,
+                    isHangarOpenPose,
+                    hangarToBoxingBlend,
+                    effectiveAttack,
+                    effectiveAttackPhase,
+                    effectiveAttackProgress01,
+                    isRightLegKicking,
+                    rHipFk, rThighFk, rKneeFk, rShinFk, rFootFk,
+                    tCore);
+            }
+            else
+            {
+                ApplyJointRotation(rigRefs.LeftHip, lHipFk, tCore);
+                ApplyJointRotation(rigRefs.LeftThigh, lThighFk, tCore);
+                ApplyJointRotation(rigRefs.LeftKnee, lKneeFk, tCore);
+                ApplyJointRotation(rigRefs.LeftShin, lShinFk, tCore);
+                ApplyJointRotation(rigRefs.LeftFoot, lFootFk, tCore);
 
-            ApplyJointRotation(rigRefs.RightHip, rHipRot, tCore);
-            ApplyJointRotation(rigRefs.RightThigh, rThighRot, tCore);
-            ApplyJointRotation(rigRefs.RightKnee, rKneeRot, tCore);
-            ApplyJointRotation(rigRefs.RightShin, rShinRot, tCore);
-            ApplyJointRotation(rigRefs.RightFoot, rFootRot, tCore);
+                ApplyJointRotation(rigRefs.RightHip, rHipFk, tCore);
+                ApplyJointRotation(rigRefs.RightThigh, rThighFk, tCore);
+                ApplyJointRotation(rigRefs.RightKnee, rKneeFk, tCore);
+                ApplyJointRotation(rigRefs.RightShin, rShinFk, tCore);
+                ApplyJointRotation(rigRefs.RightFoot, rFootFk, tCore);
+            }
 
-            // Solve Arms: Analytic Two-Bone Arm IK + Spring-Damper Self-Collision Bounce (or FK during Knockdown)
+            // 3. Solve Arms: Analytic Two-Bone Arm IK + Spring-Damper Self-Collision + ALL-Phase Opponent Armor Pushout!
             if (useTwoBoneArmIK)
             {
-                SolveBothArmsWithIKAndBounce(
+                SolveBothArmsWithIKAndCollision(
                     dt,
                     isHangarOpenPose,
                     hangarToBoxingBlend,
@@ -791,10 +947,293 @@ namespace Steelbond.Combat
         }
 
         // ------------------------------------------------------------------
-        // Two-Bone Analytic Arm IK + Decisive Punch Kinematics + Self-Collision Bounce
+        // Analytic Two-Bone Leg IK + 1.5-Ton Step-Slide Gait + Hard Y >= 0.000m Floor Lock
         // ------------------------------------------------------------------
 
-        private void SolveBothArmsWithIKAndBounce(
+        private void StepCenterOfMassSuspension(float dt)
+        {
+            // Lateral/forward inertial drag when starting/stopping a 1.5-ton chassis!
+            Vector3 accelInput = (_localMoveVelocity - _prevLocalVelocity) / Mathf.Max(dt, 0.004f);
+            _prevLocalVelocity = _localMoveVelocity;
+
+            Vector3 inertiaForce = Vector3.ClampMagnitude(new Vector3(-accelInput.x * 0.014f, 0f, -accelInput.z * 0.014f), 0.14f);
+
+            const float kCom = 190f;
+            const float cCom = 18.5f;
+            float rem = Mathf.Min(dt, 0.05f);
+            while (rem > 1e-5f)
+            {
+                float step = Mathf.Min(rem, 0.005f);
+                Vector3 acc = -kCom * _comOffset - cCom * _comVelocity + inertiaForce * 14f;
+                _comVelocity += acc * step;
+                _comOffset += _comVelocity * step;
+                rem -= step;
+            }
+
+            _comOffset.x = Mathf.Clamp(_comOffset.x, -0.06f, 0.06f);
+            _comOffset.y = Mathf.Clamp(_comOffset.y, -0.045f, 0.03f);
+            _comOffset.z = Mathf.Clamp(_comOffset.z, -0.06f, 0.06f);
+        }
+
+        private void SolveBothLegsWithGroundLockedIK(
+            float dt,
+            bool isHangarOpenPose,
+            float hangarToBoxingBlend,
+            AttackType attack,
+            AttackMotionPhase attackPhase,
+            float attackProgress01,
+            bool isRightLegKicking,
+            Vector3 rHipFk, Vector3 rThighFk, Vector3 rKneeFk, Vector3 rShinFk, Vector3 rFootFk,
+            float tCore)
+        {
+            float rootY = transform.position.y;
+            float m = southpawMirror;
+
+            // Advance 1.5-ton alternating step-slide gait cycle when moving
+            Vector2 horizVel = new Vector2(_localMoveVelocity.x, _localMoveVelocity.z);
+            float moveSpeed = horizVel.magnitude;
+            float move01 = Mathf.Clamp01(moveSpeed / 2.6f);
+
+            if (move01 > 0.05f)
+            {
+                _gaitPhase = (_gaitPhase + dt * strideFrequency * Mathf.Lerp(0.75f, 1.35f, move01)) % (Mathf.PI * 2f);
+            }
+            else
+            {
+                // Smoothly settle phase to planted double-support
+                _gaitPhase = Mathf.MoveTowards(_gaitPhase, 0f, dt * 6f);
+            }
+
+            // Compute stance foot positions in fighter root space (orthodox/southpaw athletic boxing base!)
+            Vector3 hLeftBase = new Vector3(_leftLegChain.RestFootRootLocal.x - 0.04f, _leftLegChain.SoleHeightFromFootPivot, 0.08f);
+            Vector3 hRightBase = new Vector3(_rightLegChain.RestFootRootLocal.x + 0.04f, _rightLegChain.SoleHeightFromFootPivot, -0.06f);
+
+            Vector3 bLeftBase = new Vector3(_leftLegChain.RestFootRootLocal.x - 0.05f, _leftLegChain.SoleHeightFromFootPivot, 0.17f * m);
+            Vector3 bRightBase = new Vector3(_rightLegChain.RestFootRootLocal.x + 0.06f, _rightLegChain.SoleHeightFromFootPivot, -0.15f * m);
+
+            Vector3 leftFootLocal = Vector3.Lerp(hLeftBase, bLeftBase, hangarToBoxingBlend);
+            Vector3 rightFootLocal = Vector3.Lerp(hRightBase, bRightBase, hangarToBoxingBlend);
+
+            // Alternating step-slide gait: Left swings on [0..PI], Right swings on [PI..2*PI]
+            float leftLift = 0f;
+            float rightLift = 0f;
+            bool leftAirborne = false;
+            bool rightAirborne = false;
+
+            if (move01 > 0.06f && !isRightLegKicking)
+            {
+                Vector3 strideDir = new Vector3(_localMoveVelocity.x, 0f, _localMoveVelocity.z).normalized;
+                float strideLen = 0.24f * move01;
+
+                if (_gaitPhase < Mathf.PI)
+                {
+                    float sub = _gaitPhase / Mathf.PI; // 0..1 Left stepping
+                    leftLift = Mathf.Sin(sub * Mathf.PI) * 0.045f * move01; // 4.5cm heavy boot arc!
+                    leftFootLocal += strideDir * Mathf.Lerp(-strideLen * 0.45f, strideLen * 0.55f, Mathf.SmoothStep(0f, 1f, sub));
+                    rightFootLocal += strideDir * Mathf.Lerp(strideLen * 0.35f, -strideLen * 0.35f, sub);
+                    leftAirborne = leftLift > 0.012f;
+                }
+                else
+                {
+                    float sub = (_gaitPhase - Mathf.PI) / Mathf.PI; // 0..1 Right stepping
+                    rightLift = Mathf.Sin(sub * Mathf.PI) * 0.045f * move01;
+                    rightFootLocal += strideDir * Mathf.Lerp(-strideLen * 0.45f, strideLen * 0.55f, Mathf.SmoothStep(0f, 1f, sub));
+                    leftFootLocal += strideDir * Mathf.Lerp(strideLen * 0.35f, -strideLen * 0.35f, sub);
+                    rightAirborne = rightLift > 0.012f;
+                }
+            }
+
+            // Detect 1.5-ton heavy boot touchdown -> fire RaiseFootstepPlanted + 1.8cm Pelvis hydraulic compression dip!
+            if (_leftFootWasAirborne && !leftAirborne)
+            {
+                OnBootStompPlanted(transform.TransformPoint(leftFootLocal), Mathf.Clamp01(0.55f + move01 * 0.45f));
+            }
+            if (_rightFootWasAirborne && !rightAirborne)
+            {
+                OnBootStompPlanted(transform.TransformPoint(rightFootLocal), Mathf.Clamp01(0.55f + move01 * 0.45f));
+            }
+            _leftFootWasAirborne = leftAirborne;
+            _rightFootWasAirborne = rightAirborne;
+
+            // Rear-foot pivot yaw on RightCross / RightHook / OverdriveHaymaker (lifting heel UP slightly so toe stays >= Y=0!)
+            float rightFootPivotYaw = 14f * m;
+            float leftFootPivotYaw = -8f * m;
+            if (attackPhase == AttackMotionPhase.Active || attackPhase == AttackMotionPhase.HitHold)
+            {
+                float pivotAmt = attackPhase == AttackMotionPhase.HitHold ? 1f : ExponentialSnapEaseOut(attackProgress01, 7f);
+                if (attack == AttackType.RightCross || attack == AttackType.RightHook || attack == AttackType.OverdriveHaymaker)
+                {
+                    rightFootPivotYaw -= 34f * pivotAmt;
+                    rightLift = Mathf.Max(rightLift, 0.025f * pivotAmt); // Heel rises UP cleanly, zero floor clip!
+                }
+                else if (attack == AttackType.LeftHook || attack == AttackType.LeftJab)
+                {
+                    leftFootPivotYaw += 18f * pivotAmt;
+                }
+            }
+
+            // HARD FLOOR CLAMP on foot IK targets: strictly Y >= rootY + SoleHeight!
+            Vector3 leftTargetWorld = transform.TransformPoint(new Vector3(leftFootLocal.x, _leftLegChain.SoleHeightFromFootPivot + leftLift, leftFootLocal.z));
+            leftTargetWorld.y = Mathf.Max(rootY + _leftLegChain.SoleHeightFromFootPivot, leftTargetWorld.y);
+
+            Vector3 rightTargetWorld = transform.TransformPoint(new Vector3(rightFootLocal.x, _rightLegChain.SoleHeightFromFootPivot + rightLift, rightFootLocal.z));
+            rightTargetWorld.y = Mathf.Max(rootY + _rightLegChain.SoleHeightFromFootPivot, rightTargetWorld.y);
+
+            // Knee pole hints cleanly IN FRONT (+Z) and slightly outward (±X) so knees always bend anatomically forward!
+            Vector3 leftKneePoleWorld = transform.TransformPoint(new Vector3(leftFootLocal.x - 0.14f, 0.62f, leftFootLocal.z + 0.65f));
+            Vector3 rightKneePoleWorld = transform.TransformPoint(new Vector3(rightFootLocal.x + 0.14f, 0.62f, rightFootLocal.z + 0.65f));
+
+            // Solve Left Leg IK (always planted/stepping with hard floor lock)
+            SolveTwoBoneLegIK(ref _leftLegChain, leftTargetWorld, leftKneePoleWorld, leftFootPivotYaw, leftLift <= 0.008f);
+
+            // Solve Right Leg (FK during Kicks, Two-Bone Ground-Locked IK during all punches/guard/walk/crouch!)
+            if (isRightLegKicking)
+            {
+                ApplyJointRotation(rigRefs.RightHip, rHipFk, tCore);
+                ApplyJointRotation(rigRefs.RightThigh, rThighFk, tCore);
+                ApplyJointRotation(rigRefs.RightKnee, rKneeFk, tCore);
+                ApplyJointRotation(rigRefs.RightShin, rShinFk, tCore);
+                ApplyJointRotation(rigRefs.RightFoot, rFootFk, tCore);
+            }
+            else
+            {
+                SolveTwoBoneLegIK(ref _rightLegChain, rightTargetWorld, rightKneePoleWorld, rightFootPivotYaw, rightLift <= 0.008f);
+            }
+
+            // FINAL MILLIMETER HARD-FLOOR GUARDRAIL: verify actual world Renderer.bounds.min.y across standing boots!
+            EnforceHardZeroFloorClamp(rootY, isRightLegKicking, leftTargetWorld, leftKneePoleWorld, leftFootPivotYaw, rightTargetWorld, rightKneePoleWorld, rightFootPivotYaw);
+        }
+
+        private void SolveTwoBoneLegIK(
+            ref LegChainRig leg,
+            Vector3 footTargetWorld,
+            Vector3 kneePoleWorld,
+            float footYawDeg,
+            bool lockFootFlatToFloor)
+        {
+            if (!leg.Valid) return;
+
+            if (leg.Thigh != null && _restPoses.TryGetValue(leg.Thigh, out var tRest))
+                leg.Thigh.localRotation = tRest.LocalRotation;
+            if (leg.Shin != null && _restPoses.TryGetValue(leg.Shin, out var sRest))
+                leg.Shin.localRotation = sRest.LocalRotation;
+
+            Vector3 hipPos = leg.Hip.position;
+            float l1 = leg.UpperLength;
+            float l2 = leg.LowerLength;
+
+            Vector3 toFoot = footTargetWorld - hipPos;
+            float rawDist = toFoot.magnitude;
+            float minDist = Mathf.Abs(l1 - l2) + 0.14f;
+            float maxDist = (l1 + l2) * 0.996f;
+            float dist = Mathf.Clamp(rawDist, minDist, maxDist);
+
+            Vector3 dirToFoot = rawDist > 1e-5f ? (toFoot / rawDist) : Vector3.down;
+            Vector3 clampedFoot = hipPos + dirToFoot * dist;
+
+            // Bend direction projects Knee Pole perpendicular to hip->foot (points FORWARD +Z!)
+            Vector3 toPole = kneePoleWorld - hipPos;
+            Vector3 bendDir = toPole - dirToFoot * Vector3.Dot(toPole, dirToFoot);
+            if (bendDir.sqrMagnitude < 1e-5f) bendDir = transform.forward;
+            bendDir.Normalize();
+
+            float cosHip = Mathf.Clamp((l1 * l1 + dist * dist - l2 * l2) / (2f * l1 * dist), -1f, 1f);
+            float sinHip = Mathf.Sqrt(Mathf.Max(0f, 1f - cosHip * cosHip));
+
+            Vector3 thighDir = (dirToFoot * cosHip + bendDir * sinHip).normalized;
+            Vector3 kneeWorld = hipPos + thighDir * l1;
+            Vector3 shinDir = (clampedFoot - kneeWorld).normalized;
+
+            // Mirror of elbow: Cross(bendDir, dirToFoot) gives local +X hinge axis!
+            Vector3 hingeAxis = Vector3.Cross(bendDir, dirToFoot);
+            if (hingeAxis.sqrMagnitude < 1e-6f) hingeAxis = transform.right;
+            hingeAxis.Normalize();
+
+            Vector3 thighFwd = Vector3.Cross(thighDir, hingeAxis);
+            if (thighFwd.sqrMagnitude < 1e-6f) thighFwd = transform.forward;
+            leg.Hip.rotation = Quaternion.LookRotation(thighFwd.normalized, -thighDir) * leg.UpperRestToDown;
+
+            Vector3 shinFwd = Vector3.Cross(shinDir, hingeAxis);
+            if (shinFwd.sqrMagnitude < 1e-6f) shinFwd = thighFwd;
+            leg.Knee.rotation = Quaternion.LookRotation(shinFwd.normalized, -shinDir) * leg.LowerRestToDown;
+
+            // Lock planted boot flat & level against Y = 0 steel ring deck so toes/heels NEVER poke into floor!
+            if (leg.Foot != null)
+            {
+                Vector3 flatHeading = Quaternion.AngleAxis(footYawDeg, Vector3.up) * transform.forward;
+                flatHeading.y = 0f;
+                if (flatHeading.sqrMagnitude < 1e-5f) flatHeading = Vector3.forward;
+                Quaternion levelRot = Quaternion.LookRotation(flatHeading.normalized, Vector3.up);
+                leg.Foot.rotation = lockFootFlatToFloor ? levelRot : Quaternion.Slerp(leg.Foot.rotation, levelRot, 0.85f);
+            }
+        }
+
+        private void EnforceHardZeroFloorClamp(
+            float rootY,
+            bool isRightLegKicking,
+            Vector3 leftTargetWorld, Vector3 leftPoleWorld, float leftYaw,
+            Vector3 rightTargetWorld, Vector3 rightPoleWorld, float rightYaw)
+        {
+            float lowestY = float.MaxValue;
+
+            if (_leftLegChain.BootRenderers != null)
+            {
+                for (int i = 0; i < _leftLegChain.BootRenderers.Length; i++)
+                {
+                    var r = _leftLegChain.BootRenderers[i];
+                    if (r != null && r.enabled && r.bounds.min.y < lowestY)
+                        lowestY = r.bounds.min.y;
+                }
+            }
+
+            if (!isRightLegKicking && _rightLegChain.BootRenderers != null)
+            {
+                for (int i = 0; i < _rightLegChain.BootRenderers.Length; i++)
+                {
+                    var r = _rightLegChain.BootRenderers[i];
+                    if (r != null && r.enabled && r.bounds.min.y < lowestY)
+                        lowestY = r.bounds.min.y;
+                }
+            }
+
+            if (lowestY < float.MaxValue)
+            {
+                // If any boot geometry dips even 0.5mm below Y = rootY + 0.002m, lift Pelvis & re-solve immediately!
+                if (lowestY < rootY + 0.002f && rigRefs.Pelvis != null)
+                {
+                    float liftNeeded = (rootY + 0.003f) - lowestY;
+                    rigRefs.Pelvis.position += Vector3.up * liftNeeded;
+                    leftTargetWorld.y += liftNeeded;
+                    SolveTwoBoneLegIK(ref _leftLegChain, leftTargetWorld, leftPoleWorld, leftYaw, true);
+                    if (!isRightLegKicking)
+                    {
+                        rightTargetWorld.y += liftNeeded;
+                        SolveTwoBoneLegIK(ref _rightLegChain, rightTargetWorld, rightPoleWorld, rightYaw, true);
+                    }
+                    lowestY = rootY + 0.003f;
+                }
+                _minStandingFootBoundsY = lowestY;
+            }
+        }
+
+        private void OnBootStompPlanted(Vector3 footWorldPos, float heaviness01)
+        {
+            if (_footstepEventCooldown > 0f) return;
+            _footstepEventCooldown = 0.14f;
+            _footstepsPlantedCount++;
+
+            // 1.5-ton hydraulic compression dip into Pelvis CoM suspension (-1.8cm peak!)
+            _comVelocity.y -= 0.42f * Mathf.Lerp(0.65f, 1.15f, heaviness01);
+
+            int fIdx = rigRefs != null ? rigRefs.FighterIndex : 0;
+            CombatEvents.RaiseFootstepPlanted(fIdx, new Vector3(footWorldPos.x, transform.position.y, footWorldPos.z), heaviness01);
+        }
+
+        // ------------------------------------------------------------------
+        // Two-Bone Analytic Arm IK + Twin-Cities Windups + ALL-Phase Surface Pushout
+        // ------------------------------------------------------------------
+
+        private void SolveBothArmsWithIKAndCollision(
             float dt,
             bool isHangarOpenPose,
             float hangarToBoxingBlend,
@@ -808,23 +1247,20 @@ namespace Steelbond.Combat
             float bob = Mathf.Sin(_animTime * idleBobFrequency);
             float weave = Mathf.Cos(_animTime * idleBobFrequency * 0.5f);
 
-            // 1. Compute base Guard glove & elbow-pole targets strictly in ChestCore local space
-            // (0.31-0.37m in front of sternum at cheekbone height; elbows cleanly outside ribs — ZERO torso clipping!)
             float reachScale = Mathf.Clamp(RightArmTotalReach / 0.94f, 0.85f, 1.22f);
 
-            // Hangar open athletic stance (keeps chest unobstructed while keeping elbows neatly beside flanks!)
+            // Hangar open athletic stance (unobstructed chest, elbows neatly tucked outside ribs)
             Vector3 hLeftHand = new Vector3(-0.34f, 0.02f + bob * 0.012f, 0.28f) * reachScale;
             Vector3 hLeftPole = new Vector3(-0.56f, -0.34f, -0.06f) * reachScale;
             Vector3 hRightHand = new Vector3(0.34f, 0.04f - bob * 0.012f, 0.26f) * reachScale;
             Vector3 hRightPole = new Vector3(0.56f, -0.34f, -0.08f) * reachScale;
 
-            // Real-Steel Orthodox Boxing Guard (Image 2: fists up by cheekbones, 0.34-0.37m forward, elbows tucked beside ribs!)
+            // Real-Steel Orthodox Boxing Guard (fists up by cheekbones 0.34-0.37m forward, elbows beside ribs!)
             Vector3 gLeftHand = new Vector3(-0.18f + weave * 0.02f, 0.16f + bob * 0.02f, 0.37f) * reachScale;
             Vector3 gLeftPole = new Vector3(-0.46f, -0.30f, 0.08f) * reachScale;
             Vector3 gRightHand = new Vector3(0.17f + weave * 0.02f, 0.18f - bob * 0.02f, 0.32f) * reachScale;
             Vector3 gRightPole = new Vector3(0.46f, -0.32f, 0.05f) * reachScale;
 
-            // Adjust guard by active GuardState
             switch (guard)
             {
                 case GuardState.HighGuard:
@@ -849,7 +1285,6 @@ namespace Steelbond.Combat
                     break;
             }
 
-            // Damaged arm posture droop (only when not actively punching with that arm)
             if (limbDamage != null && limbDamage.Vitals != null && !isHangarOpenPose && !isShowcaseMode)
             {
                 float lDmg = limbDamage.Vitals.LeftArm.Damage01;
@@ -866,7 +1301,6 @@ namespace Steelbond.Combat
                 }
             }
 
-            // Hit-flinch & stumble guard jolt
             if (_flinchStrength > 0.01f)
             {
                 float f = _flinchStrength * _flinchStrength;
@@ -882,7 +1316,6 @@ namespace Steelbond.Combat
             float leftPronationDeg = -18f;
             float rightPronationDeg = 18f;
 
-            // 2. Override punching arm with decisive full-extension IK arc; non-punching arm ALWAYS returns cleanly to high guard!
             bool leftIsPunching = false;
             bool rightIsPunching = false;
             bool hasDirectWorldTargetLeft = false;
@@ -906,11 +1339,10 @@ namespace Steelbond.Combat
                     out hasDirectWorldTargetRight, out directWorldHandRight, out directWorldPoleRight);
             }
 
-            // 3. Test-mode inward impulse (for automated self-collision bounce verification!)
             if (_leftArmSpring.TestInwardPushTimer > 0f)
             {
                 _leftArmSpring.TestInwardPushTimer -= dt;
-                desiredLeftHandLocal = new Vector3(0.02f, 0.04f, 0.04f); // Drives straight into sternum capsule to trigger real bounce!
+                desiredLeftHandLocal = new Vector3(0.02f, 0.04f, 0.04f);
                 hasDirectWorldTargetLeft = false;
             }
             if (_rightArmSpring.TestInwardPushTimer > 0f)
@@ -920,7 +1352,6 @@ namespace Steelbond.Combat
                 hasDirectWorldTargetRight = false;
             }
 
-            // 4. Smoothly blend guard targets; bypass low-pass smoothing lag on active/apex punches so straight punches snap cleanly to >=175 deg!
             bool leftInstantStrike = leftIsPunching &&
                 (attackPhase == AttackMotionPhase.Active || attackPhase == AttackMotionPhase.HitHold ||
                  (attackPhase == AttackMotionPhase.Recoil && attackProgress01 < 0.25f));
@@ -962,7 +1393,7 @@ namespace Steelbond.Combat
                 rightHandWorld = BlendAndConvertTarget(chest, ref _rightArmSpring, targetR, poleR, rightInstantStrike ? 120f : 24f, dt, out rightPoleWorld);
             }
 
-            // 5. Apply Contact Surface Clamp if glove stopped on opponent's surface during Hit-Hold / early Recoil!
+            // Apply Contact Surface Clamp when glove hits opponent during Hit-Hold / early Recoil
             if (_hasContactClamp)
             {
                 if (attackPhase == AttackMotionPhase.Recoil)
@@ -982,36 +1413,30 @@ namespace Steelbond.Combat
                 if (_hasContactClamp)
                 {
                     if (_contactClampIsLeftArm)
-                    {
                         leftHandWorld = Vector3.Lerp(leftHandWorld, _contactClampGloveWorld, _contactClampReleaseBlend);
-                    }
                     else
-                    {
                         rightHandWorld = Vector3.Lerp(rightHandWorld, _contactClampGloveWorld, _contactClampReleaseBlend);
-                    }
                 }
             }
 
-            // 6. Step spring-damper bounce (k = 900, zeta = 0.35), solve Two-Bone Analytic IK,
-            //    test glove + forearm + elbow spheres against own capsules (+ opponent capsules in clinch),
-            //    and push out + re-solve immediately on penetration so ZERO clipping ever renders!
-            SolveSingleArmWithSelfCollision(
+            // Solve both arms + continuous self-collision bounce + ALL-PHASE opponent armor pushout!
+            SolveSingleArmWithCollisionPushout(
                 chest,
                 ref _leftArmChain,
                 ref _leftArmSpring,
                 isLeft: true,
-                isActiveStriker: leftIsPunching && (attackPhase == AttackMotionPhase.Active || attackPhase == AttackMotionPhase.HitHold),
+                isActiveStrikeSwing: leftIsPunching && attackPhase == AttackMotionPhase.Active,
                 targetGloveWorld: leftHandWorld,
                 poleWorld: leftPoleWorld,
                 pronationDeg: leftPronationDeg,
                 dt: dt);
 
-            SolveSingleArmWithSelfCollision(
+            SolveSingleArmWithCollisionPushout(
                 chest,
                 ref _rightArmChain,
                 ref _rightArmSpring,
                 isLeft: false,
-                isActiveStriker: rightIsPunching && (attackPhase == AttackMotionPhase.Active || attackPhase == AttackMotionPhase.HitHold),
+                isActiveStrikeSwing: rightIsPunching && attackPhase == AttackMotionPhase.Active,
                 targetGloveWorld: rightHandWorld,
                 poleWorld: rightPoleWorld,
                 pronationDeg: rightPronationDeg,
@@ -1040,35 +1465,38 @@ namespace Steelbond.Combat
             directWorldHandRight = Vector3.zero;
             directWorldPoleRight = Vector3.zero;
 
-            // Exponential snap ease-out curve for decisive boxing/UFC/Real-Steel punches!
             float windup = 0f;
             float snap = 0f;
+            // Subtle high-pressure hydraulic hitch tremor during late Twin-Cities heavy windup!
+            float heavyTremor = 0f;
+
             switch (phase)
             {
                 case AttackMotionPhase.Telegraph:
                     windup = Mathf.SmoothStep(0f, 1f, progress01);
+                    if (progress01 > 0.62f && IsHeavyWindupAttack(attack))
+                    {
+                        heavyTremor = Mathf.Sin(_animTime * 55f) * 0.012f * (progress01 - 0.62f);
+                    }
                     break;
                 case AttackMotionPhase.Active:
-                    snap = ExponentialSnapEaseOut(progress01, 9.5f);
+                    snap = ExponentialSnapEaseOut(progress01, 9.2f);
                     windup = 1f - snap;
                     break;
                 case AttackMotionPhase.HitHold:
                     snap = 1f;
                     break;
                 case AttackMotionPhase.Recoil:
-                    // Brief crisp apex hold on first ~10% of Recoil before fast elastic snap-back to guard
                     float recoilT = Mathf.Clamp01((progress01 - 0.08f) / 0.92f);
                     snap = 1f - Mathf.SmoothStep(0f, 1f, recoilT);
                     break;
             }
 
-            // Tight protective guard pose for the NON-punching glove (ALWAYS returns to cheekbone guard during a punch!)
             Vector3 tightLeftGuardHand = new Vector3(-0.15f, 0.20f, 0.34f) * reachScale;
             Vector3 tightLeftGuardPole = new Vector3(-0.38f, -0.26f, 0.14f) * reachScale;
             Vector3 tightRightGuardHand = new Vector3(0.15f, 0.20f, 0.33f) * reachScale;
             Vector3 tightRightGuardPole = new Vector3(0.38f, -0.26f, 0.14f) * reachScale;
 
-            // Fighter-facing horizontal basis anchored at ChestCore so hooks & straight punches stay aimed at opponent!
             Vector3 chestPos = chest.position;
             Vector3 fFwd = transform.forward;
             Vector3 fRight = transform.right;
@@ -1082,7 +1510,7 @@ namespace Steelbond.Combat
                     rightHandLocal = tightRightGuardHand;
                     rightPoleLocal = tightRightGuardPole;
 
-                    Vector3 chamberWorld = chest.TransformPoint(new Vector3(-0.20f, 0.17f, 0.28f) * reachScale);
+                    Vector3 chamberWorld = chest.TransformPoint(new Vector3(-0.22f, 0.17f, 0.26f) * reachScale);
                     Vector3 apexWorld = ComputeStraightPunchApexWorld(_leftArmChain, isShowcaseMode, BodyPartId.Head, 1.04f);
                     Vector3 guardPoleWorld = chest.TransformPoint(leftPoleLocal);
                     Vector3 snapPoleWorld = chestPos + (-fRight * 0.50f - fUp * 0.22f + fFwd * 0.28f) * reachScale;
@@ -1102,7 +1530,7 @@ namespace Steelbond.Combat
                     leftHandLocal = tightLeftGuardHand;
                     leftPoleLocal = tightLeftGuardPole;
 
-                    Vector3 chamberWorld = chest.TransformPoint(new Vector3(0.24f, 0.16f, 0.24f) * reachScale);
+                    Vector3 chamberWorld = chest.TransformPoint(new Vector3(0.28f, 0.16f, 0.20f) * reachScale);
                     Vector3 apexWorld = ComputeStraightPunchApexWorld(_rightArmChain, isShowcaseMode, BodyPartId.Head, 1.04f);
                     Vector3 guardPoleWorld = chest.TransformPoint(rightPoleLocal);
                     Vector3 snapPoleWorld = chestPos + (fRight * 0.52f - fUp * 0.20f + fFwd * 0.26f) * reachScale;
@@ -1122,17 +1550,14 @@ namespace Steelbond.Combat
                     rightHandLocal = tightRightGuardHand;
                     rightPoleLocal = tightRightGuardPole;
 
-                    // Compute horizontal ~90 deg Tyson hook arc strictly in Fighter-Root frame (never overshooting behind shoulder!)
                     float d90 = Mathf.Sqrt(_leftArmChain.UpperLength * _leftArmChain.UpperLength +
                                            _leftArmChain.LowerLength * _leftArmChain.LowerLength) * 1.01f;
                     Vector3 shoulderW = _leftArmChain.Shoulder.position;
 
-                    Vector3 chamberWorld = chestPos + (-fRight * 0.52f + fUp * 0.16f + fFwd * 0.26f) * reachScale;
+                    Vector3 chamberWorld = chestPos + (-fRight * 0.54f + fUp * 0.16f + fFwd * 0.24f) * reachScale;
                     Vector3 rawApex = chestPos + (fRight * 0.08f + fUp * 0.18f + fFwd * 0.56f) * reachScale;
-                    // Pull apex smoothly onto the exact 90-degree Law-of-Cosines radius around the shoulder!
                     Vector3 toApex = rawApex - shoulderW;
                     Vector3 apexWorld = shoulderW + (toApex.sqrMagnitude > 1e-5f ? toApex.normalized : fFwd) * d90;
-                    // Keep apex strictly in front of chest (local Z in +0.44..+0.58m, X around +0.14m)
                     Vector3 midArcWorld = chestPos + (-fRight * 0.26f + fUp * 0.18f + fFwd * 0.62f) * reachScale;
                     Vector3 hookPoleWorld = chestPos + (-fRight * 0.82f + fUp * 0.15f + fFwd * 0.22f) * reachScale;
 
@@ -1153,6 +1578,7 @@ namespace Steelbond.Combat
 
                 case AttackType.RightHook:
                 {
+                    // Twin-Cities deep rear-shoulder pull-back coil -> thunderous ~90 deg Right Hook!
                     rightIsPunching = true;
                     leftHandLocal = tightLeftGuardHand;
                     leftPoleLocal = tightLeftGuardPole;
@@ -1161,12 +1587,12 @@ namespace Steelbond.Combat
                                            _rightArmChain.LowerLength * _rightArmChain.LowerLength) * 1.01f;
                     Vector3 shoulderW = _rightArmChain.Shoulder.position;
 
-                    Vector3 chamberWorld = chestPos + (fRight * 0.52f + fUp * 0.16f + fFwd * 0.26f) * reachScale;
+                    Vector3 chamberWorld = chestPos + (fRight * (0.66f + heavyTremor) + fUp * 0.14f - fFwd * 0.06f) * reachScale;
                     Vector3 rawApex = chestPos + (-fRight * 0.08f + fUp * 0.18f + fFwd * 0.56f) * reachScale;
                     Vector3 toApex = rawApex - shoulderW;
                     Vector3 apexWorld = shoulderW + (toApex.sqrMagnitude > 1e-5f ? toApex.normalized : fFwd) * d90;
-                    Vector3 midArcWorld = chestPos + (fRight * 0.26f + fUp * 0.18f + fFwd * 0.62f) * reachScale;
-                    Vector3 hookPoleWorld = chestPos + (fRight * 0.82f + fUp * 0.15f + fFwd * 0.22f) * reachScale;
+                    Vector3 midArcWorld = chestPos + (fRight * 0.30f + fUp * 0.18f + fFwd * 0.62f) * reachScale;
+                    Vector3 hookPoleWorld = chestPos + (fRight * 0.84f + fUp * 0.14f + fFwd * 0.18f) * reachScale;
 
                     hasDirectWorldRight = true;
                     if (phase == AttackMotionPhase.Telegraph)
@@ -1185,14 +1611,15 @@ namespace Steelbond.Combat
 
                 case AttackType.Uppercut:
                 {
+                    // Twin-Cities deep shoulder-hitch drop -> devastating vertical piston launch!
                     rightIsPunching = true;
                     leftHandLocal = tightLeftGuardHand;
                     leftPoleLocal = tightLeftGuardPole;
 
-                    Vector3 chamberWorld = chestPos + (fRight * 0.30f - fUp * 0.26f + fFwd * 0.32f) * reachScale;
+                    Vector3 chamberWorld = chestPos + (fRight * (0.40f + heavyTremor) - fUp * 0.34f + fFwd * 0.16f) * reachScale;
                     Vector3 midArcWorld = chestPos + (fRight * 0.14f - fUp * 0.04f + fFwd * 0.56f) * reachScale;
                     Vector3 apexWorld = chestPos + (fRight * 0.02f + fUp * 0.34f + fFwd * 0.60f) * reachScale;
-                    Vector3 upperPoleWorld = chestPos + (fRight * 0.22f - fUp * 0.58f + fFwd * 0.24f) * reachScale;
+                    Vector3 upperPoleWorld = chestPos + (fRight * 0.24f - fUp * 0.60f + fFwd * 0.20f) * reachScale;
 
                     hasDirectWorldRight = true;
                     if (phase == AttackMotionPhase.Telegraph)
@@ -1211,14 +1638,15 @@ namespace Steelbond.Combat
 
                 case AttackType.BodyRip:
                 {
+                    // Twin-Cities deep low-shoulder pull-back -> brutal levered torso rip!
                     leftIsPunching = true;
                     rightHandLocal = tightRightGuardHand;
                     rightPoleLocal = tightRightGuardPole;
 
-                    Vector3 chamberWorld = chestPos + (-fRight * 0.44f - fUp * 0.18f + fFwd * 0.26f) * reachScale;
+                    Vector3 chamberWorld = chestPos + (-fRight * (0.56f + heavyTremor) - fUp * 0.22f + fFwd * 0.10f) * reachScale;
                     Vector3 midArcWorld = chestPos + (-fRight * 0.30f - fUp * 0.12f + fFwd * 0.54f) * reachScale;
                     Vector3 apexWorld = chestPos + (fRight * 0.06f - fUp * 0.04f + fFwd * 0.60f) * reachScale;
-                    Vector3 bodyPoleWorld = chestPos + (-fRight * 0.56f - fUp * 0.34f + fFwd * 0.18f) * reachScale;
+                    Vector3 bodyPoleWorld = chestPos + (-fRight * 0.60f - fUp * 0.36f + fFwd * 0.14f) * reachScale;
 
                     hasDirectWorldLeft = true;
                     if (phase == AttackMotionPhase.Telegraph)
@@ -1237,14 +1665,15 @@ namespace Steelbond.Combat
 
                 case AttackType.OverdriveHaymaker:
                 {
+                    // Full 480ms Twin-Cities colossal rear-shoulder hitch -> catastrophic full-extension smash!
                     rightIsPunching = true;
                     leftHandLocal = tightLeftGuardHand;
                     leftPoleLocal = tightLeftGuardPole;
 
-                    Vector3 chamberWorld = chestPos + (fRight * 0.64f + fUp * 0.10f + fFwd * 0.06f) * reachScale;
+                    Vector3 chamberWorld = chestPos + (fRight * (0.76f + heavyTremor) + fUp * 0.08f - fFwd * 0.18f) * reachScale;
                     Vector3 apexWorld = ComputeStraightPunchApexWorld(_rightArmChain, isShowcaseMode, BodyPartId.Head, 1.05f);
-                    Vector3 midArcWorld = Vector3.Lerp(chamberWorld, apexWorld, 0.50f) + (fRight * 0.24f + fUp * 0.04f + fFwd * 0.16f) * reachScale;
-                    Vector3 hayPoleWorld = chestPos + (fRight * 0.72f + fUp * 0.04f + fFwd * 0.22f) * reachScale;
+                    Vector3 midArcWorld = Vector3.Lerp(chamberWorld, apexWorld, 0.50f) + (fRight * 0.26f + fUp * 0.04f + fFwd * 0.18f) * reachScale;
+                    Vector3 hayPoleWorld = chestPos + (fRight * 0.78f + fUp * 0.04f + fFwd * 0.16f) * reachScale;
 
                     hasDirectWorldRight = true;
                     if (phase == AttackMotionPhase.Telegraph)
@@ -1254,7 +1683,7 @@ namespace Steelbond.Combat
                     }
                     else
                     {
-                        float odSnap = phase == AttackMotionPhase.Active ? ExponentialSnapEaseOut(progress01, 11.0f) : snap;
+                        float odSnap = phase == AttackMotionPhase.Active ? ExponentialSnapEaseOut(progress01, 10.5f) : snap;
                         directWorldHandRight = EvaluateQuadraticBezier(chamberWorld, midArcWorld, apexWorld, odSnap);
                         directWorldPoleRight = Vector3.Lerp(chest.TransformPoint(rightPoleLocal), hayPoleWorld, odSnap);
                     }
@@ -1262,7 +1691,6 @@ namespace Steelbond.Combat
                     break;
                 }
 
-                // Kicks: keep arms in tight martial guard / counterbalance via IK (ZERO torso clipping!)
                 case AttackType.LowLegKick:
                 case AttackType.RoundhouseKick:
                     leftHandLocal = tightLeftGuardHand;
@@ -1349,12 +1777,21 @@ namespace Steelbond.Combat
             return chest.TransformPoint(state.HandTargetChestLocal);
         }
 
-        private void SolveSingleArmWithSelfCollision(
+        /// <summary>
+        /// Wave 5 Zero-Clipping Post-IK Arm Solver:
+        /// 1. Steps spring-damper self-collision ODE (k=900, zeta=0.35)
+        /// 2. Solves Two-Bone Analytic Arm IK
+        /// 3. Tests glove + forearm + elbow spheres against OWN SelfCollisionCapsules (spring-damper bounce)
+        /// 4. Tests glove + forearm spheres against ALL OPPONENT SelfCollisionCapsules AND BodyPartHitbox
+        ///    torso/head/shoulder colliders across EVERY phase (Active, HitHold, Recoil, Idle, Guard),
+        ///    clamping flush at surfacePoint + normal * gloveRadius so NO glove ever sinks inside opponent armor!
+        /// </summary>
+        private void SolveSingleArmWithCollisionPushout(
             Transform chest,
             ref ArmChainRig arm,
             ref ArmSpringState spring,
             bool isLeft,
-            bool isActiveStriker,
+            bool isActiveStrikeSwing,
             Vector3 targetGloveWorld,
             Vector3 poleWorld,
             float pronationDeg,
@@ -1362,7 +1799,7 @@ namespace Steelbond.Combat
         {
             if (!arm.Valid) return;
 
-            // 1. Sub-step spring-damper bounce ODE (k = 900, zeta = 0.35 -> omega = 30, c = 21)
+            // 1. Sub-step spring-damper bounce ODE (k = 900, zeta = 0.35)
             float k = Mathf.Max(50f, selfCollisionSpringK);
             float omega = Mathf.Sqrt(k);
             float c = 2f * Mathf.Clamp(selfCollisionDampingZeta, 0.1f, 1.0f) * omega;
@@ -1377,13 +1814,11 @@ namespace Steelbond.Combat
                 rem -= step;
             }
 
-            // Clamp bounce excursion safely to realistic mechanical clearance
             if (spring.OffsetChestLocal.sqrMagnitude > 0.25f * 0.25f)
             {
                 spring.OffsetChestLocal = spring.OffsetChestLocal.normalized * 0.25f;
             }
 
-            // Apply spring bounce offset to hand target
             Vector3 springWorldOffset = chest.TransformVector(spring.OffsetChestLocal);
             Vector3 solvedTargetWorld = targetGloveWorld + springWorldOffset;
             Vector3 solvedPoleWorld = poleWorld + springWorldOffset * 0.65f;
@@ -1391,52 +1826,69 @@ namespace Steelbond.Combat
             // 2. First pass Two-Bone Analytic IK solve
             SolveTwoBoneArmIK(ref arm, solvedTargetWorld, solvedPoleWorld, pronationDeg, out float elbowAngleDeg);
 
-            // 3. Test glove StrikeVolume sphere + forearm midpoint sphere + elbow sphere against own capsules
-            //    (and opponent capsules when not actively striking, for realistic clinch range!)
-            bool testOpponentClinch = !isActiveStriker && _matchPhase == GameMatchPhase.Fighting && _opponentCapsules.Length > 0;
-            float maxDepth = EvaluateArmCapsulePenetration(
-                ref arm,
-                testOpponentClinch,
-                out Vector3 handPushWorld,
-                out Vector3 elbowPushWorld);
+            // 3. Test OWN SelfCollisionCapsules (arm-body self-collision + bounce!)
+            float ownDepth = EvaluateOwnCapsulePenetration(ref arm, out Vector3 ownHandPush, out Vector3 ownElbowPush);
 
-            if (maxDepth > 0.001f)
+            // 4. Test OPPONENT armor colliders across EVERY phase!
+            //    - During Active strike swing: test exact _opponentArmorHitboxes at 0.94*R with 1.00x push so glove
+            //      NEVER sinks inside opponent armor while remaining inside 1.00*R for 120Hz SphereCast hit contact!
+            //    - During HitHold/Recoil/Idle/Guard/Telegraph (and non-striking arm): test BOTH _opponentCapsules AND
+            //      _opponentArmorHitboxes at 1.03*R with 1.02x push for strict zero armor penetration in clinch & recoil!
+            float oppDepth = 0f;
+            Vector3 oppHandPush = Vector3.zero;
+            Vector3 oppElbowPush = Vector3.zero;
+            if (_matchPhase == GameMatchPhase.Fighting)
             {
-                _lastSelfCollisionDepthMeters = maxDepth;
+                float radiusScale = isActiveStrikeSwing ? 0.94f : 1.03f;
+                bool includeOpponentCapsules = !isActiveStrikeSwing;
+                oppDepth = EvaluateOpponentArmorPenetration(ref arm, radiusScale, includeOpponentCapsules, out oppHandPush, out oppElbowPush);
+            }
 
-                // Push IK targets strictly outside the penetrating capsule and re-solve immediately (ZERO clipping!)
-                Vector3 correctedHandWorld = solvedTargetWorld + handPushWorld * 1.06f;
-                Vector3 correctedPoleWorld = solvedPoleWorld + elbowPushWorld * 1.45f;
+            Vector3 scaledOwnHand = ownHandPush * 1.04f;
+            Vector3 scaledOppHand = oppHandPush * (isActiveStrikeSwing ? 1.00f : 1.02f);
+            Vector3 totalHandPush = AccumulatePush(scaledOwnHand, scaledOppHand);
+            Vector3 totalElbowPush = AccumulatePush(ownElbowPush * 1.35f, oppElbowPush * (isActiveStrikeSwing ? 1.00f : 1.25f));
+
+            if (ownDepth > 0.001f || oppDepth > 0.001f)
+            {
+                if (ownDepth > 0.001f) _lastSelfCollisionDepthMeters = ownDepth;
+                if (oppDepth > 0.001f) _lastOpponentArmorPushMeters = oppDepth;
+
+                Vector3 correctedHandWorld = solvedTargetWorld + totalHandPush;
+                Vector3 correctedPoleWorld = solvedPoleWorld + totalElbowPush;
                 SolveTwoBoneArmIK(ref arm, correctedHandWorld, correctedPoleWorld, pronationDeg, out elbowAngleDeg);
 
-                // Inject lively spring-damper rebound impulse so the arm visibly bounces off the torso!
-                Vector3 pushLocal = chest.InverseTransformVector(handPushWorld);
-                spring.OffsetChestLocal += pushLocal;
-                Vector3 pushDirLocal = pushLocal.sqrMagnitude > 1e-6f
-                    ? pushLocal.normalized
-                    : new Vector3(isLeft ? -0.5f : 0.5f, 0f, 0.866f);
-
-                // Only inject bounce velocity if arm isn't already rebounding fast along that normal
-                float outwardVel = Vector3.Dot(spring.VelocityChestLocal, pushDirLocal);
-                float desiredBounceSpeed = Mathf.Clamp(0.95f + maxDepth * 24f, 0.95f, 3.2f);
-                if (outwardVel < desiredBounceSpeed)
+                // Inject lively spring-damper rebound velocity for own-torso self-collision (and gentle non-striker clinch bounce)
+                if (ownDepth > 0.001f || (!isActiveStrikeSwing && oppDepth > 0.003f))
                 {
-                    spring.VelocityChestLocal += pushDirLocal * (desiredBounceSpeed - outwardVel);
-                    _selfCollisionBounceCount++;
+                    Vector3 bouncePushWorld = ownDepth > 0.001f ? ownHandPush : oppHandPush * 0.55f;
+                    Vector3 pushLocal = chest.InverseTransformVector(bouncePushWorld);
+                    spring.OffsetChestLocal += pushLocal;
+                    Vector3 pushDirLocal = pushLocal.sqrMagnitude > 1e-6f
+                        ? pushLocal.normalized
+                        : new Vector3(isLeft ? -0.5f : 0.5f, 0f, 0.866f);
+
+                    float outwardVel = Vector3.Dot(spring.VelocityChestLocal, pushDirLocal);
+                    float maxD = Mathf.Max(ownDepth, oppDepth);
+                    float desiredBounceSpeed = Mathf.Clamp(0.95f + maxD * 24f, 0.95f, 3.2f);
+                    if (outwardVel < desiredBounceSpeed)
+                    {
+                        spring.VelocityChestLocal += pushDirLocal * (desiredBounceSpeed - outwardVel);
+                        if (ownDepth > 0.001f) _selfCollisionBounceCount++;
+                    }
                 }
             }
 
             spring.LastElbowAngleDeg = elbowAngleDeg;
         }
 
-        private float EvaluateArmCapsulePenetration(
+        private float EvaluateOwnCapsulePenetration(
             ref ArmChainRig arm,
-            bool includeOpponentCapsules,
-            out Vector3 totalHandPushWorld,
-            out Vector3 totalElbowPushWorld)
+            out Vector3 handPushWorld,
+            out Vector3 elbowPushWorld)
         {
-            totalHandPushWorld = Vector3.zero;
-            totalElbowPushWorld = Vector3.zero;
+            handPushWorld = Vector3.zero;
+            elbowPushWorld = Vector3.zero;
             float maxDepth = 0f;
 
             Vector3 gloveCenter = arm.GloveVolume != null
@@ -1450,15 +1902,109 @@ namespace Steelbond.Combat
             float elbowRadius = Mathf.Clamp(gloveRadius * 0.58f, 0.060f, 0.095f);
 
             TestCapsuleSet(_ownCapsules, gloveCenter, gloveRadius, forearmMid, forearmRadius, elbowPos, elbowRadius,
-                ref maxDepth, ref totalHandPushWorld, ref totalElbowPushWorld);
+                ref maxDepth, ref handPushWorld, ref elbowPushWorld);
 
-            if (includeOpponentCapsules)
+            return maxDepth;
+        }
+
+        private float EvaluateOpponentArmorPenetration(
+            ref ArmChainRig arm,
+            float radiusScale,
+            bool includeOpponentCapsules,
+            out Vector3 handPushWorld,
+            out Vector3 elbowPushWorld)
+        {
+            handPushWorld = Vector3.zero;
+            elbowPushWorld = Vector3.zero;
+            float maxDepth = 0f;
+
+            Vector3 gloveCenter = arm.GloveVolume != null
+                ? arm.GloveVolume.WorldCenter
+                : arm.Fist.TransformPoint(arm.GloveLocalCenter);
+            float gloveRadius = (arm.GloveVolume != null ? arm.GloveVolume.WorldRadius : arm.GloveRadius) * radiusScale;
+
+            Vector3 elbowPos = arm.Elbow.position;
+            Vector3 forearmMid = Vector3.Lerp(elbowPos, gloveCenter, 0.52f);
+            float forearmRadius = Mathf.Clamp(gloveRadius * 0.62f, 0.062f, 0.100f);
+            float elbowRadius = Mathf.Clamp(gloveRadius * 0.55f, 0.058f, 0.092f);
+
+            // 1. Test against opponent analytic SelfCollisionCapsules (Chest, Abdomen, Pelvis, Neck, Head)
+            if (includeOpponentCapsules && _opponentCapsules != null && _opponentCapsules.Length > 0)
             {
                 TestCapsuleSet(_opponentCapsules, gloveCenter, gloveRadius, forearmMid, forearmRadius, elbowPos, elbowRadius,
-                    ref maxDepth, ref totalHandPushWorld, ref totalElbowPushWorld);
+                    ref maxDepth, ref handPushWorld, ref elbowPushWorld);
+            }
+
+            // 2. Test glove & forearm spheres against opponent BodyPartHitbox torso/head/shoulder colliders directly!
+            if (_opponentArmorHitboxes != null && _opponentArmorHitboxes.Length > 0)
+            {
+                Vector3 fallbackOutDir = -transform.forward;
+                for (int i = 0; i < _opponentArmorHitboxes.Length; i++)
+                {
+                    BodyPartHitbox hb = _opponentArmorHitboxes[i];
+                    if (hb == null || !hb.isActiveAndEnabled || hb.HitCollider == null || !hb.HitCollider.enabled) continue;
+
+                    // Test glove sphere against collider surface
+                    float gDepth = TestSphereVsColliderSurface(hb.HitCollider, gloveCenter, gloveRadius, fallbackOutDir, out Vector3 gPush);
+                    if (gDepth > 0f)
+                    {
+                        if (gDepth > maxDepth) maxDepth = gDepth;
+                        handPushWorld = AccumulatePush(handPushWorld, gPush);
+                    }
+
+                    // Test forearm midpoint sphere against collider surface
+                    float fDepth = TestSphereVsColliderSurface(hb.HitCollider, forearmMid, forearmRadius, fallbackOutDir, out Vector3 fPush);
+                    if (fDepth > 0f)
+                    {
+                        if (fDepth > maxDepth) maxDepth = fDepth;
+                        handPushWorld = AccumulatePush(handPushWorld, fPush * 0.80f);
+                        elbowPushWorld = AccumulatePush(elbowPushWorld, fPush * 0.60f);
+                    }
+                }
             }
 
             return maxDepth;
+        }
+
+        private static float TestSphereVsColliderSurface(
+            Collider col,
+            Vector3 sphereCenter,
+            float sphereRadius,
+            Vector3 fallbackNormal,
+            out Vector3 pushOutWorld)
+        {
+            Vector3 closest = col.ClosestPoint(sphereCenter);
+            Vector3 delta = sphereCenter - closest;
+            float dist = delta.magnitude;
+
+            if (dist >= sphereRadius)
+            {
+                pushOutWorld = Vector3.zero;
+                return 0f;
+            }
+
+            Vector3 normal;
+            float depth;
+            if (dist > 1e-4f)
+            {
+                normal = delta / dist;
+                depth = sphereRadius - dist;
+            }
+            else
+            {
+                // Sphere center is directly inside collider! Push outward along vector from collider center toward attacker!
+                Vector3 outVec = sphereCenter - col.bounds.center;
+                if (outVec.sqrMagnitude < 1e-5f) outVec = fallbackNormal;
+                normal = outVec.normalized;
+                Vector3 outsideProbe = col.bounds.center + normal * (col.bounds.extents.magnitude + sphereRadius + 0.2f);
+                Vector3 surfacePt = col.ClosestPoint(outsideProbe);
+                Vector3 desiredCenter = surfacePt + normal * sphereRadius;
+                pushOutWorld = desiredCenter - sphereCenter;
+                return pushOutWorld.magnitude;
+            }
+
+            pushOutWorld = normal * depth;
+            return depth;
         }
 
         private static void TestCapsuleSet(
@@ -1477,7 +2023,6 @@ namespace Steelbond.Combat
                 SelfCollisionCapsule cap = capsules[i];
                 if (cap == null || !cap.isActiveAndEnabled) continue;
 
-                // 1. Glove sphere
                 float dGlove = cap.Penetration(gloveCenter, gloveRadius, out Vector3 pushGlove);
                 if (dGlove > 0f)
                 {
@@ -1485,7 +2030,6 @@ namespace Steelbond.Combat
                     handPushWorld = AccumulatePush(handPushWorld, pushGlove);
                 }
 
-                // 2. Forearm midpoint sphere
                 float dForearm = cap.Penetration(forearmMid, forearmRadius, out Vector3 pushForearm);
                 if (dForearm > 0f)
                 {
@@ -1494,7 +2038,6 @@ namespace Steelbond.Combat
                     elbowPushWorld = AccumulatePush(elbowPushWorld, pushForearm * 0.65f);
                 }
 
-                // 3. Elbow sphere
                 float dElbow = cap.Penetration(elbowPos, elbowRadius, out Vector3 pushElbow);
                 if (dElbow > 0f)
                 {
@@ -1510,7 +2053,6 @@ namespace Steelbond.Combat
             if (addition.sqrMagnitude < 1e-8f) return current;
             if (current.sqrMagnitude < 1e-8f) return addition;
 
-            // Combine non-redundantly along overlapping directions so multiple capsules don't over-push
             Vector3 addDir = addition.normalized;
             float existingAlong = Vector3.Dot(current, addDir);
             float addMag = addition.magnitude;
@@ -1521,11 +2063,6 @@ namespace Steelbond.Combat
             return current;
         }
 
-        /// <summary>
-        /// Exact analytic Law-of-Cosines Two-Bone Arm IK (Shoulder -> Elbow -> Glove Knuckle Center).
-        /// Uses local -Y as bone axis, pole-derived hinge axis (singularity-free even at 178 deg full extension!),
-        /// and keeps intermediate UpperArm/Forearm transforms aligned cleanly with axial pronation on Forearm.
-        /// </summary>
         private void SolveTwoBoneArmIK(
             ref ArmChainRig arm,
             Vector3 targetGloveWorld,
@@ -1533,19 +2070,12 @@ namespace Steelbond.Combat
             float pronationDeg,
             out float elbowInteriorAngleDeg)
         {
-            // Keep intermediate transforms at clean rest rotation before computing shoulder/elbow frames
             if (arm.UpperArm != null && _restPoses.TryGetValue(arm.UpperArm, out var uaRest))
-            {
                 arm.UpperArm.localRotation = uaRest.LocalRotation;
-            }
             if (arm.Forearm != null && _restPoses.TryGetValue(arm.Forearm, out var faRest))
-            {
                 arm.Forearm.localRotation = faRest.LocalRotation;
-            }
             if (arm.Fist != null && _restPoses.TryGetValue(arm.Fist, out var fistRest))
-            {
                 arm.Fist.localRotation = fistRest.LocalRotation;
-            }
 
             Vector3 shoulderPos = arm.Shoulder.position;
             float l1 = arm.UpperLength;
@@ -1554,13 +2084,12 @@ namespace Steelbond.Combat
             Vector3 toTarget = targetGloveWorld - shoulderPos;
             float rawDist = toTarget.magnitude;
             float minDist = Mathf.Abs(l1 - l2) + 0.04f;
-            float maxDist = (l1 + l2) * 0.9990f; // Law-of-Cosines yields exact ~175 deg full straight extension safely!
+            float maxDist = (l1 + l2) * 0.9990f; // Exact ~175 deg full straight extension safely!
             float dist = Mathf.Clamp(rawDist, minDist, maxDist);
 
             Vector3 dirToTarget = rawDist > 1e-5f ? (toTarget / rawDist) : transform.forward;
             Vector3 clampedTarget = shoulderPos + dirToTarget * dist;
 
-            // Compute bend-plane vector from Elbow Pole Hint perpendicular to shoulder->target line
             Vector3 toPole = poleWorld - shoulderPos;
             Vector3 bendDir = toPole - dirToTarget * Vector3.Dot(toPole, dirToTarget);
             if (bendDir.sqrMagnitude < 1e-5f)
@@ -1570,7 +2099,6 @@ namespace Steelbond.Combat
             }
             bendDir.Normalize();
 
-            // Law of Cosines for shoulder angle & interior elbow angle
             float cosShoulder = Mathf.Clamp((l1 * l1 + dist * dist - l2 * l2) / (2f * l1 * dist), -1f, 1f);
             float sinShoulder = Mathf.Sqrt(Mathf.Max(0f, 1f - cosShoulder * cosShoulder));
 
@@ -1581,24 +2109,18 @@ namespace Steelbond.Combat
             Vector3 elbowWorld = shoulderPos + uDirWorld * l1;
             Vector3 fDirWorld = (clampedTarget - elbowWorld).normalized;
 
-            // Stable bend-plane hinge axis (independent of arm straightness — zero flip at 176 deg!)
             Vector3 hingeAxis = Vector3.Cross(dirToTarget, bendDir);
             if (hingeAxis.sqrMagnitude < 1e-6f) hingeAxis = transform.right;
             hingeAxis.Normalize();
 
-            // Upper arm orientation: local -Y -> uDirWorld, local +Z -> inner crease Cross(uDirWorld, hingeAxis)
             Vector3 uInnerForward = Vector3.Cross(uDirWorld, hingeAxis);
             if (uInnerForward.sqrMagnitude < 1e-6f) uInnerForward = transform.forward;
-            Quaternion targetUpperRot = Quaternion.LookRotation(uInnerForward.normalized, -uDirWorld);
-            arm.Shoulder.rotation = targetUpperRot * arm.UpperRestToDown;
+            arm.Shoulder.rotation = Quaternion.LookRotation(uInnerForward.normalized, -uDirWorld) * arm.UpperRestToDown;
 
-            // Forearm orientation: local -Y -> fDirWorld, local +Z -> inner crease Cross(fDirWorld, hingeAxis)
             Vector3 fInnerForward = Vector3.Cross(fDirWorld, hingeAxis);
             if (fInnerForward.sqrMagnitude < 1e-6f) fInnerForward = uInnerForward;
-            Quaternion targetLowerRot = Quaternion.LookRotation(fInnerForward.normalized, -fDirWorld);
-            arm.Elbow.rotation = targetLowerRot * arm.LowerRestToDown;
+            arm.Elbow.rotation = Quaternion.LookRotation(fInnerForward.normalized, -fDirWorld) * arm.LowerRestToDown;
 
-            // Apply realistic boxer forearm/glove pronation smoothly around the bone axis (-Y)
             if (arm.Forearm != null && Mathf.Abs(pronationDeg) > 0.1f)
             {
                 arm.Forearm.localRotation = arm.Forearm.localRotation * Quaternion.AngleAxis(pronationDeg, Vector3.down);
@@ -1606,7 +2128,7 @@ namespace Steelbond.Combat
         }
 
         // ------------------------------------------------------------------
-        // Core, Spine, Head & Leg Pose Evaluators
+        // Core, Spine, Head & Kick Pose Evaluators (Sugar Ray Leonard Mocap Rhythm + Twin-Cities Windups)
         // ------------------------------------------------------------------
 
         private void EvaluateHangarShowcaseCoreAndLegs(
@@ -1637,50 +2159,39 @@ namespace Steelbond.Combat
             ref Vector3 rHip, ref Vector3 rThigh, ref Vector3 rKnee, ref Vector3 rFoot)
         {
             float heat01 = limbDamage != null ? limbDamage.CoreHeat01 : 0f;
-            float bobSpeed = idleBobFrequency * Mathf.Lerp(1f, 1.45f, heat01);
+            float bobSpeed = idleBobFrequency * Mathf.Lerp(1f, 1.40f, heat01);
+            // Sugar Ray Leonard Real-Steel figure-8 boxing rhythm (head & shoulders bob/weave organically!)
             float bob = Mathf.Sin(_animTime * bobSpeed);
             float weave = Mathf.Cos(_animTime * bobSpeed * 0.5f);
+            float figure8Head = Mathf.Sin(_animTime * bobSpeed * 1.0f);
 
-            float moveSpeed = new Vector2(_localMoveVelocity.x, _localMoveVelocity.z).magnitude;
-            float move01 = Mathf.Clamp01(moveSpeed / 3.0f);
-            if (move01 > 0.04f)
-            {
-                _stridePhase += dt * strideFrequency * Mathf.Lerp(0.65f, 1.35f, move01);
-            }
-
-            float strideSin = Mathf.Sin(_stridePhase) * move01;
-            float strideCos = Mathf.Cos(_stridePhase) * move01;
             float m = southpawMirror;
 
             pelvisPos = new Vector3(
-                weave * 0.04f,
-                -0.08f + bob * 0.022f - Mathf.Abs(strideSin) * 0.032f,
+                weave * 0.048f,
+                -0.085f + bob * 0.024f,
                 Mathf.Clamp(_localMoveVelocity.z, -1f, 1f) * 0.04f);
 
             pelvisRot = new Vector3(
-                4f + _localMoveVelocity.z * 2.2f,
-                22f * m + strideSin * 6f,
-                -_localMoveVelocity.x * 3.0f);
+                4f + _localMoveVelocity.z * 2.0f,
+                20f * m + weave * 3.5f,
+                -_localMoveVelocity.x * 2.8f + weave * 2.2f);
 
-            spineRot = new Vector3(8f + bob * 2.0f, 7f * m, weave * 3.0f);
-            chestRot = new Vector3(5f + bob * 1.6f, 5f * m, weave * 1.8f);
-            neckRot = new Vector3(-5f, -12f * m, 0f);
-            headRot = new Vector3(-6f - bob * 1.4f, -20f * m, -weave * 2.2f);
+            spineRot = new Vector3(8.5f + bob * 2.4f, 6f * m, weave * 4.2f);
+            chestRot = new Vector3(5.5f + bob * 1.9f, 4f * m, weave * 2.4f);
+            neckRot = new Vector3(-5f, -10f * m, 0f);
+            headRot = new Vector3(-6.5f - bob * 1.8f, -18f * m + figure8Head * 2.5f, -weave * 3.4f);
 
-            float forwardSign = _localMoveVelocity.z >= -0.05f ? 1f : -1f;
-            float leftStride = strideSin * 22f * forwardSign;
-            float rightStride = -strideSin * 22f * forwardSign;
-            float strafeShift = Mathf.Clamp(_localMoveVelocity.x, -1f, 1f) * 10f;
-
-            lHip = new Vector3(-20f + leftStride, -8f, -5f - strafeShift * 0.5f);
+            // Base leg FK values (only used when Leg IK is bypassed during Kick)
+            lHip = new Vector3(-20f, -8f, -5f);
             lThigh = Vector3.zero;
-            lKnee = new Vector3(26f + Mathf.Max(0f, -strideCos) * 20f, 0f, 0f);
-            lFoot = new Vector3(-8f - leftStride * 0.35f, 0f, 0f);
+            lKnee = new Vector3(26f, 0f, 0f);
+            lFoot = new Vector3(-8f, 0f, 0f);
 
-            rHip = new Vector3(12f + rightStride, 10f, 5f - strafeShift * 0.5f);
+            rHip = new Vector3(12f, 10f, 5f);
             rThigh = Vector3.zero;
-            rKnee = new Vector3(22f + Mathf.Max(0f, strideCos) * 20f, 0f, 0f);
-            rFoot = new Vector3(-20f - rightStride * 0.35f, 0f, 0f);
+            rKnee = new Vector3(22f, 0f, 0f);
+            rFoot = new Vector3(-20f, 0f, 0f);
         }
 
         private void ApplyGuardCoreAndLegOffsets(
@@ -1691,33 +2202,25 @@ namespace Steelbond.Combat
             switch (guard)
             {
                 case GuardState.HighGuard:
-                    pelvisPos.y -= 0.04f;
+                    pelvisPos.y -= 0.045f;
                     spineRot += new Vector3(9f, -6f, 0f);
                     headRot += new Vector3(8f, 0f, 0f);
                     break;
                 case GuardState.LowGuard:
-                    pelvisPos.y -= 0.08f;
-                    spineRot += new Vector3(12f, -5f, 0f);
-                    lKnee += new Vector3(12f, 0f, 0f);
-                    rKnee += new Vector3(12f, 0f, 0f);
+                    pelvisPos.y -= 0.095f;
+                    spineRot += new Vector3(13f, -5f, 0f);
                     break;
                 case GuardState.SlipLeft:
                     pelvisPos += new Vector3(-0.22f, -0.14f, 0.06f);
                     spineRot += new Vector3(16f, 16f, 28f);
                     chestRot += new Vector3(8f, 8f, 14f);
                     headRot += new Vector3(-10f, -18f, -18f);
-                    lHip += new Vector3(-14f, 0f, 8f);
-                    lKnee += new Vector3(22f, 0f, 0f);
-                    rKnee += new Vector3(12f, 0f, 0f);
                     break;
                 case GuardState.SlipRight:
                     pelvisPos += new Vector3(0.22f, -0.14f, 0.06f);
                     spineRot += new Vector3(16f, -18f, -28f);
                     chestRot += new Vector3(8f, -10f, -14f);
                     headRot += new Vector3(-10f, 18f, 18f);
-                    rHip += new Vector3(-14f, 0f, -8f);
-                    rKnee += new Vector3(22f, 0f, 0f);
-                    lKnee += new Vector3(12f, 0f, 0f);
                     break;
             }
         }
@@ -1737,94 +2240,78 @@ namespace Steelbond.Combat
                     windup = Mathf.SmoothStep(0f, 1f, phaseProgress01);
                     break;
                 case AttackMotionPhase.Active:
-                    snap = ExponentialSnapEaseOut(phaseProgress01, attack == AttackType.OverdriveHaymaker ? 10.0f : 8.0f);
+                    snap = ExponentialSnapEaseOut(phaseProgress01, attack == AttackType.OverdriveHaymaker ? 10.0f : 8.5f);
                     windup = 1f - snap;
                     break;
                 case AttackMotionPhase.HitHold:
                     snap = 1f;
                     break;
                 case AttackMotionPhase.Recoil:
-                    snap = 1f - ExponentialSnapEaseOut(phaseProgress01, 5.5f);
+                    float recoilT = Mathf.Clamp01((phaseProgress01 - 0.08f) / 0.92f);
+                    snap = 1f - Mathf.SmoothStep(0f, 1f, recoilT);
                     break;
             }
 
             switch (attack)
             {
                 case AttackType.LeftJab:
-                    // Weight steps forward into the jab; lead shoulder drives ahead cleanly (~+38 deg cumulative yaw)!
                     pelvisPos += new Vector3(0f, -0.025f * snap, 0.16f * snap);
                     pelvisRot += new Vector3(3f * snap, 4f * snap, 0f);
                     spineRot += new Vector3(7f * snap, -6f * windup + 6f * snap, -3f * snap);
                     chestRot += new Vector3(5f * snap, -4f * windup + 6f * snap, 0f);
                     headRot += new Vector3(-4f * snap, -14f * snap, 3f * snap);
-                    lHip += new Vector3(-8f * snap, 0f, 0f);
                     break;
 
                 case AttackType.RightCross:
-                    // Authentic heavyweight Cross: cumulative ~-38 deg hip & shoulder whip, rear heel pivots, weight drives forward!
-                    pelvisPos += new Vector3(0f, -0.045f * snap, -0.05f * windup + 0.24f * snap);
-                    pelvisRot += new Vector3(5f * snap, 8f * windup - 24f * snap, 0f);
-                    spineRot += new Vector3(11f * snap, 8f * windup - 24f * snap, 6f * snap);
-                    chestRot += new Vector3(7f * snap, 6f * windup - 20f * snap, 4f * snap);
-                    headRot += new Vector3(-6f * snap, -10f * windup + 44f * snap, -4f * snap);
-                    rHip += new Vector3(14f * snap, -26f * snap, 0f);
-                    rKnee += new Vector3(10f * snap, 0f, 0f);
-                    rFoot += new Vector3(26f * snap, -24f * snap, 0f);
-                    lHip += new Vector3(-10f * snap, 8f * snap, 0f);
+                    pelvisPos += new Vector3(0f, -0.045f * snap - 0.03f * windup, -0.06f * windup + 0.24f * snap);
+                    pelvisRot += new Vector3(5f * snap, 10f * windup - 24f * snap, 0f);
+                    spineRot += new Vector3(11f * snap, 10f * windup - 24f * snap, 6f * snap);
+                    chestRot += new Vector3(7f * snap, 8f * windup - 20f * snap, 4f * snap);
+                    headRot += new Vector3(-6f * snap, -12f * windup + 44f * snap, -4f * snap);
                     break;
 
                 case AttackType.LeftHook:
-                    // Tightened cumulative hook rotation (~36 deg total yaw — never over-rotating past target!)
-                    pelvisPos += new Vector3(-0.06f * windup + 0.05f * snap, -0.04f * windup, 0.14f * snap);
+                    pelvisPos += new Vector3(-0.06f * windup + 0.05f * snap, -0.045f * windup, 0.14f * snap);
                     pelvisRot += new Vector3(0f, -20f * windup + 4f * snap, 0f);
                     spineRot += new Vector3(6f * snap, -14f * windup + 4f * snap, 6f * windup - 7f * snap);
                     chestRot += new Vector3(4f * snap, -10f * windup + 4f * snap, 0f);
                     headRot += new Vector3(0f, 18f * windup - 16f * snap, 0f);
-                    lHip += new Vector3(8f * snap, 16f * snap, 0f);
-                    lFoot += new Vector3(16f * snap, 16f * snap, 0f);
                     break;
 
                 case AttackType.RightHook:
-                    // Tightened cumulative right hook rotation (~-36 deg total yaw)
-                    pelvisPos += new Vector3(0.06f * windup - 0.05f * snap, -0.04f * windup, 0.15f * snap);
-                    pelvisRot += new Vector3(0f, 12f * windup - 26f * snap, 0f);
-                    spineRot += new Vector3(6f * snap, 10f * windup - 22f * snap, -6f * windup + 8f * snap);
-                    chestRot += new Vector3(4f * snap, 8f * windup - 18f * snap, 0f);
-                    headRot += new Vector3(0f, -14f * windup + 42f * snap, 0f);
-                    rHip += new Vector3(10f * snap, -20f * snap, 0f);
-                    rFoot += new Vector3(18f * snap, -18f * snap, 0f);
+                    // Twin-Cities deep rear-shoulder pull-back coil (+42 deg windup, sinking onto rear leg!) -> ~-36 deg smash!
+                    pelvisPos += new Vector3(0.09f * windup - 0.05f * snap, -0.09f * windup - 0.03f * snap, -0.08f * windup + 0.16f * snap);
+                    pelvisRot += new Vector3(4f * windup, 18f * windup - 26f * snap, -5f * windup);
+                    spineRot += new Vector3(8f * windup + 6f * snap, 14f * windup - 22f * snap, -10f * windup + 8f * snap);
+                    chestRot += new Vector3(5f * windup + 4f * snap, 10f * windup - 18f * snap, 0f);
+                    headRot += new Vector3(-6f * windup, -24f * windup + 42f * snap, 0f);
                     break;
 
                 case AttackType.Uppercut:
-                    // Deep athletic knee dip -> explosive upward leg spring!
-                    pelvisPos += new Vector3(0.06f * windup, -0.18f * windup + 0.08f * snap, 0.16f * snap);
-                    pelvisRot += new Vector3(8f * windup - 12f * snap, 22f * windup - 32f * snap, 0f);
-                    spineRot += new Vector3(18f * windup - 18f * snap, 18f * windup - 30f * snap, -10f * windup + 10f * snap);
-                    chestRot += new Vector3(10f * windup - 14f * snap, 12f * windup - 22f * snap, 0f);
-                    headRot += new Vector3(-6f * windup + 10f * snap, -16f * windup + 36f * snap, 0f);
-                    lKnee += new Vector3(26f * windup - 16f * snap, 0f, 0f);
-                    rKnee += new Vector3(28f * windup - 18f * snap, 0f, 0f);
-                    rFoot += new Vector3(18f * snap, -16f * snap, 0f);
+                    // Twin-Cities deep knee-sink & shoulder drop (-0.16m dip absorbed by Leg IK with Y >= 0!) -> explosive launch!
+                    pelvisPos += new Vector3(0.08f * windup, -0.16f * windup + 0.07f * snap, -0.06f * windup + 0.18f * snap);
+                    pelvisRot += new Vector3(10f * windup - 12f * snap, 22f * windup - 32f * snap, -6f * windup);
+                    spineRot += new Vector3(20f * windup - 18f * snap, 16f * windup - 28f * snap, -14f * windup + 10f * snap);
+                    chestRot += new Vector3(12f * windup - 14f * snap, 10f * windup - 20f * snap, 0f);
+                    headRot += new Vector3(-10f * windup + 10f * snap, -20f * windup + 36f * snap, 0f);
                     break;
 
                 case AttackType.BodyRip:
-                    pelvisPos += new Vector3(-0.09f * windup + 0.05f * snap, -0.20f * windup - 0.14f * snap, 0.20f * snap);
-                    pelvisRot += new Vector3(8f * snap, -20f * windup + 34f * snap, 0f);
-                    spineRot += new Vector3(18f * windup + 14f * snap, -20f * windup + 38f * snap, 12f * windup - 10f * snap);
-                    chestRot += new Vector3(10f * snap, -14f * windup + 26f * snap, 0f);
-                    headRot += new Vector3(-14f * snap, 16f * windup - 38f * snap, 0f);
-                    lKnee += new Vector3(22f * windup + 16f * snap, 0f, 0f);
-                    rKnee += new Vector3(18f * windup + 14f * snap, 0f, 0f);
+                    // Twin-Cities deep low-crouch coil -> violent torso rip!
+                    pelvisPos += new Vector3(-0.10f * windup + 0.05f * snap, -0.17f * windup - 0.12f * snap, -0.06f * windup + 0.20f * snap);
+                    pelvisRot += new Vector3(8f * snap, -24f * windup + 20f * snap, 6f * windup);
+                    spineRot += new Vector3(20f * windup + 14f * snap, -18f * windup + 22f * snap, 14f * windup - 10f * snap);
+                    chestRot += new Vector3(12f * windup + 10f * snap, -12f * windup + 16f * snap, 0f);
+                    headRot += new Vector3(-14f * snap, 22f * windup - 30f * snap, 0f);
                     break;
 
                 case AttackType.OverdriveHaymaker:
-                    pelvisPos += new Vector3(0.12f * windup - 0.06f * snap, -0.14f * windup + 0.02f * snap, -0.14f * windup + 0.34f * snap);
-                    pelvisRot += new Vector3(6f * windup + 6f * snap, 38f * windup - 52f * snap, 0f);
-                    spineRot += new Vector3(12f * windup + 14f * snap, 36f * windup - 54f * snap, -16f * windup + 18f * snap);
-                    chestRot += new Vector3(8f * snap, 24f * windup - 42f * snap, 0f);
-                    headRot += new Vector3(-6f * windup, -30f * windup + 64f * snap, 0f);
-                    rHip += new Vector3(18f * snap, -30f * snap, 0f);
-                    rFoot += new Vector3(28f * snap, -26f * snap, 0f);
+                    // Full 480ms Twin-Cities colossal shoulder hitch & deep rear coil -> catastrophic smash!
+                    pelvisPos += new Vector3(0.14f * windup - 0.06f * snap, -0.14f * windup + 0.02f * snap, -0.16f * windup + 0.34f * snap);
+                    pelvisRot += new Vector3(8f * windup + 6f * snap, 26f * windup - 30f * snap, -8f * windup);
+                    spineRot += new Vector3(14f * windup + 14f * snap, 22f * windup - 28f * snap, -16f * windup + 16f * snap);
+                    chestRot += new Vector3(10f * windup + 8f * snap, 14f * windup - 22f * snap, 0f);
+                    headRot += new Vector3(-8f * windup, -30f * windup + 52f * snap, 0f);
                     break;
 
                 case AttackType.LowLegKick:
@@ -1833,9 +2320,6 @@ namespace Steelbond.Combat
                     spineRot += new Vector3(4f * snap, -10f * windup - 18f * snap, 10f * snap);
                     chestRot += new Vector3(2f * snap, 14f * snap, 6f * snap);
                     headRot += new Vector3(-4f * snap, 36f * snap, -12f * snap);
-                    lHip += new Vector3(10f * snap, -14f * snap, -6f * snap);
-                    lKnee += new Vector3(-14f * snap, 0f, 0f);
-                    lFoot += new Vector3(4f * snap, 0f, 0f);
                     rHip += new Vector3(14f * windup - 56f * snap, -26f * snap, 12f * windup + 34f * snap);
                     rKnee += new Vector3(42f * windup - 18f * snap, 0f, 0f);
                     rFoot += new Vector3(32f * snap, 0f, 0f);
@@ -1847,36 +2331,28 @@ namespace Steelbond.Combat
                     spineRot += new Vector3(-10f * windup - 18f * snap, 6f * snap, 4f * snap);
                     chestRot += new Vector3(-8f * snap, 6f * snap, 0f);
                     headRot += new Vector3(14f * snap, 12f * snap, 0f);
-                    lHip += new Vector3(16f * snap, 0f, -4f * snap);
-                    lKnee += new Vector3(-18f * snap, 0f, 0f);
-                    lFoot += new Vector3(6f * snap, 0f, 0f);
                     rHip += new Vector3(-92f * windup - 96f * snap, -6f * snap, 4f * snap);
                     rKnee += new Vector3(88f * windup - 22f * snap, 0f, 0f);
                     rFoot += new Vector3(14f * windup - 28f * snap, 0f, 0f);
                     break;
 
                 case AttackType.RoundhouseKick:
-                    pelvisPos += new Vector3(-0.10f * windup - 0.16f * snap, 0.03f * windup + 0.07f * snap, 0.14f * snap);
+                    pelvisPos += new Vector3(-0.10f * windup - 0.16f * snap, -0.04f * windup + 0.07f * snap, 0.14f * snap);
                     pelvisRot += new Vector3(-6f * snap, -24f * windup - 78f * snap, 14f * windup + 34f * snap);
                     spineRot += new Vector3(-8f * snap, 14f * snap, 10f * windup + 22f * snap);
                     chestRot += new Vector3(-4f * snap, 22f * snap, 10f * snap);
                     headRot += new Vector3(6f * snap, 44f * snap, -22f * snap);
-                    lHip += new Vector3(14f * snap, -24f * snap, -12f * snap);
-                    lKnee += new Vector3(-20f * snap, 0f, 0f);
                     rHip += new Vector3(-64f * windup - 88f * snap, -18f * snap, 44f * windup + 64f * snap);
                     rKnee += new Vector3(84f * windup - 22f * snap, 0f, 0f);
                     rFoot += new Vector3(38f * snap, 0f, 0f);
                     break;
 
                 case AttackType.KneeStrike:
-                    pelvisPos += new Vector3(0f, -0.08f * windup + 0.11f * snap, -0.08f * windup + 0.26f * snap);
+                    pelvisPos += new Vector3(0f, -0.08f * windup + 0.10f * snap, -0.08f * windup + 0.26f * snap);
                     pelvisRot += new Vector3(-16f * snap, 16f * windup - 24f * snap, 0f);
                     spineRot += new Vector3(14f * windup - 16f * snap, -8f * snap, 0f);
                     chestRot += new Vector3(8f * windup - 10f * snap, 0f, 0f);
                     headRot += new Vector3(12f * snap, 18f * snap, 0f);
-                    lHip += new Vector3(18f * snap, 0f, 0f);
-                    lKnee += new Vector3(-22f * snap, 0f, 0f);
-                    lFoot += new Vector3(26f * snap, 0f, 0f);
                     rHip += new Vector3(26f * windup - 110f * snap, -10f * snap, 6f * snap);
                     rKnee += new Vector3(58f * windup + 92f * snap, 0f, 0f);
                     rFoot += new Vector3(40f * snap, 0f, 0f);
@@ -1910,9 +2386,7 @@ namespace Steelbond.Combat
                         spineRot += new Vector3(4f * f, 16f * f, 8f * f);
                         break;
                     case BodyPartId.Legs:
-                        pelvisPos.y -= 0.16f * f;
-                        lHip += new Vector3(-16f * f, 0f, 0f);
-                        rHip += new Vector3(-14f * f, 0f, 0f);
+                        pelvisPos.y -= 0.14f * f;
                         spineRot += new Vector3(14f * f, 0f, 12f * f * _flinchSideSign);
                         break;
                 }
@@ -1922,7 +2396,7 @@ namespace Steelbond.Combat
             {
                 float s = _stumbleStrength;
                 float wobble = Mathf.Sin(_animTime * 16f) * s;
-                pelvisPos += new Vector3(0.14f * wobble * _stumbleSideSign, -0.10f * s, 0.08f * s);
+                pelvisPos += new Vector3(0.14f * wobble * _stumbleSideSign, -0.10f * s, -0.06f * s);
                 spineRot += new Vector3(16f * s, 0f, 22f * wobble);
             }
         }
@@ -1938,11 +2412,8 @@ namespace Steelbond.Combat
             {
                 float limp = Mathf.Clamp01((legsDmg - 0.50f) / 0.50f);
                 float limpCycle = Mathf.Sin(_animTime * 4.5f) * limp;
-                pelvisPos.y -= 0.08f * limp + Mathf.Abs(limpCycle) * 0.04f;
+                pelvisPos.y -= 0.07f * limp + Mathf.Abs(limpCycle) * 0.03f;
                 spineRot += new Vector3(8f * limp, 0f, 7f * limp + limpCycle * 6f);
-                lKnee += new Vector3(14f * limp, 0f, 0f);
-                rHip += new Vector3(-8f * limp, 0f, 0f);
-                rKnee += new Vector3(10f * limp, 0f, 0f);
             }
 
             float headGlitch = limbDamage.GetHeadGlitchIntensity01();
@@ -1999,67 +2470,63 @@ namespace Steelbond.Combat
 
             float e = _hangarFlexElapsed;
 
-            // Beat 1: Crisp snapping Left Jab
-            if (e >= 0.30f && e < 0.84f)
+            // Beat 1: Multi-ton Left Jab (115ms coil -> 135ms snap -> hold -> recoil)
+            if (e >= 0.30f && e < 0.95f)
             {
                 flexAttack = AttackType.LeftJab;
-                if (e < 0.39f) { flexPhase = AttackMotionPhase.Telegraph; flexProgress01 = Mathf.InverseLerp(0.30f, 0.39f, e); }
-                else if (e < 0.50f)
+                if (e < 0.42f) { flexPhase = AttackMotionPhase.Telegraph; flexProgress01 = Mathf.InverseLerp(0.30f, 0.42f, e); }
+                else if (e < 0.56f)
                 {
                     flexPhase = AttackMotionPhase.Active;
-                    flexProgress01 = Mathf.InverseLerp(0.39f, 0.50f, e);
+                    flexProgress01 = Mathf.InverseLerp(0.42f, 0.56f, e);
                     if (_hangarFlexAudioCueStage < 1)
                     {
                         _hangarFlexAudioCueStage = 1;
                         ServiceHub.CombatAudio?.PlayServoWhir(transform.position + Vector3.up * 1.6f, 0.65f);
                     }
                 }
-                else if (e < 0.58f) { flexPhase = AttackMotionPhase.HitHold; flexProgress01 = 1f; }
-                else { flexPhase = AttackMotionPhase.Recoil; flexProgress01 = Mathf.InverseLerp(0.58f, 0.84f, e); }
+                else if (e < 0.65f) { flexPhase = AttackMotionPhase.HitHold; flexProgress01 = 1f; }
+                else { flexPhase = AttackMotionPhase.Recoil; flexProgress01 = Mathf.InverseLerp(0.65f, 0.95f, e); }
 
                 ApplyAttackCoreAndLegOffsets(flexAttack, flexPhase, flexProgress01,
                     ref pelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
                     ref lHip, ref lKnee, ref lFoot, ref rHip, ref rKnee, ref rFoot);
             }
-            // Beat 2: Full-extension heavyweight Right Cross
-            else if (e >= 0.84f && e < 1.62f)
+            // Beat 2: Multi-ton Right Cross (200ms load -> 155ms snap -> hold -> recovery)
+            else if (e >= 0.95f && e < 1.85f)
             {
                 flexAttack = AttackType.RightCross;
-                if (e < 0.96f) { flexPhase = AttackMotionPhase.Telegraph; flexProgress01 = Mathf.InverseLerp(0.84f, 0.96f, e); }
-                else if (e < 1.09f)
+                if (e < 1.15f) { flexPhase = AttackMotionPhase.Telegraph; flexProgress01 = Mathf.InverseLerp(0.95f, 1.15f, e); }
+                else if (e < 1.31f)
                 {
                     flexPhase = AttackMotionPhase.Active;
-                    flexProgress01 = Mathf.InverseLerp(0.96f, 1.09f, e);
+                    flexProgress01 = Mathf.InverseLerp(1.15f, 1.31f, e);
                     if (_hangarFlexAudioCueStage < 2)
                     {
                         _hangarFlexAudioCueStage = 2;
                         ServiceHub.CombatAudio?.PlayServoWhir(transform.position + Vector3.up * 1.6f, 0.92f);
                     }
                 }
-                else if (e < 1.22f) { flexPhase = AttackMotionPhase.HitHold; flexProgress01 = 1f; }
-                else { flexPhase = AttackMotionPhase.Recoil; flexProgress01 = Mathf.InverseLerp(1.22f, 1.62f, e); }
+                else if (e < 1.42f) { flexPhase = AttackMotionPhase.HitHold; flexProgress01 = 1f; }
+                else { flexPhase = AttackMotionPhase.Recoil; flexProgress01 = Mathf.InverseLerp(1.42f, 1.85f, e); }
 
                 ApplyAttackCoreAndLegOffsets(flexAttack, flexPhase, flexProgress01,
                     ref pelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
                     ref lHip, ref lKnee, ref lFoot, ref rHip, ref rKnee, ref rFoot);
             }
             // Beat 3: Athletic knee-piston bob & guard settle
-            else if (e >= 1.62f && e < 2.12f)
+            else if (e >= 1.85f && e < 2.40f)
             {
-                float sub = Mathf.InverseLerp(1.62f, 2.12f, e);
+                float sub = Mathf.InverseLerp(1.85f, 2.40f, e);
                 float bobPulse = Mathf.Sin(sub * Mathf.PI);
                 float sway = Mathf.Sin(sub * Mathf.PI * 2f);
                 pelvisPos += new Vector3(sway * 0.08f, -0.09f * bobPulse, 0.02f);
                 spineRot += new Vector3(8f * bobPulse, 0f, sway * 10f);
-                lHip += new Vector3(-12f * bobPulse, 0f, 0f);
-                lKnee += new Vector3(24f * bobPulse, 0f, 0f);
-                rHip += new Vector3(-10f * bobPulse, 0f, 0f);
-                rKnee += new Vector3(22f * bobPulse, 0f, 0f);
             }
 
             boxingWeight = 1f;
             if (e < 0.28f) boxingWeight = Mathf.SmoothStep(0f, 1f, e / 0.28f);
-            else if (e > 2.10f) boxingWeight = 1f - Mathf.SmoothStep(0f, 1f, (e - 2.10f) / (HangarFlexTotalDuration - 2.10f));
+            else if (e > 2.38f) boxingWeight = 1f - Mathf.SmoothStep(0f, 1f, (e - 2.38f) / (HangarFlexTotalDuration - 2.38f));
 
             BlendCoreAndLegsWithHangarPose(boxingWeight,
                 ref pelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref neckRot, ref headRot,
@@ -2095,10 +2562,10 @@ namespace Steelbond.Combat
 
                 switch (activeStep)
                 {
-                    case VoiceActionKind.StepForward: virtualMoveVel = new Vector3(0f, 0f, 2.8f); break;
-                    case VoiceActionKind.StepBack: virtualMoveVel = new Vector3(0f, 0f, -2.6f); break;
-                    case VoiceActionKind.CircleLeft: virtualMoveVel = new Vector3(-2.6f, 0f, 0.4f); break;
-                    case VoiceActionKind.CircleRight: virtualMoveVel = new Vector3(2.6f, 0f, 0.4f); break;
+                    case VoiceActionKind.StepForward: virtualMoveVel = new Vector3(0f, 0f, 2.5f); break;
+                    case VoiceActionKind.StepBack: virtualMoveVel = new Vector3(0f, 0f, -2.4f); break;
+                    case VoiceActionKind.CircleLeft: virtualMoveVel = new Vector3(-2.4f, 0f, 0.35f); break;
+                    case VoiceActionKind.CircleRight: virtualMoveVel = new Vector3(2.4f, 0f, 0.35f); break;
                 }
             }
 
@@ -2127,22 +2594,26 @@ namespace Steelbond.Combat
                 {
                     outAttack = attack;
                     float t01 = Mathf.Clamp01(_showcaseStepElapsed / stepDuration);
-                    if (t01 < 0.20f)
+                    float windupSplit = IsHeavyWindupAttack(attack) ? 0.36f : 0.24f;
+                    float activeSplit = windupSplit + 0.20f;
+                    float holdSplit = activeSplit + 0.14f;
+
+                    if (t01 < windupSplit)
                     {
                         outPhase = AttackMotionPhase.Telegraph;
-                        outProgress01 = t01 / 0.20f;
+                        outProgress01 = t01 / windupSplit;
                     }
-                    else if (t01 < 0.38f)
+                    else if (t01 < activeSplit)
                     {
                         outPhase = AttackMotionPhase.Active;
-                        outProgress01 = (t01 - 0.20f) / 0.18f;
+                        outProgress01 = (t01 - windupSplit) / (activeSplit - windupSplit);
                         if (!_showcaseStepCueFired)
                         {
                             _showcaseStepCueFired = true;
                             TriggerShowcaseStrikeFeedback(attack);
                         }
                     }
-                    else if (t01 < 0.56f)
+                    else if (t01 < holdSplit)
                     {
                         outPhase = AttackMotionPhase.HitHold;
                         outProgress01 = 1f;
@@ -2150,7 +2621,7 @@ namespace Steelbond.Combat
                     else
                     {
                         outPhase = AttackMotionPhase.Recoil;
-                        outProgress01 = (t01 - 0.56f) / 0.44f;
+                        outProgress01 = (t01 - holdSplit) / Mathf.Max(0.05f, 1f - holdSplit);
                     }
 
                     ApplyAttackCoreAndLegOffsets(outAttack, outPhase, outProgress01,
@@ -2179,10 +2650,6 @@ namespace Steelbond.Combat
                     spineRot = Vector3.Lerp(spineRot, gSpine, env);
                     chestRot = Vector3.Lerp(chestRot, gChest, env);
                     headRot = Vector3.Lerp(headRot, gHead, env);
-                    lHip = Vector3.Lerp(lHip, gLHip, env);
-                    lKnee = Vector3.Lerp(lKnee, gLKnee, env);
-                    rHip = Vector3.Lerp(rHip, gRHip, env);
-                    rKnee = Vector3.Lerp(rKnee, gRKnee, env);
                 }
                 else
                 {
@@ -2198,32 +2665,22 @@ namespace Steelbond.Combat
                     switch (activeStep)
                     {
                         case VoiceActionKind.StepForward:
-                            pelvisPos += new Vector3(0f, -0.08f * pulse, 0.34f * pulse);
+                            pelvisPos += new Vector3(0f, -0.08f * pulse, 0.26f * pulse);
                             spineRot += new Vector3(12f * pulse, 0f, 0f);
-                            lHip += new Vector3(-28f * pulse, 0f, 0f);
-                            lKnee += new Vector3(32f * pulse, 0f, 0f);
-                            rHip += new Vector3(24f * pulse, 0f, 0f);
                             break;
                         case VoiceActionKind.StepBack:
-                            pelvisPos += new Vector3(0f, -0.07f * pulse, -0.34f * pulse);
+                            pelvisPos += new Vector3(0f, -0.07f * pulse, -0.26f * pulse);
                             spineRot += new Vector3(-8f * pulse, 0f, 0f);
-                            rHip += new Vector3(26f * pulse, 0f, 0f);
-                            rKnee += new Vector3(28f * pulse, 0f, 0f);
-                            lHip += new Vector3(-16f * pulse, 0f, 0f);
                             break;
                         case VoiceActionKind.CircleLeft:
-                            pelvisPos += new Vector3(-0.32f * pulse, -0.08f * pulse, 0.06f * pulse);
+                            pelvisPos += new Vector3(-0.24f * pulse, -0.08f * pulse, 0.05f * pulse);
                             pelvisRot += new Vector3(0f, 18f * pulse, 0f);
                             spineRot += new Vector3(4f * pulse, 0f, 14f * pulse);
-                            lHip += new Vector3(-16f * pulse, 0f, -14f * pulse);
-                            lKnee += new Vector3(22f * pulse, 0f, 0f);
                             break;
                         case VoiceActionKind.CircleRight:
-                            pelvisPos += new Vector3(0.32f * pulse, -0.08f * pulse, 0.06f * pulse);
+                            pelvisPos += new Vector3(0.24f * pulse, -0.08f * pulse, 0.05f * pulse);
                             pelvisRot += new Vector3(0f, -18f * pulse, 0f);
                             spineRot += new Vector3(4f * pulse, 0f, -14f * pulse);
-                            rHip += new Vector3(-16f * pulse, 0f, 14f * pulse);
-                            rKnee += new Vector3(22f * pulse, 0f, 0f);
                             break;
                     }
                 }
@@ -2422,6 +2879,23 @@ namespace Steelbond.Combat
         // Math & Event Helpers
         // ------------------------------------------------------------------
 
+        public static bool IsKickAttack(AttackType attack)
+        {
+            return attack == AttackType.LowLegKick ||
+                   attack == AttackType.FrontPushKick ||
+                   attack == AttackType.RoundhouseKick ||
+                   attack == AttackType.KneeStrike;
+        }
+
+        public static bool IsHeavyWindupAttack(AttackType attack)
+        {
+            return attack == AttackType.RightHook ||
+                   attack == AttackType.BodyRip ||
+                   attack == AttackType.Uppercut ||
+                   attack == AttackType.RoundhouseKick ||
+                   attack == AttackType.OverdriveHaymaker;
+        }
+
         private static float ExponentialSnapEaseOut(float t, float sharpness)
         {
             t = Mathf.Clamp01(t);
@@ -2440,33 +2914,31 @@ namespace Steelbond.Combat
         {
             switch (step)
             {
-                case VoiceActionKind.LeftJab: return 0.50f;
-                case VoiceActionKind.RightCross: return 0.60f;
-                case VoiceActionKind.LeftHook:
+                case VoiceActionKind.LeftJab: return 0.56f;
+                case VoiceActionKind.RightCross: return 0.72f;
+                case VoiceActionKind.LeftHook: return 0.76f;
                 case VoiceActionKind.RightHook:
-                case VoiceActionKind.BodyRip: return 0.66f;
+                case VoiceActionKind.BodyRip: return 0.90f;
                 case VoiceActionKind.Uppercut:
-                case VoiceActionKind.KneeStrike: return 0.70f;
+                case VoiceActionKind.RoundhouseKick: return 0.98f;
+                case VoiceActionKind.OverdriveHaymaker: return 1.15f;
                 case VoiceActionKind.LowLegKick:
-                case VoiceActionKind.FrontPushKick: return 0.72f;
-                case VoiceActionKind.RoundhouseKick:
-                case VoiceActionKind.OverdriveHaymaker: return 0.84f;
+                case VoiceActionKind.FrontPushKick:
+                case VoiceActionKind.KneeStrike: return 0.78f;
                 case VoiceActionKind.HighGuard:
                 case VoiceActionKind.LowGuard: return 0.74f;
                 case VoiceActionKind.SlipLeft:
                 case VoiceActionKind.SlipRight: return 0.64f;
-                default: return 0.62f;
+                default: return 0.64f;
             }
         }
 
         private void TriggerShowcaseStrikeFeedback(AttackType attack)
         {
             Transform strikeOrigin = rigRefs != null ? rigRefs.RightFist : null;
-            bool isKick = attack == AttackType.LowLegKick || attack == AttackType.FrontPushKick ||
-                          attack == AttackType.RoundhouseKick || attack == AttackType.KneeStrike;
+            bool isKick = IsKickAttack(attack);
             bool isLeft = attack == AttackType.LeftJab || attack == AttackType.LeftHook || attack == AttackType.BodyRip;
-            bool isHeavy = attack == AttackType.OverdriveHaymaker || attack == AttackType.RoundhouseKick ||
-                           attack == AttackType.Uppercut || attack == AttackType.KneeStrike;
+            bool isHeavy = IsHeavyWindupAttack(attack) || attack == AttackType.KneeStrike;
 
             if (rigRefs != null)
             {

@@ -32,6 +32,8 @@ Shader "Steelbond/RobotArmor"
         _DamageLevel("Damage Level Alias", Range(0.0, 1.0)) = 0.0
         _Heat("Heat (RobotRigRefs)", Range(0.0, 1.0)) = 0.0
         _HeatLevel("Heat Level Alias", Range(0.0, 1.0)) = 0.0
+        _ImpactFlash("Localized Hit Flash (0..1)", Range(0.0, 1.0)) = 0.0
+        _DecalGlowBoost("Emblem Cyan/Emerald Glow Boost", Range(0.0, 1.2)) = 0.0
         [HDR] _HeatColor("Overheat Glow Color", Color) = (2.8, 0.72, 0.12, 1.0)
         _ScorchColor("Battle Scorch Color", Color) = (0.09, 0.08, 0.08, 1.0)
         _ScratchScale("Damage Scratch Tiling", Float) = 6.0
@@ -73,6 +75,8 @@ Shader "Steelbond/RobotArmor"
             half _DamageLevel;
             half _Heat;
             half _HeatLevel;
+            half _ImpactFlash;
+            half _DecalGlowBoost;
             half _ScratchScale;
         CBUFFER_END
         ENDHLSL
@@ -260,10 +264,13 @@ Shader "Steelbond/RobotArmor"
                 half3 seamHeat = half3(1.15h, 0.28h, 0.05h) * (heat * heat * seamCrevice * 0.45h) * pulse;
                 half3 rimGlow = _RimColor.rgb * fresnel * _RimSheen * (0.045h + metallic * 0.055h);
 
-                // Respect RobotRigRefs _EmissionColor ONLY inside tight cracks/panel crevices
+                // Respect RobotRigRefs _EmissionColor ONLY inside tight cracks/panel crevices + localized impact flash + glowing chest crest
                 half3 rigEmission = _EmissionColor.rgb * saturate(emissionTex + emberMask * 0.22h);
-                half3 totalThermal = min(crackGlow + seamHeat + rigEmission, half3(0.72h, 0.32h, 0.09h));
-                half3 emission = totalThermal + rimGlow;
+                half3 flashGlow = half3(1.15h, 0.68h, 0.28h) * saturate(_ImpactFlash) * (0.35h + edgeMask * 0.65h + fresnel * 0.45h);
+                half glyphMask = smoothstep(0.28h, 0.62h, max(baseSample.g, baseSample.b) - baseSample.r) * _DecalGlowBoost;
+                half3 crestGlow = baseSample.rgb * glyphMask * 0.92h;
+                half3 totalThermal = min(crackGlow + seamHeat + rigEmission + flashGlow, half3(0.88h, 0.48h, 0.20h));
+                half3 emission = totalThermal + rimGlow + crestGlow;
 
                 // Perturb normal cleanly along thin scratches & fracture hairlines
                 normalTS = normalize(normalTS + half3(scratchMask * 0.18h, -crackLine * 0.42h, 0.0h));

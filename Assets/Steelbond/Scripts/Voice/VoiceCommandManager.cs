@@ -54,6 +54,8 @@ namespace Steelbond.Voice
             new Dictionary<string, VoiceActionBinding>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, VoiceActionBinding> _phraseToBinding =
             new Dictionary<string, VoiceActionBinding>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string[]> _compoundPhraseToActionIds =
+            new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> _cooldownByActionId =
             new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
@@ -150,10 +152,14 @@ namespace Steelbond.Voice
         public float RecordingProgress01 => _isRecordingSample ? Mathf.Clamp01(_recordingElapsed / maxRecordDuration) : 0f;
         public bool IsKeywordEngineActive => _keywordEngineActive;
         public int TotalRecordedSamples => _dtwMatcher.TotalSampleCount;
+        public int CompoundPhraseCount => _compoundPhraseToActionIds.Count;
+        public int RapidChainTriggerCount { get; private set; }
+        public string[] LastRapidChainMoves { get; private set; } = Array.Empty<string>();
 
         private void Awake()
         {
             InitializeAllDefaultBindings();
+            InitializeRapidCompoundPhrases();
             LoadProfileFromDisk();
             SyncLegacySlotsFromComboBindings();
             RebuildPhraseLookup();
@@ -364,6 +370,156 @@ namespace Steelbond.Voice
             _allBindings.Add(binding);
             _bindingById[id] = binding;
             _cooldownByActionId[id] = 0f;
+        }
+
+        private void InitializeRapidCompoundPhrases()
+        {
+            if (_compoundPhraseToActionIds.Count > 0) return;
+
+            // --- 1-Word Speed Codes (English + Vietnamese rapid single-syllable shouts) ---
+            AddCompound("một", "punch_jab");
+            AddCompound("mot", "punch_jab");
+            AddCompound("hai", "punch_cross");
+            AddCompound("ba", "punch_lhook");
+            AddCompound("bốn", "punch_rhook");
+            AddCompound("bon", "punch_rhook");
+            AddCompound("hook", "punch_lhook");
+            AddCompound("upper", "punch_uppercut");
+            AddCompound("rip", "punch_bodyrip");
+            AddCompound("kick", "kick_low");
+            AddCompound("móc", "punch_lhook");
+            AddCompound("moc", "punch_lhook");
+            AddCompound("sườn", "punch_bodyrip");
+            AddCompound("suon", "punch_bodyrip");
+            AddCompound("đá", "kick_low");
+            AddCompound("da", "kick_low");
+            AddCompound("gối", "kick_knee");
+            AddCompound("goi", "kick_knee");
+            AddCompound("né", "def_slipleft");
+            AddCompound("ne", "def_slipleft");
+            AddCompound("thủ", "def_highguard");
+            AddCompound("thu", "def_highguard");
+            AddCompound("tiến", "move_forward");
+            AddCompound("tien", "move_forward");
+            AddCompound("lùi", "move_back");
+            AddCompound("lui", "move_back");
+
+            // --- 70+ Noisy-Boy Rapid-Fire Compound Multi-Hit Boxing / Kickboxing Chains ---
+            AddCompound("jab cross", "punch_jab", "punch_cross");
+            AddCompound("jab cross hook", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("jab cross left hook", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("jab cross right hook", "punch_jab", "punch_cross", "punch_rhook");
+            AddCompound("jab cross uppercut", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("jab cross upper", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("jab cross body", "punch_jab", "punch_cross", "punch_bodyrip");
+            AddCompound("jab cross body rip", "punch_jab", "punch_cross", "punch_bodyrip");
+            AddCompound("jab cross kick", "punch_jab", "punch_cross", "kick_low");
+            AddCompound("jab cross low kick", "punch_jab", "punch_cross", "kick_low");
+            AddCompound("jab cross roundhouse", "punch_jab", "punch_cross", "kick_roundhouse");
+            AddCompound("jab cross knee", "punch_jab", "punch_cross", "kick_knee");
+            AddCompound("jab cross overdrive", "punch_jab", "punch_cross", "punch_overdrive");
+            AddCompound("jab jab cross", "punch_jab", "punch_jab", "punch_cross");
+            AddCompound("jab jab hook", "punch_jab", "punch_jab", "punch_lhook");
+            AddCompound("jab jab uppercut", "punch_jab", "punch_jab", "punch_uppercut");
+            AddCompound("jab body hook", "punch_jab", "punch_bodyrip", "punch_lhook");
+            AddCompound("jab body uppercut", "punch_jab", "punch_bodyrip", "punch_uppercut");
+            AddCompound("jab uppercut", "punch_jab", "punch_uppercut");
+            AddCompound("jab hook", "punch_jab", "punch_lhook");
+            AddCompound("jab kick", "punch_jab", "kick_low");
+            AddCompound("cross hook", "punch_cross", "punch_lhook");
+            AddCompound("cross hook cross", "punch_cross", "punch_lhook", "punch_cross");
+            AddCompound("cross uppercut", "punch_cross", "punch_uppercut");
+            AddCompound("cross body", "punch_cross", "punch_bodyrip");
+            AddCompound("cross kick", "punch_cross", "kick_roundhouse");
+            AddCompound("hook cross", "punch_lhook", "punch_cross");
+            AddCompound("hook uppercut", "punch_lhook", "punch_uppercut");
+            AddCompound("hook hook", "punch_lhook", "punch_rhook");
+            AddCompound("double hook", "punch_lhook", "punch_rhook");
+            AddCompound("double jab", "punch_jab", "punch_jab");
+
+            AddCompound("one two", "punch_jab", "punch_cross");
+            AddCompound("one two three", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("one two four", "punch_jab", "punch_cross", "punch_rhook");
+            AddCompound("one two hook", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("one two uppercut", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("one two upper", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("one two body", "punch_jab", "punch_cross", "punch_bodyrip");
+            AddCompound("one two kick", "punch_jab", "punch_cross", "kick_low");
+            AddCompound("one two knee", "punch_jab", "punch_cross", "kick_knee");
+            AddCompound("one two finish", "punch_jab", "punch_cross", "punch_overdrive");
+            AddCompound("one two three four", "punch_jab", "punch_cross", "punch_lhook", "punch_rhook");
+
+            AddCompound("left right", "punch_jab", "punch_cross");
+            AddCompound("left right hook", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("left right uppercut", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("left right body", "punch_jab", "punch_cross", "punch_bodyrip");
+            AddCompound("left right kick", "punch_jab", "punch_cross", "kick_roundhouse");
+            AddCompound("left right knee", "punch_jab", "punch_cross", "kick_knee");
+            AddCompound("left right left", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("left right left right", "punch_jab", "punch_cross", "punch_lhook", "punch_rhook");
+
+            AddCompound("body rip uppercut", "punch_bodyrip", "punch_uppercut");
+            AddCompound("body rip hook", "punch_bodyrip", "punch_lhook");
+            AddCompound("body head", "punch_bodyrip", "punch_rhook");
+            AddCompound("body body head", "punch_bodyrip", "punch_bodyrip", "punch_uppercut");
+            AddCompound("uppercut hook", "punch_uppercut", "punch_lhook");
+            AddCompound("uppercut overdrive", "punch_uppercut", "punch_overdrive");
+
+            AddCompound("slip left cross", "def_slipleft", "punch_cross");
+            AddCompound("slip left hook", "def_slipleft", "punch_lhook");
+            AddCompound("slip left uppercut", "def_slipleft", "punch_uppercut");
+            AddCompound("slip right cross", "def_slipright", "punch_cross");
+            AddCompound("slip right hook", "def_slipright", "punch_rhook");
+            AddCompound("slip right uppercut", "def_slipright", "punch_uppercut");
+
+            AddCompound("low kick cross", "kick_low", "punch_cross");
+            AddCompound("low kick hook", "kick_low", "punch_lhook");
+            AddCompound("low kick body", "kick_low", "punch_bodyrip");
+            AddCompound("low kick high kick", "kick_low", "kick_roundhouse");
+            AddCompound("push kick cross", "kick_front", "punch_cross");
+            AddCompound("push kick knee", "kick_front", "kick_knee");
+            AddCompound("push kick overdrive", "kick_front", "punch_overdrive");
+            AddCompound("knee uppercut", "kick_knee", "punch_uppercut");
+            AddCompound("knee hook", "kick_knee", "punch_rhook");
+            AddCompound("knee overdrive", "kick_knee", "punch_overdrive");
+            AddCompound("high guard cross", "def_highguard", "punch_cross");
+            AddCompound("guard counter", "def_highguard", "punch_uppercut");
+            AddCompound("finish him", "punch_jab", "punch_cross", "punch_overdrive");
+            AddCompound("knockout combo", "punch_bodyrip", "punch_uppercut", "punch_overdrive");
+            AddCompound("noisy boy", "punch_jab", "punch_cross", "punch_lhook", "punch_uppercut");
+
+            // Vietnamese rapid-fire compound chains
+            AddCompound("một hai", "punch_jab", "punch_cross");
+            AddCompound("mot hai", "punch_jab", "punch_cross");
+            AddCompound("một hai ba", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("mot hai ba", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("một hai móc", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("mot hai moc", "punch_jab", "punch_cross", "punch_uppercut");
+            AddCompound("một hai đá", "punch_jab", "punch_cross", "kick_roundhouse");
+            AddCompound("mot hai da", "punch_jab", "punch_cross", "kick_roundhouse");
+            AddCompound("một hai lên gối", "punch_jab", "punch_cross", "kick_knee");
+            AddCompound("trái phải", "punch_jab", "punch_cross");
+            AddCompound("trai phai", "punch_jab", "punch_cross");
+            AddCompound("trái phải móc", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("trai phai moc", "punch_jab", "punch_cross", "punch_lhook");
+            AddCompound("trái phải đá", "punch_jab", "punch_cross", "kick_low");
+            AddCompound("trai phai da", "punch_jab", "punch_cross", "kick_low");
+            AddCompound("ép thân móc", "punch_bodyrip", "punch_uppercut");
+            AddCompound("ep than moc", "punch_bodyrip", "punch_uppercut");
+            AddCompound("né trái đấm", "def_slipleft", "punch_cross");
+            AddCompound("ne trai dam", "def_slipleft", "punch_cross");
+            AddCompound("né phải móc", "def_slipright", "punch_rhook");
+            AddCompound("ne phai moc", "def_slipright", "punch_rhook");
+            AddCompound("đá thấp đấm", "kick_low", "punch_cross");
+            AddCompound("đạp thẳng gối", "kick_front", "kick_knee");
+            AddCompound("thủ phản đòn", "def_highguard", "punch_cross");
+            AddCompound("tất sát liên hoàn", "punch_jab", "punch_cross", "punch_uppercut", "punch_overdrive");
+        }
+
+        private void AddCompound(string phrase, params string[] actionIds)
+        {
+            if (string.IsNullOrWhiteSpace(phrase) || actionIds == null || actionIds.Length == 0) return;
+            _compoundPhraseToActionIds[phrase.Trim()] = actionIds;
         }
 
         private void SyncLegacySlotsFromComboBindings()
@@ -681,6 +837,11 @@ namespace Steelbond.Voice
         {
             if (string.IsNullOrWhiteSpace(phrase)) return;
             string trimmed = phrase.Trim();
+            if (_compoundPhraseToActionIds.TryGetValue(trimmed, out var compoundIds))
+            {
+                DispatchCompoundIds(compoundIds, 0.96f, "Rapid Phrase");
+                return;
+            }
             if (_phraseToBinding.TryGetValue(trimmed, out var exact))
             {
                 DispatchAction(exact, 1.0f, "Simulated Speech", bypassCooldown: true, forceShowcase: ShowcaseModeActive);
@@ -700,6 +861,119 @@ namespace Steelbond.Voice
                     return;
                 }
             }
+        }
+
+        /// <summary>
+        /// Deterministic Wave 5 Noisy-Boy rapid-chain test entrypoint (for QA / verifier PlayMode tests).
+        /// Accepts action IDs (e.g. "punch_jab", "punch_cross", "punch_lhook") or shorthand phrases.
+        /// </summary>
+        public void TriggerRapidChainForTest(string[] actionIds)
+        {
+            if (actionIds == null || actionIds.Length == 0) return;
+            DispatchCompoundIds(actionIds, 0.97f, "Noisy-Boy Rapid Chain");
+        }
+
+        private bool DispatchCompoundIds(string[] actionIds, float confidence01, string engineSource)
+        {
+            if (actionIds == null || actionIds.Length == 0) return false;
+            var chain = new List<VoiceActionBinding>(actionIds.Length);
+            for (int i = 0; i < actionIds.Length; i++)
+            {
+                VoiceActionBinding resolved = ResolveActionOrPhrase(actionIds[i]);
+                if (resolved != null) chain.Add(resolved);
+            }
+
+            if (chain.Count == 0) return false;
+            if (chain.Count == 1)
+            {
+                return DispatchAction(chain[0], confidence01, engineSource, bypassCooldown: true, forceShowcase: ShowcaseModeActive);
+            }
+            return DispatchRapidChain(chain, confidence01, engineSource);
+        }
+
+        private VoiceActionBinding ResolveActionOrPhrase(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return null;
+            string clean = key.Trim();
+            if (_bindingById.TryGetValue(clean, out var byId)) return byId;
+            if (_phraseToBinding.TryGetValue(clean, out var byPhrase)) return byPhrase;
+
+            if (Enum.TryParse<VoiceActionKind>(clean, true, out var kind))
+            {
+                for (int i = 0; i < _allBindings.Count; i++)
+                {
+                    if (_allBindings[i] != null && _allBindings[i].ActionKind == kind)
+                        return _allBindings[i];
+                }
+            }
+            return null;
+        }
+
+        private bool DispatchRapidChain(IReadOnlyList<VoiceActionBinding> chain, float confidence01, string engineSource)
+        {
+            if (chain == null || chain.Count == 0) return false;
+
+            int count = Mathf.Min(chain.Count, 5);
+            string[] namesVn = new string[count];
+            var comboKinds = new List<VoiceActionKind>(count);
+
+            for (int i = 0; i < count; i++)
+            {
+                var b = chain[i];
+                namesVn[i] = !string.IsNullOrEmpty(b.DisplayNameVn) ? b.DisplayNameVn : b.DisplayNameEn;
+                b.Proficiency = Mathf.Clamp(b.Proficiency + 4.5f, 0f, 100f);
+
+                if (b.ActionKind == VoiceActionKind.CustomCombo && b.ComboSteps != null && b.ComboSteps.Length > 0)
+                {
+                    comboKinds.AddRange(b.ComboSteps);
+                }
+                else if (b.ActionKind != VoiceActionKind.None)
+                {
+                    comboKinds.Add(b.ActionKind);
+                }
+            }
+
+            _lastTriggerRealtime = Time.unscaledTime;
+            RapidChainTriggerCount++;
+            LastRapidChainMoves = namesVn;
+
+            int pct = Mathf.RoundToInt(Mathf.Clamp01(confidence01) * 100f);
+            string joined = string.Join(" -> ", namesVn);
+            _lastRecognizedText = joined;
+            _lastHeardSummary = $"CHUỖI NHANH: {joined} ({pct}% • {engineSource})";
+
+            ServiceHub.CombatAudio?.PlayVoiceAck(chain[0].ActionId);
+
+            if (ShowcaseModeActive)
+            {
+                var combined = new VoiceActionBinding
+                {
+                    ActionId = "rapid_chain_showcase",
+                    Category = VoiceCommandCategory.Combo,
+                    ActionKind = VoiceActionKind.CustomCombo,
+                    DisplayNameVn = joined,
+                    DisplayNameEn = "RAPID CHAIN",
+                    SpokenPhrase = joined,
+                    ComboSteps = comboKinds.ToArray(),
+                    Proficiency = 100f,
+                    CooldownSeconds = 0.5f,
+                    Enabled = true
+                };
+                CombatEvents.RaiseShowcaseActionRequested(combined);
+            }
+            else
+            {
+                // Fire sequential VoiceActionRecognized events so FighterController appends all steps into _tacticalQueue!
+                for (int i = 0; i < count; i++)
+                {
+                    CombatEvents.RaiseVoiceActionRecognized(chain[i].Clone(), confidence01, engineSource);
+                }
+            }
+
+            CombatEvents.RaiseRapidVoiceChainQueued(namesVn, confidence01);
+            OnActionTriggeredLocal?.Invoke(chain[0], confidence01, engineSource);
+            OnVoiceStateChanged?.Invoke();
+            return true;
         }
 
         // Legacy 5-slot helpers (keeps existing HUD Voice Deck & verifier scripts 100% intact)
@@ -1103,16 +1377,52 @@ namespace Steelbond.Voice
         private void EvaluateLiveDtwUtterance()
         {
             if (_utterancePcmCount < VoicePrintDtwMatcher.FftSize * 3) return;
-            if (Time.unscaledTime - _lastTriggerRealtime < 0.45f) return;
+            if (Time.unscaledTime - _lastTriggerRealtime < 0.40f) return;
 
             float noiseRms = Mathf.Max(0.003f, _noiseFloor01 / 5.2f);
+
+            // Wave 5 Micro-Pause Rapid Token Splitting (85ms energy-dip detector)
+            // Allows shouting "Một - Hai - Móc!" in one breath to split into 2..5 rapid DTW tokens!
+            var segments = SplitUtteranceByMicroPauses(_utterancePcmBuffer, _utterancePcmCount, noiseRms);
+            if (segments != null && segments.Count >= 2)
+            {
+                var matchedChain = new List<VoiceActionBinding>(segments.Count);
+                float confSum = 0f;
+                for (int s = 0; s < segments.Count && matchedChain.Count < 5; s++)
+                {
+                    int start = segments[s].x;
+                    int len = segments[s].y;
+                    if (len < VoicePrintDtwMatcher.FftSize * 2) continue;
+
+                    float[] slice = new float[len];
+                    Array.Copy(_utterancePcmBuffer, start, slice, 0, len);
+                    var tokenSample = _dtwMatcher.ExtractVoicePrint(slice, len, noiseRms);
+                    if (tokenSample == null) continue;
+
+                    var tokenMatch = _dtwMatcher.MatchUtterance(tokenSample, dtwMinConfidence01 * 0.90f);
+                    if (tokenMatch.Matched && !string.IsNullOrEmpty(tokenMatch.ActionId) &&
+                        _bindingById.TryGetValue(tokenMatch.ActionId, out var binding))
+                    {
+                        matchedChain.Add(binding);
+                        confSum += tokenMatch.Confidence01;
+                    }
+                }
+
+                if (matchedChain.Count >= 2)
+                {
+                    DispatchRapidChain(matchedChain, confSum / matchedChain.Count, "DTW Rapid Stream");
+                    return;
+                }
+            }
+
+            // Standard single-utterance DTW match
             var liveSample = _dtwMatcher.ExtractVoicePrint(_utterancePcmBuffer, _utterancePcmCount, noiseRms);
             if (liveSample == null) return;
 
             var match = _dtwMatcher.MatchUtterance(liveSample, dtwMinConfidence01);
-            if (match.Matched && !string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var binding))
+            if (match.Matched && !string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var singleBinding))
             {
-                DispatchAction(binding, match.Confidence01, "DTW VoicePrint", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
+                DispatchAction(singleBinding, match.Confidence01, "DTW VoicePrint", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
             }
             else if (!string.IsNullOrEmpty(match.ActionId) && _bindingById.TryGetValue(match.ActionId, out var nearest))
             {
@@ -1120,6 +1430,92 @@ namespace Steelbond.Voice
                 _lastHeardSummary = $"Chưa đủ khớp ({pct}% < {Mathf.RoundToInt(dtwMinConfidence01 * 100f)}%) — gần nhất: {nearest.DisplayNameVn}";
                 OnVoiceStateChanged?.Invoke();
             }
+        }
+
+        /// <summary>
+        /// Splits a multi-word spoken breath into individual sub-utterance PCM ranges (startSample, length)
+        /// whenever RMS dips below the micro-pause threshold for >= 85ms between >= 110ms spoken bursts.
+        /// </summary>
+        private static List<Vector2Int> SplitUtteranceByMicroPauses(float[] pcm, int count, float noiseRms)
+        {
+            const int hop = 256; // 16ms @ 16kHz
+            int frames = count / hop;
+            if (frames < 18) return null; // Too short (< ~290ms) to contain 2 tokens + 85ms pause
+
+            float[] rms = new float[frames];
+            float peak = 0f;
+            for (int f = 0; f < frames; f++)
+            {
+                int off = f * hop;
+                double sq = 0.0;
+                for (int i = 0; i < hop; i++)
+                {
+                    float v = pcm[off + i];
+                    sq += v * v;
+                }
+                float r = Mathf.Sqrt((float)(sq / hop));
+                rms[f] = r;
+                if (r > peak) peak = r;
+            }
+
+            float dipThresh = Mathf.Max(noiseRms * 1.45f, peak * 0.13f);
+            const int minPauseFrames = 5;  // 5 * 16ms = 80-85ms micro-pause
+            const int minTokenFrames = 7;  // 7 * 16ms = 112ms minimum syllable burst
+
+            var ranges = new List<Vector2Int>(5);
+            bool inToken = false;
+            int tokenStart = 0;
+            int lowRun = 0;
+
+            for (int f = 0; f < frames; f++)
+            {
+                bool active = rms[f] >= dipThresh;
+                if (!inToken)
+                {
+                    if (active)
+                    {
+                        inToken = true;
+                        tokenStart = f;
+                        lowRun = 0;
+                    }
+                }
+                else
+                {
+                    if (!active)
+                    {
+                        lowRun++;
+                        if (lowRun >= minPauseFrames)
+                        {
+                            int tokenEnd = f - lowRun;
+                            if (tokenEnd - tokenStart + 1 >= minTokenFrames)
+                            {
+                                int s0 = Mathf.Max(0, (tokenStart - 1) * hop);
+                                int s1 = Mathf.Min(count, (tokenEnd + 2) * hop);
+                                ranges.Add(new Vector2Int(s0, s1 - s0));
+                            }
+                            inToken = false;
+                            lowRun = 0;
+                        }
+                    }
+                    else
+                    {
+                        lowRun = 0;
+                    }
+                }
+            }
+
+            if (inToken)
+            {
+                int tokenEnd = frames - 1 - lowRun;
+                if (tokenEnd - tokenStart + 1 >= minTokenFrames)
+                {
+                    int s0 = Mathf.Max(0, (tokenStart - 1) * hop);
+                    int s1 = Mathf.Min(count, (tokenEnd + 2) * hop);
+                    ranges.Add(new Vector2Int(s0, s1 - s0));
+                }
+            }
+
+            return ranges.Count >= 2 ? ranges : null;
         }
 
         // =====================================================================
@@ -1135,9 +1531,14 @@ namespace Steelbond.Voice
             {
                 if (!PhraseRecognitionSystem.isSupported) return;
 
-                var keywords = new List<string>(_phraseToBinding.Keys);
-                if (keywords.Count == 0) return;
+                var keywordSet = new HashSet<string>(_phraseToBinding.Keys, StringComparer.OrdinalIgnoreCase);
+                foreach (var cp in _compoundPhraseToActionIds.Keys)
+                {
+                    keywordSet.Add(cp);
+                }
+                if (keywordSet.Count == 0) return;
 
+                var keywords = new List<string>(keywordSet);
                 _keywordRecognizer = new KeywordRecognizer(keywords.ToArray(), ConfidenceLevel.Low);
                 _keywordRecognizer.OnPhraseRecognized += HandleWindowsPhraseRecognized;
                 _keywordRecognizer.Start();
@@ -1178,10 +1579,18 @@ namespace Steelbond.Voice
             if (!_isListening || _isRecordingSample || _isCalibratingNoise) return;
             if (string.IsNullOrWhiteSpace(args.text)) return;
 
-            if (_phraseToBinding.TryGetValue(args.text.Trim(), out var binding))
+            string key = args.text.Trim();
+            float conf = args.confidence == ConfidenceLevel.High ? 0.96f
+                : args.confidence == ConfidenceLevel.Medium ? 0.85f : 0.74f;
+
+            if (_compoundPhraseToActionIds.TryGetValue(key, out var compoundIds))
             {
-                float conf = args.confidence == ConfidenceLevel.High ? 0.96f
-                    : args.confidence == ConfidenceLevel.Medium ? 0.85f : 0.74f;
+                DispatchCompoundIds(compoundIds, conf, "WinSpeech Rapid");
+                return;
+            }
+
+            if (_phraseToBinding.TryGetValue(key, out var binding))
+            {
                 DispatchAction(binding, conf, "Windows Speech", bypassCooldown: false, forceShowcase: ShowcaseModeActive);
             }
         }

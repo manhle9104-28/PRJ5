@@ -42,6 +42,7 @@ namespace Steelbond.Combat
             public float HitStopSeconds;
             public bool IsHeavy;
             public bool IsHighAttack;
+            public bool IsHeavyWindup;
         }
 
         private struct QueuedStrike
@@ -115,6 +116,8 @@ namespace Steelbond.Combat
         private float _wakeupInvulnTimer;
         private float _hitStopTimer;
         private float _stumbleLockTimer;
+        private float _guardCrushTimer;
+        private float _counterStaggerTimer;
         private float _servoWhirCooldown;
         private bool _isReplayPaused;
 
@@ -144,6 +147,7 @@ namespace Steelbond.Combat
         private readonly RaycastHit[] _sphereCastBuffer = new RaycastHit[24];
         private readonly Collider[] _overlapBuffer = new Collider[24];
         private SelfCollisionCapsule[] _ownSelfCapsules = Array.Empty<SelfCollisionCapsule>();
+        private BodyPartHitbox[] _ownArmorHitboxes = Array.Empty<BodyPartHitbox>();
         private bool _opponentCapsulesBound;
 
         // QA / Verification telemetry
@@ -151,13 +155,18 @@ namespace Steelbond.Combat
         private float _lastContactSurfaceDistanceMeters;
         private float _lastImpactSpeedMps;
         private int _whiffCount;
+        private int _counterBreakerCount;
+        private int _guardCrushCount;
+        private int _comboLinkCancelCount;
 
         // Combo & Voice Command queue
-        private readonly Queue<QueuedStrike> _attackQueue = new Queue<QueuedStrike>(6);
-        private readonly Queue<QueuedTacticalAction> _tacticalQueue = new Queue<QueuedTacticalAction>(8);
+        private readonly Queue<QueuedStrike> _attackQueue = new Queue<QueuedStrike>(8);
+        private readonly Queue<QueuedTacticalAction> _tacticalQueue = new Queue<QueuedTacticalAction>(10);
         private Vector2 _voiceMoveOverride;
         private float _voiceMoveTimer;
         private float _lastShowcaseTriggerTime = -10f;
+        private float _lastVoiceBindingTime = -10f;
+        private float _lastShadowShowcaseStrikeTime = -10f;
         private float _voiceExecutionDelayTimer;
         private VoiceCommandSlot _pendingVoiceSlot;
 
@@ -190,6 +199,10 @@ namespace Steelbond.Combat
         public AttackMotionPhase CurrentAttackPhase => _attackPhase;
         public AttackType CurrentAttackType => _currentSpec.Type;
         public bool IsKnockedDown => limbDamage != null && limbDamage.Vitals != null && limbDamage.Vitals.IsKnockedDown;
+        public bool IsInHeavyWindup => _isAttacking && _attackPhase == AttackMotionPhase.Telegraph && _currentSpec.IsHeavyWindup;
+        public bool IsGuardCrushed => _guardCrushTimer > 0f || (limbDamage != null && limbDamage.IsGuardCrushed);
+        public bool IsCounterStaggered => _counterStaggerTimer > 0f;
+        public bool IsStaggerLocked => _guardCrushTimer > 0f || _counterStaggerTimer > 0f || _stumbleLockTimer > 0f;
         public bool IsInCounterWindow => _isAttacking && (_attackPhase == AttackMotionPhase.Telegraph || _attackPhase == AttackMotionPhase.Recoil);
         public bool IsSlipping => _slipTimer > 0f && (_activeGuard == GuardState.SlipLeft || _activeGuard == GuardState.SlipRight);
         public GameMatchPhase CurrentPhase => currentPhase;
@@ -198,7 +211,12 @@ namespace Steelbond.Combat
         public float LastContactSurfaceDistanceMeters => _lastContactSurfaceDistanceMeters;
         public float LastImpactSpeedMps => _lastImpactSpeedMps;
         public int WhiffCount => _whiffCount;
+        public int CounterBreakerCount => _counterBreakerCount;
+        public int GuardCrushCount => _guardCrushCount;
+        public int ComboLinkCancelCount => _comboLinkCancelCount;
+        public int TacticalQueueCount => _tacticalQueue.Count + _attackQueue.Count;
         public SelfCollisionCapsule[] OwnSelfCapsules => _ownSelfCapsules;
+        public BodyPartHitbox[] OwnArmorHitboxes => _ownArmorHitboxes;
 
         private void Awake()
         {
@@ -350,10 +368,18 @@ namespace Steelbond.Combat
             }
 
             BodyPartHitbox[] hitboxes = searchRoot.GetComponentsInChildren<BodyPartHitbox>(true);
+            var armorList = new List<BodyPartHitbox>(hitboxes.Length);
             for (int i = 0; i < hitboxes.Length; i++)
             {
-                if (hitboxes[i] != null) hitboxes[i].FighterIndex = fighterIndex;
+                BodyPartHitbox hb = hitboxes[i];
+                if (hb == null) continue;
+                hb.FighterIndex = fighterIndex;
+                if (!hb.IsGuardSurface && hb.HitCollider != null)
+                {
+                    armorList.Add(hb);
+                }
             }
+            _ownArmorHitboxes = armorList.ToArray();
         }
 
         private void SyncOpponentCapsulesToAnimator()
@@ -361,12 +387,15 @@ namespace Steelbond.Combat
             FighterController opp = ResolveOpponent();
             if (opp != null && boxingAnimator != null)
             {
-                if (opp._ownSelfCapsules == null || opp._ownSelfCapsules.Length == 0)
+                if (opp._ownSelfCapsules == null || opp._ownSelfCapsules.Length == 0 ||
+                    opp._ownArmorHitboxes == null || opp._ownArmorHitboxes.Length == 0)
                 {
                     opp.RefreshStrikeVolumes();
                 }
                 boxingAnimator.SetOpponentCapsules(opp._ownSelfCapsules);
-                _opponentCapsulesBound = opp._ownSelfCapsules != null && opp._ownSelfCapsules.Length > 0;
+                boxingAnimator.SetOpponentArmorHitboxes(opp._ownArmorHitboxes);
+                _opponentCapsulesBound = (opp._ownSelfCapsules != null && opp._ownSelfCapsules.Length > 0) ||
+                                         (opp._ownArmorHitboxes != null && opp._ownArmorHitboxes.Length > 0);
             }
         }
 
@@ -413,6 +442,7 @@ namespace Steelbond.Combat
         public void SetGuard(GuardState guard)
         {
             if (IsKnockedDown || _isReplayPaused) return;
+            if (guard != GuardState.None && (IsGuardCrushed || _counterStaggerTimer > 0f)) return;
 
             if (guard == GuardState.SlipLeft || guard == GuardState.SlipRight)
             {
@@ -425,6 +455,88 @@ namespace Steelbond.Combat
             _activeGuard = guard;
             if (limbDamage != null) limbDamage.SetGuardState(_activeGuard);
             if (boxingAnimator != null) boxingAnimator.SetGuardState(_activeGuard);
+        }
+
+        /// <summary>
+        /// Wave 5 Charlie-Atom Webcam Shadowing API: mirrors player head/shoulder lean, crouch, guard,
+        /// and punch/kick triggers live on the 3D robot in BOTH HangarInspect AND Fighting phases.
+        /// </summary>
+        public void ApplyShadowPoseInput(float leanX, float crouch01, bool highGuard, AttackType? triggeredStrike = null)
+        {
+            if (!gameObject.activeInHierarchy || IsKnockedDown || _isReplayPaused) return;
+
+            boxingAnimator?.SetShadowPoseOverride(leanX, crouch01, highGuard);
+
+            if (currentPhase == GameMatchPhase.HangarInspect)
+            {
+                if (triggeredStrike.HasValue && Time.unscaledTime - _lastShadowShowcaseStrikeTime >= 0.24f)
+                {
+                    _lastShadowShowcaseStrikeTime = Time.unscaledTime;
+                    VoiceActionKind kind = MapAttackTypeToVoiceActionKind(triggeredStrike.Value);
+                    if (kind != VoiceActionKind.None)
+                    {
+                        boxingAnimator?.PlayShowcaseSequence(new[] { kind });
+                    }
+                }
+                return;
+            }
+
+            if (currentPhase != GameMatchPhase.Fighting || !isEnabled || IsStaggerLocked) return;
+
+            if (highGuard)
+            {
+                if (!_isAttacking && _slipTimer <= 0f) SetGuard(GuardState.HighGuard);
+            }
+            else if (crouch01 > 0.55f)
+            {
+                if (!_isAttacking && _slipTimer <= 0f) SetGuard(GuardState.LowGuard);
+            }
+            else if (Mathf.Abs(leanX) > 0.65f && _slipCooldown <= 0f && !_isAttacking)
+            {
+                TryTriggerSlip(leanX < 0f ? GuardState.SlipLeft : GuardState.SlipRight);
+            }
+            else if (_forcedGuardTimer <= 0f && _slipTimer <= 0f &&
+                     (_activeGuard == GuardState.HighGuard || _activeGuard == GuardState.LowGuard))
+            {
+                SetGuard(GuardState.None);
+            }
+
+            if (triggeredStrike.HasValue)
+            {
+                QueueAttackAutoTarget(triggeredStrike.Value);
+            }
+        }
+
+        public void ApplyCounterBreakerStagger(float durationSeconds, BodyPartId hitPart, float sideSign)
+        {
+            if (IsKnockedDown) return;
+            CancelCurrentAttack();
+            _attackQueue.Clear();
+            _tacticalQueue.Clear();
+            _voiceMoveTimer = 0f;
+            _voiceMoveOverride = Vector2.zero;
+            _activeGuard = GuardState.None;
+            _forcedGuardTimer = 0f;
+            _counterStaggerTimer = Mathf.Max(_counterStaggerTimer, durationSeconds);
+            limbDamage?.SetGuardState(GuardState.None);
+            boxingAnimator?.SetGuardState(GuardState.None);
+            boxingAnimator?.TriggerHeavyStagger(1.0f, hitPart, sideSign);
+        }
+
+        public void ApplyGuardCrushStagger(float durationSeconds, BodyPartId hitPart, float sideSign)
+        {
+            if (IsKnockedDown) return;
+            CancelCurrentAttack();
+            _attackQueue.Clear();
+            _tacticalQueue.Clear();
+            _voiceMoveTimer = 0f;
+            _voiceMoveOverride = Vector2.zero;
+            _activeGuard = GuardState.None;
+            _forcedGuardTimer = 0f;
+            _guardCrushTimer = Mathf.Max(_guardCrushTimer, durationSeconds);
+            limbDamage?.SetGuardState(GuardState.None);
+            boxingAnimator?.SetGuardState(GuardState.None);
+            boxingAnimator?.TriggerHeavyStagger(0.95f, hitPart, sideSign);
         }
 
         /// <summary>
@@ -463,8 +575,10 @@ namespace Steelbond.Combat
         }
 
         /// <summary>
-        /// Executes any Wave 3 VoiceActionBinding (7 Punches, 4 Kicks, 8 Movement/Defense actions,
+        /// Executes any Wave 3/5 VoiceActionBinding (7 Punches, 4 Kicks, 8 Movement/Defense actions,
         /// or arbitrary multi-step CustomCombo) during live Fighting with Bond & Proficiency bonuses.
+        /// Wave 5 Noisy-Boy Rapid-Fire Voice Chaining: rapid sequential offensive tokens APPEND to
+        /// _tacticalQueue instead of wiping earlier queued strikes; emergency defense interrupts cleanly.
         /// </summary>
         public void ExecuteVoiceActionBinding(VoiceActionBinding binding, float confidence01 = 1f)
         {
@@ -474,21 +588,39 @@ namespace Steelbond.Combat
                 PlayShowcaseAction(binding);
                 return;
             }
+            if (IsStaggerLocked) return;
 
             float proficiency01 = Mathf.Clamp01(binding.Proficiency / 100f);
             int bond = limbDamage != null ? limbDamage.BondLevel : 1;
             float voiceDmgBonus = 1.0f + (proficiency01 >= 0.80f ? 0.08f : 0.0f) + Mathf.Min(0.06f, bond * 0.0012f);
             float voiceSpeedBonus = proficiency01 >= 0.80f ? 1.15f : (proficiency01 < 0.30f ? 0.92f : 1.05f);
 
-            _attackQueue.Clear();
-            _tacticalQueue.Clear();
-            _voiceMoveTimer = 0f;
-            _voiceMoveOverride = Vector2.zero;
+            bool isEmergencyDefense = binding.Category == VoiceCommandCategory.MovementDefense &&
+                                      VoiceActionBinding.TryGetGuardState(binding.ActionKind, out GuardState _);
+
+            bool isRapidChain = !isEmergencyDefense &&
+                                ((Time.unscaledTime - _lastVoiceBindingTime <= 0.95f) ||
+                                 _isAttacking ||
+                                 _attackQueue.Count > 0 ||
+                                 _tacticalQueue.Count > 0);
+            _lastVoiceBindingTime = Time.unscaledTime;
+
+            if (isEmergencyDefense || !isRapidChain)
+            {
+                _attackQueue.Clear();
+                _tacticalQueue.Clear();
+                _voiceMoveTimer = 0f;
+                _voiceMoveOverride = Vector2.zero;
+            }
+
+            const int MaxTotalQueuedSteps = 8;
+            int enqueuedNow = 0;
 
             if (binding.ActionKind == VoiceActionKind.CustomCombo && binding.ComboSteps != null && binding.ComboSteps.Length > 0)
             {
                 for (int i = 0; i < binding.ComboSteps.Length; i++)
                 {
+                    if (_attackQueue.Count + _tacticalQueue.Count >= MaxTotalQueuedSteps) break;
                     VoiceActionKind step = binding.ComboSteps[i];
                     if (step == VoiceActionKind.None || step == VoiceActionKind.CustomCombo) continue;
                     // Finisher hit of a combo earns a clean +8% armor-break surge!
@@ -499,9 +631,10 @@ namespace Steelbond.Combat
                         DamageBonusMultiplier = stepDmg,
                         SpeedBonusMultiplier = voiceSpeedBonus
                     });
+                    enqueuedNow++;
                 }
             }
-            else if (binding.ActionKind != VoiceActionKind.None)
+            else if (binding.ActionKind != VoiceActionKind.None && _attackQueue.Count + _tacticalQueue.Count < MaxTotalQueuedSteps)
             {
                 _tacticalQueue.Enqueue(new QueuedTacticalAction
                 {
@@ -509,9 +642,10 @@ namespace Steelbond.Combat
                     DamageBonusMultiplier = voiceDmgBonus,
                     SpeedBonusMultiplier = voiceSpeedBonus
                 });
+                enqueuedNow++;
             }
 
-            if (_tacticalQueue.Count == 0) return;
+            if (enqueuedNow == 0 && _tacticalQueue.Count == 0) return;
 
             ProcessTacticalActionQueue();
 
@@ -690,6 +824,16 @@ namespace Steelbond.Combat
             if (_counterBuffTimer > 0f) _counterBuffTimer -= dt;
             if (_wakeupInvulnTimer > 0f) _wakeupInvulnTimer -= dt;
             if (_stumbleLockTimer > 0f) _stumbleLockTimer -= dt;
+            if (_counterStaggerTimer > 0f) _counterStaggerTimer = Mathf.Max(0f, _counterStaggerTimer - dt);
+            if (_guardCrushTimer > 0f)
+            {
+                _guardCrushTimer -= dt;
+                if (_guardCrushTimer <= 0f)
+                {
+                    _guardCrushTimer = 0f;
+                    limbDamage?.RecoverFromGuardCrush();
+                }
+            }
 
             // Forced defensive voice guard (e.g. IRON GUARD / HighGuard / LowGuard)
             if (_forcedGuardTimer > 0f)
@@ -743,10 +887,10 @@ namespace Steelbond.Combat
             }
 
             // Read Player Direct Controls OR AI movement input
-            Vector2 moveInput = _externalMoveInput;
+            Vector2 moveInput = IsStaggerLocked ? Vector2.zero : _externalMoveInput;
             if (isPlayerControlled)
             {
-                moveInput = ReadPlayerCombatInput();
+                moveInput = IsStaggerLocked ? Vector2.zero : ReadPlayerCombatInput();
             }
 
             // Apply active tactical voice footwork step when player isn't overriding with stick/WASD
@@ -923,7 +1067,7 @@ namespace Steelbond.Combat
             float legMult = limbDamage != null ? limbDamage.GetLegMobilityMultiplier() : 1f;
             float guardMult = (_activeGuard == GuardState.HighGuard || _activeGuard == GuardState.LowGuard) ? 0.55f : 1.0f;
             float attackMult = _isAttacking ? 0.25f : 1.0f;
-            float stumbleMult = _stumbleLockTimer > 0f ? 0.25f : 1.0f;
+            float stumbleMult = IsStaggerLocked ? 0.22f : 1.0f;
             float maxSpeed = baseMoveSpeed * legMult * guardMult * attackMult * stumbleMult;
 
             // Fighter-relative movement (W advances toward opponent, A/D circles around opponent)
@@ -990,10 +1134,10 @@ namespace Steelbond.Combat
             float speedBonus)
         {
             if (!isEnabled || IsKnockedDown || _isReplayPaused || currentPhase != GameMatchPhase.Fighting) return;
-            if (_stumbleLockTimer > 0f) return;
+            if (IsStaggerLocked) return;
 
-            // Cap buffer queue cleanly so inputs stay snappy
-            if (_attackQueue.Count >= 4) return;
+            // Cap buffer queue cleanly so rapid combos stay snappy
+            if (_attackQueue.Count >= 6) return;
 
             _attackQueue.Enqueue(new QueuedStrike
             {
@@ -1010,7 +1154,7 @@ namespace Steelbond.Combat
         {
             if (!_isAttacking)
             {
-                if (_attackQueue.Count > 0 && _slipTimer <= 0f)
+                if (_attackQueue.Count > 0 && _slipTimer <= 0f && !IsStaggerLocked)
                 {
                     StartNextQueuedAttack(_attackQueue.Dequeue());
                 }
@@ -1018,7 +1162,8 @@ namespace Steelbond.Combat
             }
 
             float limbSpeed = limbDamage != null ? limbDamage.GetAttackSpeedMultiplier(_currentSpec.AttackingArm) : 1f;
-            float speedScale = Mathf.Clamp(limbSpeed * _currentStrike.SpeedBonusMultiplier, 0.45f, 1.45f);
+            float underdogMult = limbDamage != null ? limbDamage.UnderdogSpeedMultiplier : 1f;
+            float speedScale = Mathf.Clamp(limbSpeed * _currentStrike.SpeedBonusMultiplier * underdogMult, 0.45f, 1.55f);
             float jitterPenalty = (limbDamage != null && limbDamage.HasCalibrationJitter && _attackPhase == AttackMotionPhase.Telegraph) ? 0.08f : 0f;
 
             _attackPhaseElapsed += dt;
@@ -1098,13 +1243,39 @@ namespace Steelbond.Combat
                     float progress = dur > 0.001f ? Mathf.Clamp01(_attackPhaseElapsed / dur) : 1f;
                     boxingAnimator?.SetAttackState(_currentSpec.Type, AttackMotionPhase.Recoil, progress);
 
-                    // Smooth combo cancel on final 25% of recoil if another strike is queued (blocked if whiffed heavy!)
-                    if (_attackQueue.Count > 0 && progress >= 0.72f && _recoilOverextensionMultiplier <= 1.20f)
+                    // Wave 5 Noisy-Boy Combo Link-Cancel: smoothly pivot into the next queued strike at 38% Recoil!
+                    if (progress >= 0.38f && _recoilOverextensionMultiplier <= 1.20f && !IsStaggerLocked)
                     {
-                        _isAttacking = false;
-                        boxingAnimator?.ClearAttackState();
-                        StartNextQueuedAttack(_attackQueue.Dequeue());
-                        return;
+                        if (_attackQueue.Count > 0)
+                        {
+                            _comboLinkCancelCount++;
+                            _isAttacking = false;
+                            boxingAnimator?.ClearAttackState();
+                            StartNextQueuedAttack(_attackQueue.Dequeue());
+                            return;
+                        }
+                        if (_tacticalQueue.Count > 0 &&
+                            VoiceActionBinding.TryGetAttackType(_tacticalQueue.Peek().Kind, out AttackType chainedTacticalAtk))
+                        {
+                            QueuedTacticalAction nextAct = _tacticalQueue.Dequeue();
+                            if (chainedTacticalAtk == AttackType.OverdriveHaymaker)
+                            {
+                                limbDamage?.AddOverdriveCharge(35f);
+                            }
+                            _comboLinkCancelCount++;
+                            _isAttacking = false;
+                            boxingAnimator?.ClearAttackState();
+                            StartNextQueuedAttack(new QueuedStrike
+                            {
+                                Attack = chainedTacticalAtk,
+                                PreferredTarget = BodyPartId.Head,
+                                UseExplicitTarget = false,
+                                FromVoiceCommand = true,
+                                DamageBonusMultiplier = nextAct.DamageBonusMultiplier,
+                                SpeedBonusMultiplier = nextAct.SpeedBonusMultiplier
+                            });
+                            return;
+                        }
                     }
 
                     if (_attackPhaseElapsed >= dur)
@@ -1171,6 +1342,16 @@ namespace Steelbond.Combat
             _recoilOverextensionMultiplier = 1f;
             _hasPrevStrikeWorldCenter = false;
             UpdateLivePunchAimTarget();
+
+            // Wave 5 Twin-Cities Heavy Windup Broadcast (enables HUD/VFX/Audio telegraph & Counter-Breaker window!)
+            if (spec.IsHeavyWindup)
+            {
+                float limbSpeed = limbDamage != null ? limbDamage.GetAttackSpeedMultiplier(spec.AttackingArm) : 1f;
+                float underdogMult = limbDamage != null ? limbDamage.UnderdogSpeedMultiplier : 1f;
+                float speedScale = Mathf.Clamp(limbSpeed * strike.SpeedBonusMultiplier * underdogMult, 0.45f, 1.55f);
+                float windupDur = spec.TelegraphDuration / speedScale;
+                CombatEvents.RaiseHeavyWindupStarted(fighterIndex, spec.Type, spec.AttackingArm, windupDur);
+            }
         }
 
         // ------------------------------------------------------------------
@@ -1431,10 +1612,10 @@ namespace Steelbond.Combat
                                                  !defender.IsAttacking);
             _wasBlockedThisSwing = wasBlocked;
 
-            // STOP THE STRIKING GLOVE FLUSH AT THE CONTACT SURFACE (ZERO PENETRATION!)
+            // STOP THE STRIKING GLOVE FLUSH OUTSIDE THE CONTACT SURFACE (STRICT ZERO PENETRATION!)
             if (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm)
             {
-                Vector3 stoppedGloveCenter = exactContactPoint + contactNormal * (strikerRadius * 0.96f);
+                Vector3 stoppedGloveCenter = exactContactPoint + contactNormal * (strikerRadius * 1.015f);
                 boxingAnimator?.LockArmToContactPoint(_currentSpec.AttackingArm == BodyPartId.LeftArm, stoppedGloveCenter);
             }
 
@@ -1454,13 +1635,26 @@ namespace Steelbond.Combat
                 : 0f;
 
             float mArmor = defender.limbDamage != null ? defender.limbDamage.GetArmorDamageMultiplier(targetPart) : 1f;
-            bool isCounter = defender.IsInCounterWindow || _counterBuffTimer > 0f;
-            float mCounter = isCounter ? 1.30f : 1.0f;
+
+            // Wave 5 Real-Steel Mechanic #1: Twin-Cities Counter-Breaker (⚡ PHÁ ĐÒN!)
+            bool wasCounterBreaker = !wasBlocked && defender.IsInHeavyWindup;
+            bool isCounter = wasCounterBreaker || defender.IsInCounterWindow || _counterBuffTimer > 0f;
+            float mCounter = wasCounterBreaker ? 1.35f : (isCounter ? 1.30f : 1.0f);
             if (_counterBuffTimer > 0f) _counterBuffTimer = 0f;
+
+            // Wave 5 Real-Steel Mechanic #2: Guard Stability Drain & Guard Crush (💥 VỠ THỦ!)
+            bool causedGuardCrush = false;
+            if (wasBlocked && defender.limbDamage != null)
+            {
+                float baseGuardDrain = _currentSpec.Type == AttackType.OverdriveHaymaker ? 44f
+                    : (_currentSpec.IsHeavy ? 28f : 13f);
+                float guardDrain = baseGuardDrain * Mathf.Clamp(speedFactor, 0.75f, 1.35f);
+                causedGuardCrush = defender.limbDamage.DrainGuardStability(guardDrain);
+            }
 
             float rawDamage = _currentSpec.BaseDamage * limbDmgMult * speedFactor * hitboxMult * mCounter * _currentStrike.DamageBonusMultiplier;
             float finalDamage = rawDamage * (1f - guardMitigation) * mArmor;
-            float balanceDmg = _currentSpec.BalanceDamage * speedFactor * (wasBlocked ? 0.35f : (isCounter ? 1.35f : 1.0f));
+            float balanceDmg = _currentSpec.BalanceDamage * speedFactor * (wasBlocked ? (causedGuardCrush ? 1.0f : 0.35f) : (wasCounterBreaker ? 1.55f : (isCounter ? 1.35f : 1.0f)));
             float heatAdded = _currentSpec.HeatGenerated * (wasBlocked ? 0.4f : 1.0f);
 
             Vector3 flatNormal = new Vector3(contactNormal.x, 0f, contactNormal.z);
@@ -1485,7 +1679,7 @@ namespace Steelbond.Combat
                 triggersKnockdown = balanceDepleted || legsCollapsed || heavyCriticalDrop;
             }
 
-            bool isCritical = dmgResult.NewIntegrity <= 25f || _currentSpec.Type == AttackType.OverdriveHaymaker || isCounter;
+            bool isCritical = dmgResult.NewIntegrity <= 25f || _currentSpec.Type == AttackType.OverdriveHaymaker || isCounter || causedGuardCrush;
 
             var hitInfo = new AttackHitInfo
             {
@@ -1500,6 +1694,8 @@ namespace Steelbond.Combat
                 WasBlocked = wasBlocked,
                 WasCounterHit = isCounter,
                 WasCritical = isCritical,
+                WasCounterBreaker = wasCounterBreaker,
+                CausedGuardCrush = causedGuardCrush,
                 CausedArmorDetach = dmgResult.CausedArmorDetach,
                 CausedKnockdown = triggersKnockdown,
                 HitPoint = exactContactPoint,
@@ -1513,26 +1709,50 @@ namespace Steelbond.Combat
             if (limbDamage != null)
             {
                 limbDamage.RecordOffensiveStats(dmgResult.EffectiveDamage, !wasBlocked, dmgResult.CausedArmorDetach);
-                limbDamage.AddOverdriveCharge(wasBlocked ? 4f : (_currentSpec.IsHeavy ? 14f : 9f));
-                if (!wasBlocked && (_currentStrike.FromVoiceCommand || isCounter))
+                limbDamage.AddOverdriveCharge(wasBlocked ? (causedGuardCrush ? 18f : 4f) : (_currentSpec.IsHeavy ? 14f : 9f));
+                if (wasCounterBreaker)
+                {
+                    limbDamage.AwardBondXp(18);
+                }
+                else if (causedGuardCrush)
+                {
+                    limbDamage.AwardBondXp(16);
+                }
+                else if (!wasBlocked && (_currentStrike.FromVoiceCommand || isCounter))
                 {
                     limbDamage.AwardBondXp(_currentStrike.FromVoiceCommand ? 14 : 8);
                 }
             }
 
-            // Apply crisp Hit-Stop freeze (40ms-75ms) to both fighters!
+            // Apply crisp Hit-Stop freeze (45ms-85ms) to both fighters!
             float hitStop = wasBlocked ? 0.032f : _currentSpec.HitStopSeconds;
             if (dmgResult.CausedArmorDetach || isCounter) hitStop = Mathf.Max(hitStop, 0.075f);
+            if (wasCounterBreaker) hitStop = Mathf.Max(hitStop, 0.085f);
+            if (causedGuardCrush) hitStop = Mathf.Max(hitStop, 0.080f);
             ApplyHitStop(hitStop);
             defender.ApplyHitStop(hitStop);
 
-            // Defender directional hit-flinch & pushback
+            // Defender directional hit-flinch, Counter-Breaker interrupt, Guard Crush shatter & pushback
             float sideSign = _currentSpec.AttackingArm == BodyPartId.LeftArm ? 1f : -1f;
-            float flinchIntensity = wasBlocked ? 0.30f : (_currentSpec.IsHeavy ? 0.95f : 0.62f);
+            float flinchIntensity = wasBlocked ? (causedGuardCrush ? 0.95f : 0.30f) : (_currentSpec.IsHeavy || wasCounterBreaker ? 0.98f : 0.62f);
             float knockbackDist = _currentSpec.Type == AttackType.FrontPushKick
                 ? (wasBlocked ? 0.26f : 0.68f)
-                : (wasBlocked ? 0.10f : (_currentSpec.IsHeavy ? 0.34f : 0.18f));
-            defender.boxingAnimator?.TriggerHitReaction(targetPart, flinchIntensity, sideSign);
+                : (wasBlocked ? (causedGuardCrush ? 0.36f : 0.10f) : (_currentSpec.IsHeavy || wasCounterBreaker ? 0.38f : 0.18f));
+
+            if (wasCounterBreaker)
+            {
+                _counterBreakerCount++;
+                defender.ApplyCounterBreakerStagger(0.78f, targetPart, sideSign);
+            }
+            else if (causedGuardCrush)
+            {
+                _guardCrushCount++;
+                defender.ApplyGuardCrushStagger(1.10f, targetPart, sideSign);
+            }
+            else
+            {
+                defender.boxingAnimator?.TriggerHitReaction(targetPart, flinchIntensity, sideSign);
+            }
             defender.ApplyKnockback(-flatNormal * knockbackDist);
 
             // VFX sparks spawn at the EXACT swept contact point (Image 6!), Audio, Camera Shake, Screen Feedback
@@ -1540,9 +1760,10 @@ namespace Steelbond.Combat
             ServiceHub.CombatAudio?.PlayImpact(hitInfo);
 
             float shakeAmp = wasBlocked ? 0.08f : (_currentSpec.IsHeavy ? 0.28f : 0.14f);
+            if (wasCounterBreaker || causedGuardCrush) shakeAmp = Mathf.Max(shakeAmp, 0.38f);
             if (dmgResult.CausedArmorDetach || triggersKnockdown) shakeAmp = 0.42f;
-            ServiceHub.CameraDirector?.TriggerCameraShake(shakeAmp, wasBlocked ? 0.10f : 0.22f);
-            ServiceHub.CombatVfx?.TriggerImpactScreenFeedback(wasBlocked ? 0.2f : (isCritical ? 0.85f : 0.45f), defender.FighterIndex == 0);
+            ServiceHub.CameraDirector?.TriggerCameraShake(shakeAmp, wasBlocked && !causedGuardCrush ? 0.10f : 0.24f);
+            ServiceHub.CombatVfx?.TriggerImpactScreenFeedback(wasBlocked && !causedGuardCrush ? 0.2f : (isCritical ? 0.85f : 0.45f), defender.FighterIndex == 0);
 
             if (dmgResult.CausedArmorDetach)
             {
@@ -1553,6 +1774,15 @@ namespace Steelbond.Combat
             if (!wasBlocked && dmgResult.NewIntegrity < 55f && defender.Rig != null)
             {
                 ServiceHub.CombatVfx?.SpawnHydraulicLeak(defender.Rig.GetPrimaryVfxAnchor(targetPart), targetPart, 1f - (dmgResult.NewIntegrity / 100f));
+            }
+
+            if (wasCounterBreaker)
+            {
+                CombatEvents.RaiseCounterBreakerLanded(fighterIndex, defender.FighterIndex, exactContactPoint);
+            }
+            if (causedGuardCrush)
+            {
+                CombatEvents.RaiseGuardCrushed(defender.FighterIndex, exactContactPoint);
             }
 
             CombatEvents.RaiseHitLanded(hitInfo);
@@ -1769,7 +1999,7 @@ namespace Steelbond.Combat
 
         private void ProcessTacticalActionQueue()
         {
-            if (_tacticalQueue.Count == 0 || !isEnabled || IsKnockedDown || currentPhase != GameMatchPhase.Fighting)
+            if (_tacticalQueue.Count == 0 || !isEnabled || IsKnockedDown || IsStaggerLocked || currentPhase != GameMatchPhase.Fighting)
             {
                 return;
             }
@@ -1943,7 +2173,28 @@ namespace Steelbond.Combat
             _wakeupInvulnTimer = 0f;
             _hitStopTimer = 0f;
             _stumbleLockTimer = 0f;
+            _guardCrushTimer = 0f;
+            _counterStaggerTimer = 0f;
             _isReplayPaused = false;
+        }
+
+        private static VoiceActionKind MapAttackTypeToVoiceActionKind(AttackType attack)
+        {
+            switch (attack)
+            {
+                case AttackType.LeftJab: return VoiceActionKind.LeftJab;
+                case AttackType.RightCross: return VoiceActionKind.RightCross;
+                case AttackType.LeftHook: return VoiceActionKind.LeftHook;
+                case AttackType.RightHook: return VoiceActionKind.RightHook;
+                case AttackType.Uppercut: return VoiceActionKind.Uppercut;
+                case AttackType.BodyRip: return VoiceActionKind.BodyRip;
+                case AttackType.OverdriveHaymaker: return VoiceActionKind.OverdriveHaymaker;
+                case AttackType.LowLegKick: return VoiceActionKind.LowLegKick;
+                case AttackType.FrontPushKick: return VoiceActionKind.FrontPushKick;
+                case AttackType.RoundhouseKick: return VoiceActionKind.RoundhouseKick;
+                case AttackType.KneeStrike: return VoiceActionKind.KneeStrike;
+                default: return VoiceActionKind.None;
+            }
         }
 
         private FighterController ResolveOpponent()
@@ -1974,7 +2225,7 @@ namespace Steelbond.Combat
             switch (type)
             {
                 case AttackType.LeftJab:
-                    // Wave 4 Boxing timing: 50ms chamber, 90ms exponential snap to >=172 deg, 40ms hold, 140ms snap-back
+                    // Wave 5 Multi-Ton Heavyweight Jab: 115ms coil -> 135ms >=172 deg snap -> 55ms hold -> 210ms retract
                     return new AttackSpec
                     {
                         Type = AttackType.LeftJab,
@@ -1986,19 +2237,20 @@ namespace Steelbond.Combat
                         StaminaCost = 6f,
                         HeatGenerated = 3.5f,
                         BalanceDamage = 8f,
-                        TelegraphDuration = 0.050f,
-                        ActiveDuration = 0.090f,
-                        HitHoldDuration = 0.040f,
-                        RecoilDuration = 0.140f,
+                        TelegraphDuration = 0.115f,
+                        ActiveDuration = 0.135f,
+                        HitHoldDuration = 0.055f,
+                        RecoilDuration = 0.210f,
                         ReachMeters = 1.65f,
                         LungeDistance = 0.24f,
-                        HitStopSeconds = 0.045f,
+                        HitStopSeconds = 0.048f,
                         IsHeavy = false,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = false
                     };
 
                 case AttackType.RightCross:
-                    // Wave 4 Boxing Cross: 65ms chamber, 95ms snap + 40 deg hip/shoulder torque, 45ms hold, 155ms snap-back
+                    // Wave 5 Multi-Ton Heavyweight Cross: 200ms load -> 155ms >=172 deg drive -> 65ms hold -> 270ms recovery
                     return new AttackSpec
                     {
                         Type = AttackType.RightCross,
@@ -2010,18 +2262,20 @@ namespace Steelbond.Combat
                         StaminaCost = 11f,
                         HeatGenerated = 7.5f,
                         BalanceDamage = 16f,
-                        TelegraphDuration = 0.065f,
-                        ActiveDuration = 0.095f,
-                        HitHoldDuration = 0.045f,
-                        RecoilDuration = 0.155f,
+                        TelegraphDuration = 0.200f,
+                        ActiveDuration = 0.155f,
+                        HitHoldDuration = 0.065f,
+                        RecoilDuration = 0.270f,
                         ReachMeters = 1.78f,
                         LungeDistance = 0.34f,
-                        HitStopSeconds = 0.055f,
+                        HitStopSeconds = 0.058f,
                         IsHeavy = false,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = false
                     };
 
                 case AttackType.LeftHook:
+                    // Wave 5 Lead Hook: 235ms load -> 165ms 90 deg arc -> 65ms hold -> 290ms recovery
                     return new AttackSpec
                     {
                         Type = AttackType.LeftHook,
@@ -2033,18 +2287,20 @@ namespace Steelbond.Combat
                         StaminaCost = 13f,
                         HeatGenerated = 9.5f,
                         BalanceDamage = 19f,
-                        TelegraphDuration = 0.100f,
-                        ActiveDuration = 0.105f,
-                        HitHoldDuration = 0.045f,
-                        RecoilDuration = 0.175f,
+                        TelegraphDuration = 0.235f,
+                        ActiveDuration = 0.165f,
+                        HitHoldDuration = 0.065f,
+                        RecoilDuration = 0.290f,
                         ReachMeters = 1.48f,
                         LungeDistance = 0.26f,
-                        HitStopSeconds = 0.062f,
+                        HitStopSeconds = 0.064f,
                         IsHeavy = true,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = false
                     };
 
                 case AttackType.RightHook:
+                    // Wave 5 Twin-Cities Heavy Shoulder-Pull Rear Hook: 330ms coil -> 170ms smash -> 70ms hold -> 350ms follow-through
                     return new AttackSpec
                     {
                         Type = AttackType.RightHook,
@@ -2052,22 +2308,24 @@ namespace Steelbond.Combat
                         DefaultTarget = BodyPartId.Head,
                         AlternateTarget = BodyPartId.LeftArm,
                         AlternateChance = 0.36f,
-                        BaseDamage = 19.5f,
+                        BaseDamage = 20.5f,
                         StaminaCost = 15f,
                         HeatGenerated = 11f,
-                        BalanceDamage = 21f,
-                        TelegraphDuration = 0.105f,
-                        ActiveDuration = 0.105f,
-                        HitHoldDuration = 0.050f,
-                        RecoilDuration = 0.185f,
-                        ReachMeters = 1.50f,
+                        BalanceDamage = 22f,
+                        TelegraphDuration = 0.330f,
+                        ActiveDuration = 0.170f,
+                        HitHoldDuration = 0.070f,
+                        RecoilDuration = 0.350f,
+                        ReachMeters = 1.52f,
                         LungeDistance = 0.28f,
-                        HitStopSeconds = 0.065f,
+                        HitStopSeconds = 0.068f,
                         IsHeavy = true,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = true
                     };
 
                 case AttackType.Uppercut:
+                    // Wave 5 Twin-Cities Heavy Uppercut: 360ms deep crouch & shoulder pull -> 175ms rising smash -> 72ms hold -> 365ms recovery
                     return new AttackSpec
                     {
                         Type = AttackType.Uppercut,
@@ -2075,22 +2333,24 @@ namespace Steelbond.Combat
                         DefaultTarget = BodyPartId.Head,
                         AlternateTarget = BodyPartId.TorsoCore,
                         AlternateChance = 0.18f,
-                        BaseDamage = 22.5f,
+                        BaseDamage = 23.5f,
                         StaminaCost = 17f,
                         HeatGenerated = 13.5f,
-                        BalanceDamage = 25f,
-                        TelegraphDuration = 0.115f,
-                        ActiveDuration = 0.105f,
-                        HitHoldDuration = 0.050f,
-                        RecoilDuration = 0.190f,
-                        ReachMeters = 1.42f,
+                        BalanceDamage = 26f,
+                        TelegraphDuration = 0.360f,
+                        ActiveDuration = 0.175f,
+                        HitHoldDuration = 0.072f,
+                        RecoilDuration = 0.365f,
+                        ReachMeters = 1.44f,
                         LungeDistance = 0.28f,
-                        HitStopSeconds = 0.070f,
+                        HitStopSeconds = 0.072f,
                         IsHeavy = true,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = true
                     };
 
                 case AttackType.BodyRip:
+                    // Wave 5 Twin-Cities Heavy Body Rip: 320ms drop & shoulder coil -> 165ms torso crunch -> 68ms hold -> 340ms recovery
                     return new AttackSpec
                     {
                         Type = AttackType.BodyRip,
@@ -2098,19 +2358,20 @@ namespace Steelbond.Combat
                         DefaultTarget = BodyPartId.TorsoCore,
                         AlternateTarget = BodyPartId.Legs,
                         AlternateChance = 0.30f,
-                        BaseDamage = 18.0f,
+                        BaseDamage = 19.0f,
                         StaminaCost = 13f,
                         HeatGenerated = 10.5f,
-                        BalanceDamage = 20f,
-                        TelegraphDuration = 0.095f,
-                        ActiveDuration = 0.100f,
-                        HitHoldDuration = 0.045f,
-                        RecoilDuration = 0.170f,
+                        BalanceDamage = 21f,
+                        TelegraphDuration = 0.320f,
+                        ActiveDuration = 0.165f,
+                        HitHoldDuration = 0.068f,
+                        RecoilDuration = 0.340f,
                         ReachMeters = 1.46f,
                         LungeDistance = 0.28f,
-                        HitStopSeconds = 0.060f,
+                        HitStopSeconds = 0.065f,
                         IsHeavy = true,
-                        IsHighAttack = false
+                        IsHighAttack = false,
+                        IsHeavyWindup = true
                     };
 
                 case AttackType.LowLegKick:
@@ -2125,15 +2386,16 @@ namespace Steelbond.Combat
                         StaminaCost = 12f,
                         HeatGenerated = 8.0f,
                         BalanceDamage = 23f,
-                        TelegraphDuration = 0.125f,
-                        ActiveDuration = 0.100f,
-                        HitHoldDuration = 0.045f,
-                        RecoilDuration = 0.200f,
+                        TelegraphDuration = 0.220f,
+                        ActiveDuration = 0.155f,
+                        HitHoldDuration = 0.060f,
+                        RecoilDuration = 0.275f,
                         ReachMeters = 1.72f,
                         LungeDistance = 0.22f,
-                        HitStopSeconds = 0.060f,
+                        HitStopSeconds = 0.062f,
                         IsHeavy = true,
-                        IsHighAttack = false
+                        IsHighAttack = false,
+                        IsHeavyWindup = false
                     };
 
                 case AttackType.FrontPushKick:
@@ -2148,18 +2410,20 @@ namespace Steelbond.Combat
                         StaminaCost = 11f,
                         HeatGenerated = 7.5f,
                         BalanceDamage = 26f,
-                        TelegraphDuration = 0.115f,
-                        ActiveDuration = 0.105f,
-                        HitHoldDuration = 0.045f,
-                        RecoilDuration = 0.195f,
+                        TelegraphDuration = 0.210f,
+                        ActiveDuration = 0.155f,
+                        HitHoldDuration = 0.060f,
+                        RecoilDuration = 0.265f,
                         ReachMeters = 1.85f,
                         LungeDistance = 0.26f,
-                        HitStopSeconds = 0.060f,
+                        HitStopSeconds = 0.062f,
                         IsHeavy = false,
-                        IsHighAttack = false
+                        IsHighAttack = false,
+                        IsHeavyWindup = false
                     };
 
                 case AttackType.RoundhouseKick:
+                    // Wave 5 Heavy Roundhouse Kick: 380ms deep chamber -> 180ms high whip -> 75ms hold -> 390ms recovery
                     return new AttackSpec
                     {
                         Type = AttackType.RoundhouseKick,
@@ -2167,19 +2431,20 @@ namespace Steelbond.Combat
                         DefaultTarget = BodyPartId.Head,
                         AlternateTarget = BodyPartId.TorsoCore,
                         AlternateChance = 0.40f,
-                        BaseDamage = 24.5f,
+                        BaseDamage = 25.0f,
                         StaminaCost = 18f,
                         HeatGenerated = 14.0f,
                         BalanceDamage = 31f,
-                        TelegraphDuration = 0.165f,
-                        ActiveDuration = 0.110f,
-                        HitHoldDuration = 0.055f,
-                        RecoilDuration = 0.240f,
+                        TelegraphDuration = 0.380f,
+                        ActiveDuration = 0.180f,
+                        HitHoldDuration = 0.075f,
+                        RecoilDuration = 0.390f,
                         ReachMeters = 1.82f,
                         LungeDistance = 0.28f,
-                        HitStopSeconds = 0.072f,
+                        HitStopSeconds = 0.074f,
                         IsHeavy = true,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = true
                     };
 
                 case AttackType.KneeStrike:
@@ -2194,20 +2459,21 @@ namespace Steelbond.Combat
                         StaminaCost = 14f,
                         HeatGenerated = 11.0f,
                         BalanceDamage = 27f,
-                        TelegraphDuration = 0.110f,
-                        ActiveDuration = 0.095f,
-                        HitHoldDuration = 0.050f,
-                        RecoilDuration = 0.205f,
+                        TelegraphDuration = 0.240f,
+                        ActiveDuration = 0.160f,
+                        HitHoldDuration = 0.065f,
+                        RecoilDuration = 0.280f,
                         ReachMeters = 1.38f,
                         LungeDistance = 0.30f,
                         HitStopSeconds = 0.068f,
                         IsHeavy = true,
-                        IsHighAttack = false
+                        IsHighAttack = false,
+                        IsHeavyWindup = false
                     };
 
                 case AttackType.OverdriveHaymaker:
                 default:
-                    // Longer dramatic telegraph (195ms), then the FASTEST explosive snap (80ms)!
+                    // Wave 5 Full Twin-Cities Shoulder Hitch & Deep Coil: 480ms windup -> 175ms smash -> 85ms hold -> 480ms recovery
                     return new AttackSpec
                     {
                         Type = AttackType.OverdriveHaymaker,
@@ -2215,19 +2481,20 @@ namespace Steelbond.Combat
                         DefaultTarget = BodyPartId.Head,
                         AlternateTarget = BodyPartId.TorsoCore,
                         AlternateChance = 0.35f,
-                        BaseDamage = 31.0f,
+                        BaseDamage = 32.0f,
                         StaminaCost = 22f,
                         HeatGenerated = 21.0f,
-                        BalanceDamage = 40f,
-                        TelegraphDuration = 0.195f,
-                        ActiveDuration = 0.080f,
-                        HitHoldDuration = 0.065f,
-                        RecoilDuration = 0.245f,
+                        BalanceDamage = 42f,
+                        TelegraphDuration = 0.480f,
+                        ActiveDuration = 0.175f,
+                        HitHoldDuration = 0.085f,
+                        RecoilDuration = 0.480f,
                         ReachMeters = 1.86f,
                         LungeDistance = 0.44f,
-                        HitStopSeconds = 0.075f,
+                        HitStopSeconds = 0.080f,
                         IsHeavy = true,
-                        IsHighAttack = true
+                        IsHighAttack = true,
+                        IsHeavyWindup = true
                     };
             }
         }

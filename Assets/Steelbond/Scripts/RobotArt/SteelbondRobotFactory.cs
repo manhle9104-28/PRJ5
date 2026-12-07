@@ -144,6 +144,13 @@ namespace Steelbond.RobotArt
                     capsules[i].OwnerRig = rig;
                 }
             }
+
+            var impactDriver = rig.GetComponent<RobotPartImpactDriver>();
+            if (impactDriver != null)
+            {
+                impactDriver.Rig = rig;
+                impactDriver.ResetImpactState();
+            }
         }
     }
 }

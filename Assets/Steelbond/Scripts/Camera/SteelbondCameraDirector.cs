@@ -97,11 +97,14 @@ namespace Steelbond.Cameras
         private Vector3 _cockpitRecoilOffset;
         private Vector3 _cockpitRecoilEuler;
 
-        // Screen shake
+        // Screen shake, multi-ton footstep mass tremor & directional punch camera kick
         private float _shakeAmplitude;
         private float _shakeDuration;
         private float _shakeTimer;
         private float _shakeSeed;
+        private Vector3 _massTremorOffset;
+        private Vector3 _directionalKickOffset;
+        private float _directionalKickRoll;
 
         // Replay camera override
         private bool _replayOverrideActive;
@@ -149,6 +152,9 @@ namespace Steelbond.Cameras
             CombatEvents.OnLimbDamageUpdated += HandleLimbDamageUpdated;
             CombatEvents.OnVitalsUpdated += HandleVitalsUpdated;
             CombatEvents.OnGamePhaseChanged += HandleGamePhaseChanged;
+            CombatEvents.OnFootstepPlanted += HandleFootstepPlanted;
+            CombatEvents.OnCounterBreakerLanded += HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed += HandleGuardCrushed;
         }
 
         private void OnDisable()
@@ -159,6 +165,9 @@ namespace Steelbond.Cameras
             CombatEvents.OnLimbDamageUpdated -= HandleLimbDamageUpdated;
             CombatEvents.OnVitalsUpdated -= HandleVitalsUpdated;
             CombatEvents.OnGamePhaseChanged -= HandleGamePhaseChanged;
+            CombatEvents.OnFootstepPlanted -= HandleFootstepPlanted;
+            CombatEvents.OnCounterBreakerLanded -= HandleCounterBreakerLanded;
+            CombatEvents.OnGuardCrushed -= HandleGuardCrushed;
         }
 
         private void Start()
@@ -450,9 +459,12 @@ namespace Steelbond.Cameras
             if (TargetCamera == null) return;
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
 
-            // Decay cockpit recoil and broadcast zoom pulse
+            // Decay cockpit recoil, broadcast zoom pulse, mass tremor, and directional punch camera kick
             _cockpitRecoilOffset = Vector3.Lerp(_cockpitRecoilOffset, Vector3.zero, 1f - Mathf.Exp(-12f * dt));
             _cockpitRecoilEuler = Vector3.Lerp(_cockpitRecoilEuler, Vector3.zero, 1f - Mathf.Exp(-11f * dt));
+            _massTremorOffset = Vector3.Lerp(_massTremorOffset, Vector3.zero, 1f - Mathf.Exp(-22f * dt));
+            _directionalKickOffset = Vector3.Lerp(_directionalKickOffset, Vector3.zero, 1f - Mathf.Exp(-16f * dt));
+            _directionalKickRoll = Mathf.Lerp(_directionalKickRoll, 0f, 1f - Mathf.Exp(-15f * dt));
             _broadcastZoomPulse = Mathf.MoveTowards(_broadcastZoomPulse, 0f, dt * 1.4f);
 
             Vector3 desiredPos;
@@ -509,9 +521,11 @@ namespace Steelbond.Cameras
             }
 
             Vector3 shakeOffset = EvaluateScreenShake(dt, out Vector3 shakeEuler);
+            Vector3 totalOffset = shakeOffset + _massTremorOffset + _directionalKickOffset;
+            Vector3 totalEuler = shakeEuler + new Vector3(0f, 0f, _directionalKickRoll);
             TargetCamera.transform.SetPositionAndRotation(
-                _smoothedPos + shakeOffset,
-                _smoothedRot * Quaternion.Euler(shakeEuler));
+                _smoothedPos + totalOffset,
+                _smoothedRot * Quaternion.Euler(totalEuler));
             TargetCamera.fieldOfView = _smoothedFov;
         }
 
@@ -989,11 +1003,24 @@ namespace Steelbond.Cameras
             bool isPlayerDefending = hit.DefenderIndex == 0;
             bool isPlayerAttacking = hit.AttackerIndex == 0;
 
-            // Screen shake + post-processing punch spike
+            // Screen shake + directional punch camera kick + post-processing punch spike
             if (energy > 0.12f)
             {
                 TriggerCameraShake(Mathf.Lerp(0.035f, 0.28f, energy), Mathf.Lerp(0.09f, 0.30f, energy));
-                if (energy > 0.32f || hit.TargetPart == BodyPartId.Head || hit.CausedArmorDetach)
+                if (!hit.WasBlocked && (energy >= 0.42f || hit.WasCounterBreaker || hit.CausedGuardCrush))
+                {
+                    Vector3 kickDir = hit.ImpactImpulse.sqrMagnitude > 0.001f
+                        ? hit.ImpactImpulse.normalized
+                        : (hit.HitNormal.sqrMagnitude > 0.001f ? -hit.HitNormal.normalized : Vector3.forward);
+                    float kickMag = Mathf.Lerp(0.055f, 0.125f, energy);
+                    _directionalKickOffset += kickDir * kickMag;
+                    if (TargetCamera != null)
+                    {
+                        float lateral = Vector3.Dot(kickDir, TargetCamera.transform.right);
+                        _directionalKickRoll = Mathf.Clamp(_directionalKickRoll - lateral * 2.4f * energy, -3.5f, 3.5f);
+                    }
+                }
+                if (energy > 0.32f || hit.TargetPart == BodyPartId.Head || hit.CausedArmorDetach || hit.WasCounterBreaker)
                 {
                     PulsePostProcessingImpact(energy, isPlayerDefending && !hit.WasBlocked);
                 }
@@ -1029,6 +1056,32 @@ namespace Steelbond.Cameras
         {
             TriggerCameraShake(0.36f, 0.45f);
             PulsePostProcessingImpact(1.0f, fighterIndex == 0);
+        }
+
+        private void HandleFootstepPlanted(int fighterIndex, Vector3 footWorldPos, float heaviness01)
+        {
+            if (CurrentMode == CameraMode.GarageInspect || _replayOverrideActive) return;
+            float h = Mathf.Clamp01(heaviness01);
+            if (h < 0.25f) return;
+
+            // Subtle 0.015f low-frequency vertical mass tremor so 1.5-ton footsteps feel genuinely weighty
+            float tremor = 0.015f * h;
+            _massTremorOffset.y = Mathf.Clamp(_massTremorOffset.y - tremor, -0.025f, 0.025f);
+            TriggerCameraShake(tremor * 0.65f, 0.09f);
+        }
+
+        private void HandleCounterBreakerLanded(int attackerIndex, int defenderIndex, Vector3 hitPoint)
+        {
+            TriggerCameraShake(0.26f, 0.30f);
+            PulsePostProcessingImpact(0.88f, defenderIndex == 0);
+            _broadcastZoomPulse = Mathf.Clamp01(_broadcastZoomPulse + 0.65f);
+        }
+
+        private void HandleGuardCrushed(int brokenFighterIndex, Vector3 hitPoint)
+        {
+            TriggerCameraShake(0.28f, 0.34f);
+            PulsePostProcessingImpact(0.92f, brokenFighterIndex == 0);
+            _broadcastZoomPulse = Mathf.Clamp01(_broadcastZoomPulse + 0.55f);
         }
 
         private void HandleLimbDamageUpdated(int fighterIndex, PartDurabilityState state)

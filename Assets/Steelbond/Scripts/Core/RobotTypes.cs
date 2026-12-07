@@ -185,8 +185,11 @@ namespace Steelbond.Core
         [Range(0f, 100f)] public float CoreHeat;
         [Range(0f, 100f)] public float OverdriveCharge;
         [Range(0f, 100f)] public float BalanceStability = 100f;
+        [Range(0f, 100f)] public float GuardStability = 100f;
 
         public GuardState CurrentGuard = GuardState.None;
+        public bool IsGuardCrushed;
+        public bool IsUnderdogSurgeActive;
         public bool IsKnockedDown;
         public int KnockdownCount;
         [Range(1, 50)] public int BondLevel = 1;
@@ -208,7 +211,10 @@ namespace Steelbond.Core
                 CoreHeat = 0f,
                 OverdriveCharge = 0f,
                 BalanceStability = 100f,
+                GuardStability = 100f,
                 CurrentGuard = GuardState.None,
+                IsGuardCrushed = false,
+                IsUnderdogSurgeActive = false,
                 IsKnockedDown = false,
                 KnockdownCount = 0,
                 BondLevel = 1
@@ -277,7 +283,9 @@ namespace Steelbond.Core
         public float BalanceDamage;
         public bool WasBlocked;
         public bool WasCounterHit;
+        public bool WasCounterBreaker;
         public bool WasCritical;
+        public bool CausedGuardCrush;
         public bool CausedArmorDetach;
         public bool CausedKnockdown;
         public Vector3 HitPoint;

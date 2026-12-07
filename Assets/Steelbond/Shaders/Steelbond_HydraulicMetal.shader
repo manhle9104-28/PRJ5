@@ -24,6 +24,7 @@ Shader "Steelbond/HydraulicMetal"
         _DamageLevel("Damage Level Alias", Range(0.0, 1.0)) = 0.0
         _Heat("Heat (RobotRigRefs)", Range(0.0, 1.0)) = 0.0
         _HeatLevel("Heat Level Alias", Range(0.0, 1.0)) = 0.0
+        _ImpactFlash("Localized Hit Flash (0..1)", Range(0.0, 1.0)) = 0.0
         [HDR] _HeatColor("Thermal Red Glow", Color) = (2.4, 0.45, 0.08, 1.0)
     }
 
@@ -58,6 +59,7 @@ Shader "Steelbond/HydraulicMetal"
             half _DamageLevel;
             half _Heat;
             half _HeatLevel;
+            half _ImpactFlash;
         CBUFFER_END
         ENDHLSL
 
@@ -181,7 +183,8 @@ Shader "Steelbond/HydraulicMetal"
                 half3 rimSpec = albedo * fresnel * _RimHighlight * metallic * 0.08h;
                 half3 thermalGlow = _HeatColor.rgb * (heat * heat * creviceMask * 0.28h) * (0.82h + 0.18h * sin(_Time.y * 5.0h));
                 half3 rigEmission = _EmissionColor.rgb * (creviceMask * 0.18h);
-                half3 cappedHeat = min(thermalGlow + rigEmission, half3(0.62h, 0.28h, 0.09h));
+                half3 flashGlow = half3(0.95h, 0.55h, 0.22h) * saturate(_ImpactFlash) * (0.35h + fresnel * 0.50h);
+                half3 cappedHeat = min(thermalGlow + rigEmission + flashGlow, half3(0.78h, 0.42h, 0.18h));
                 half3 emission = cappedHeat + rimSpec + (albedo * mainLight.color * anisoSpec * 0.06h);
 
                 InputData inputData = (InputData)0;

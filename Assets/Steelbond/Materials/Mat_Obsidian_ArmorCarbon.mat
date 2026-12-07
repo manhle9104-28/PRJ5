@@ -50,9 +50,11 @@ Material:
     - _ClearCoatSmoothness: 0.74
     - _Damage: 0
     - _DamageLevel: 0
+    - _DecalGlowBoost: 0
     - _EdgeWear: 0.34
     - _Heat: 0
     - _HeatLevel: 0
+    - _ImpactFlash: 0
     - _Metallic: 0.72
     - _OcclusionStrength: 0.88
     - _RimSheen: 0.22

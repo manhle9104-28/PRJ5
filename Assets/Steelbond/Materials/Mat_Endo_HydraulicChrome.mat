@@ -43,6 +43,7 @@ Material:
     - _DamageLevel: 0
     - _Heat: 0
     - _HeatLevel: 0
+    - _ImpactFlash: 0
     - _Metallic: 0.94
     - _OcclusionStrength: 0.85
     - _RimHighlight: 0.1

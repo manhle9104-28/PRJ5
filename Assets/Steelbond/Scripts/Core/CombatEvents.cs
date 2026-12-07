@@ -35,6 +35,14 @@ namespace Steelbond.Core
 
         public static event Action<GameMatchPhase, GameMatchPhase> OnGamePhaseChanged;
 
+        public static event Action<int, AttackType, BodyPartId, float> OnHeavyWindupStarted;
+        public static event Action<int, int, Vector3> OnCounterBreakerLanded;
+        public static event Action<int, Vector3> OnGuardCrushed;
+        public static event Action<int, bool> OnUnderdogSurgeChanged;
+        public static event Action<int, Vector3, float> OnFootstepPlanted;
+        public static event Action<string[], float> OnRapidVoiceChainQueued;
+        public static event Action<bool, string> OnShadowModeStateChanged;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         public static void ClearAllListeners()
         {
@@ -67,6 +75,14 @@ namespace Steelbond.Core
             OnSlowMoReplayEnded = null;
 
             OnGamePhaseChanged = null;
+
+            OnHeavyWindupStarted = null;
+            OnCounterBreakerLanded = null;
+            OnGuardCrushed = null;
+            OnUnderdogSurgeChanged = null;
+            OnFootstepPlanted = null;
+            OnRapidVoiceChainQueued = null;
+            OnShadowModeStateChanged = null;
         }
 
         public static void RaiseHitLanded(AttackHitInfo hitInfo) => OnHitLanded?.Invoke(hitInfo);
@@ -98,5 +114,13 @@ namespace Steelbond.Core
         public static void RaiseSlowMoReplayEnded() => OnSlowMoReplayEnded?.Invoke();
 
         public static void RaiseGamePhaseChanged(GameMatchPhase previousPhase, GameMatchPhase newPhase) => OnGamePhaseChanged?.Invoke(previousPhase, newPhase);
+
+        public static void RaiseHeavyWindupStarted(int fighterIndex, AttackType attack, BodyPartId windupLimb, float windupDuration) => OnHeavyWindupStarted?.Invoke(fighterIndex, attack, windupLimb, windupDuration);
+        public static void RaiseCounterBreakerLanded(int attackerIndex, int defenderIndex, Vector3 hitPoint) => OnCounterBreakerLanded?.Invoke(attackerIndex, defenderIndex, hitPoint);
+        public static void RaiseGuardCrushed(int brokenFighterIndex, Vector3 hitPoint) => OnGuardCrushed?.Invoke(brokenFighterIndex, hitPoint);
+        public static void RaiseUnderdogSurgeChanged(int fighterIndex, bool active) => OnUnderdogSurgeChanged?.Invoke(fighterIndex, active);
+        public static void RaiseFootstepPlanted(int fighterIndex, Vector3 footWorldPos, float heaviness01) => OnFootstepPlanted?.Invoke(fighterIndex, footWorldPos, heaviness01);
+        public static void RaiseRapidVoiceChainQueued(string[] moveNamesVn, float confidence01) => OnRapidVoiceChainQueued?.Invoke(moveNamesVn, confidence01);
+        public static void RaiseShadowModeStateChanged(bool active, string statusText) => OnShadowModeStateChanged?.Invoke(active, statusText);
     }
 }
