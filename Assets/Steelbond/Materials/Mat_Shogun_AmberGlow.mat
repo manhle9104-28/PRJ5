@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Mat_Shogun_AmberGlow
+  m_Shader: {fileID: 4800000, guid: 3a39e863a436cb7418d9e9ebd16cd203, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _BandFrequency: 6.5
+    - _Damage: 0
+    - _DamageLevel: 0
+    - _EmissionIntensity: 1.04
+    - _FresnelPower: 2.1
+    - _GridScale: 10
+    - _Heat: 0
+    - _HeatLevel: 0
+    - _PulseSpeed: 3
+    - _SwirlSpeed: 2.2
+    m_Colors:
+    - _BaseColor: {r: 1, g: 0.72156864, b: 0.1254902, a: 1}
+    - _EmissionColor: {r: 1.04, g: 0.75043136, b: 0.13050981, a: 1.04}
+    - _OverheatColor: {r: 1, g: 0.28235295, b: 0.0627451, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

@@ -21,7 +21,9 @@ namespace Steelbond.RobotArt
     {
         private struct RobotMetrics
         {
-            public bool IsObsidian;
+            public RobotModelId ModelId;
+            public bool IsObsidian => ModelId == RobotModelId.ObsidianRex;
+            public bool IsShogun => ModelId == RobotModelId.ShogunPulse;
             public string DisplayName;
             public Vector3 Pelvis;
             public Vector3 Spine;
@@ -51,12 +53,47 @@ namespace Steelbond.RobotArt
 
         private static RobotMetrics GetMetrics(RobotModelId modelId)
         {
+            if (modelId == RobotModelId.ShogunPulse)
+            {
+                // Wave 12 ShogunPulse ("Loi Vo Si", 2.34m): Agile Samurai-Boxer with 3-tier winged shoulders, lightning chest & cascading dorsal spine!
+                return new RobotMetrics
+                {
+                    ModelId = RobotModelId.ShogunPulse,
+                    DisplayName = "SHOGUN PULSE",
+                    Pelvis = new Vector3(0.00f, 1.19f, 0.00f),
+                    Spine = new Vector3(0.00f, 1.38f, -0.01f),
+                    ChestCore = new Vector3(0.00f, 1.73f, 0.01f),
+                    ReactorTurbine = new Vector3(0.00f, 1.72f, 0.105f),
+                    Neck = new Vector3(0.00f, 2.02f, 0.01f),
+                    Head = new Vector3(0.00f, 2.16f, 0.02f),
+                    CockpitCam = new Vector3(0.00f, 2.19f, 0.17f),
+
+                    // Collinear down -Y: upper=0.42m, fore=0.44m -> Fist at Y=1.02m, glove tip at Y=0.77m!
+                    Shoulder = new Vector3(0.37f, 1.88f, 0.00f),
+                    UpperArm = new Vector3(0.37f, 1.67f, 0.00f),
+                    Elbow = new Vector3(0.37f, 1.46f, 0.00f),
+                    Forearm = new Vector3(0.37f, 1.24f, 0.00f),
+                    Fist = new Vector3(0.37f, 1.02f, 0.00f),
+
+                    // Collinear down -Y: thigh=0.54m, shin=0.53m -> Hip at 1.155m (49.4% height!), Foot at 0.085m (sole at Y>=0.007m!)
+                    Hip = new Vector3(0.175f, 1.155f, 0.00f),
+                    Thigh = new Vector3(0.175f, 0.885f, 0.00f),
+                    Knee = new Vector3(0.175f, 0.615f, 0.00f),
+                    Shin = new Vector3(0.175f, 0.350f, 0.00f),
+                    Foot = new Vector3(0.175f, 0.085f, 0.00f),
+
+                    BodyScale = 1.03f,
+                    GloveRadius = 0.125f,
+                    GloveCenterLocal = new Vector3(0.00f, -0.125f, 0.012f)
+                };
+            }
+
             if (modelId == RobotModelId.ObsidianRex)
             {
                 // Lean athletic V-taper Zeus-inspired proportions (2.48m tall, head ~1/7.6 height, legs 49% height, arm reach ~1.17m!)
                 return new RobotMetrics
                 {
-                    IsObsidian = true,
+                    ModelId = RobotModelId.ObsidianRex,
                     DisplayName = "OBSIDIAN REX",
                     Pelvis = new Vector3(0.00f, 1.24f, 0.00f),
                     Spine = new Vector3(0.00f, 1.44f, -0.01f),
@@ -89,7 +126,7 @@ namespace Steelbond.RobotArt
             // Lean athletic Atom-inspired boxer proportions (2.28m tall, head ~1/7.8 height, legs 49% height, arm reach ~1.06m!)
             return new RobotMetrics
             {
-                IsObsidian = false,
+                ModelId = RobotModelId.IroncladMkIV,
                 DisplayName = "IRONCLAD MK-IV",
                 Pelvis = new Vector3(0.00f, 1.14f, 0.00f),
                 Spine = new Vector3(0.00f, 1.32f, -0.01f),
@@ -121,7 +158,12 @@ namespace Steelbond.RobotArt
 
         public static RobotRigRefs BuildNewRobot(RobotModelId modelId, int fighterIndex, Vector3 position, Quaternion rotation, Transform parent = null)
         {
-            var rootObj = new GameObject(modelId == RobotModelId.ObsidianRex ? "ObsidianRex" : "IroncladMkIV");
+            string goName = modelId == RobotModelId.ObsidianRex
+                ? "ObsidianRex"
+                : modelId == RobotModelId.ShogunPulse
+                    ? "ShogunPulse"
+                    : "IroncladMkIV";
+            var rootObj = new GameObject(goName);
             if (parent != null) rootObj.transform.SetParent(parent, false);
             rootObj.transform.SetPositionAndRotation(position, rotation);
 
@@ -156,30 +198,44 @@ namespace Steelbond.RobotArt
             rig.BaseHeatGlowColor = m.IsObsidian ? new Color(1.0f, 0.34f, 0.10f, 1f) : new Color(1.0f, 0.35f, 0.08f, 1f);
             rig.BaseScorchTint = m.IsObsidian ? new Color(0.10f, 0.10f, 0.12f, 1f) : new Color(0.24f, 0.22f, 0.21f, 1f);
 
-            Material matEndoBone = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianEndoDarkSteel : RobotMaterialId.EndoTitanium);
+            Material matEndoBone = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian || m.IsShogun ? RobotMaterialId.ObsidianEndoDarkSteel : RobotMaterialId.EndoTitanium);
             Material matDarkAlloy = RobotMaterialLibrary.GetOrCreateMaterial(RobotMaterialId.DarkMachinedAlloy);
             Material matChrome = RobotMaterialLibrary.GetOrCreateMaterial(RobotMaterialId.EndoHydraulicChrome);
             Material matCopper = RobotMaterialLibrary.GetOrCreateMaterial(RobotMaterialId.EndoCopperCoil);
             Material matHose = RobotMaterialLibrary.GetOrCreateMaterial(RobotMaterialId.EndoBraidedCable);
 
-            Material matPrimary = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianArmorCarbon : RobotMaterialId.IroncladArmorGunmetal);
-            Material matSecondary = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianArmorGraphite : RobotMaterialId.IroncladArmorCobalt);
-            Material matAccent = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianGoldAnodized : RobotMaterialId.IroncladHazardYellow);
-            Material matDecal = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianDecalIX : RobotMaterialId.IroncladDecal04);
+            Material matPrimary = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunArmorIndigo :
+                m.IsObsidian ? RobotMaterialId.ObsidianArmorCarbon : RobotMaterialId.IroncladArmorGunmetal);
+            Material matSecondary = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunGoldAccent :
+                m.IsObsidian ? RobotMaterialId.ObsidianArmorGraphite : RobotMaterialId.IroncladArmorCobalt);
+            Material matAccent = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunGoldAccent :
+                m.IsObsidian ? RobotMaterialId.ObsidianGoldAnodized : RobotMaterialId.IroncladHazardYellow);
+            Material matDecal = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunCalligraphy :
+                m.IsObsidian ? RobotMaterialId.ObsidianDecalIX : RobotMaterialId.IroncladDecal04);
             Material matFaceMesh = RobotMaterialLibrary.GetOrCreateMaterial(RobotMaterialId.IroncladFaceMesh);
-            Material matCore = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianCoreAmber : RobotMaterialId.IroncladVisorCoreCyan);
-            Material matSeamAccent = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianWarmSeamAmber : RobotMaterialId.IroncladVisorCoreCyan);
-            Material matVisor = RobotMaterialLibrary.GetOrCreateMaterial(m.IsObsidian ? RobotMaterialId.ObsidianOpticCrimson : RobotMaterialId.IroncladVisorCoreCyan);
+            Material matCore = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunAmberGlow :
+                m.IsObsidian ? RobotMaterialId.ObsidianCoreAmber : RobotMaterialId.IroncladVisorCoreCyan);
+            Material matSeamAccent = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunAmberGlow :
+                m.IsObsidian ? RobotMaterialId.ObsidianWarmSeamAmber : RobotMaterialId.IroncladVisorCoreCyan);
+            Material matVisor = RobotMaterialLibrary.GetOrCreateMaterial(
+                m.IsShogun ? RobotMaterialId.ShogunAmberGlow :
+                m.IsObsidian ? RobotMaterialId.ObsidianOpticCrimson : RobotMaterialId.IroncladVisorCoreCyan);
 
             var driver = rig.GetComponent<RobotMechanicalDetailDriver>();
             if (driver == null) driver = rig.gameObject.AddComponent<RobotMechanicalDetailDriver>();
             driver.Rig = rig;
             driver.PistonLinks.Clear();
             driver.MicroIdleVents.Clear();
-            driver.CoolCoreLightColor = m.IsObsidian ? new Color(0.10f, 0.88f, 0.50f) : new Color(0.10f, 0.85f, 1.0f);
+            driver.CoolCoreLightColor = m.IsShogun ? new Color(1.0f, 0.74f, 0.16f) : m.IsObsidian ? new Color(0.10f, 0.88f, 0.50f) : new Color(0.10f, 0.85f, 1.0f);
             driver.OverheatCoreLightColor = new Color(1.0f, 0.30f, 0.08f);
-            driver.BaseCoreLightIntensity = m.IsObsidian ? 0.40f : 0.36f;
-            driver.BaseVisorLightIntensity = m.IsObsidian ? 0.16f : 0.14f;
+            driver.BaseCoreLightIntensity = m.IsShogun ? 0.42f : m.IsObsidian ? 0.40f : 0.36f;
+            driver.BaseVisorLightIntensity = m.IsShogun ? 0.16f : m.IsObsidian ? 0.16f : 0.14f;
 
             var impactDriver = rig.GetComponent<RobotPartImpactDriver>();
             if (impactDriver == null) impactDriver = rig.gameObject.AddComponent<RobotPartImpactDriver>();
@@ -332,7 +388,15 @@ namespace Steelbond.RobotArt
                 MechaMeshId.FuncSubframeGlowBar, matSeamAccent,
                 new Vector3( 0.088f * s, 0.215f * s, 0.068f * s), Quaternion.Euler(18f,  24f, -16f), new Vector3(0.85f, 0.80f, 0.85f) * s);
 
-            if (!m.IsObsidian)
+            if (m.IsShogun)
+            {
+                // ShogunPulse signature glowing golden-amber diagonal lightning-bolt chest seam + dorsal power port glow!
+                AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Func, "Func_SpLightningSeam", rig.ChestCore,
+                    MechaMeshId.FuncSpLightningTrim, matCore, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Func, "Func_SpDorsalPortGlow", rig.ChestCore,
+                    MechaMeshId.EndoReactorOrb, matCore, new Vector3(0, 0.125f * s, -0.190f * s), Quaternion.identity, Vector3.one * (0.34f * s));
+            }
+            else if (!m.IsObsidian)
             {
                 // Image-2 recessed horizontal cyan LED sub-frame seam bars peeking between pecs, ribs, and waist!
                 AddPartMesh(rig, BodyPartId.TorsoCore, LayerKind.Func, "Func_PecSeamGlowL", rig.ChestCore,
@@ -375,42 +439,68 @@ namespace Steelbond.RobotArt
             driver.MicroIdleVents.Add(exhaustRend.transform);
 
             // --- LAYER 3: SLIM DETACHABLE TORSO & ABDOMINAL ARMOR PLATES ---
-            Transform abdomenPlate = CreateArmorPlateRoot("Armor_Torso_AbdomenSlats", rig.Spine, new Vector3(0, 0.08f * s, 0), Quaternion.identity);
-            AddChildMesh("Slats", abdomenPlate, MechaMeshId.FuncAbdomenSlats, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-            rig.RegisterArmorPlate(BodyPartId.TorsoCore, abdomenPlate, detachTier: 1, "Armor_Torso_AbdomenSlats");
-
-            if (!m.IsObsidian)
+            if (m.IsShogun)
             {
+                Transform abV = CreateArmorPlateRoot("Armor_Torso_AbdomenV", rig.Spine, new Vector3(0, 0.08f * s, 0), Quaternion.identity);
+                AddChildMesh("Mesh", abV, MechaMeshId.ArmorSpAbdomenV, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                rig.RegisterArmorPlate(BodyPartId.TorsoCore, abV, detachTier: 1, "Armor_Torso_AbdomenV");
+
                 Transform chestL = CreateArmorPlateRoot("Armor_Torso_ChestLeft", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", chestL, MechaMeshId.ArmorIcChestLeft, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                AddChildMesh("Mesh", chestL, MechaMeshId.ArmorSpChestLeft, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                AddChildMesh("DecalCalligraphyChest", chestL, MechaMeshId.ArmorDecalBadge, matDecal, new Vector3(-0.140f * s, 0.095f * s, 0.168f * s), Quaternion.Euler(9f, -16f, 10f), new Vector3(0.62f, 0.60f, 0.45f) * s);
                 rig.RegisterArmorPlate(BodyPartId.TorsoCore, chestL, detachTier: 1, "Armor_Torso_ChestLeft");
 
                 Transform chestR = CreateArmorPlateRoot("Armor_Torso_ChestRight", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", chestR, MechaMeshId.ArmorIcChestRight, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                AddChildMesh("Mesh", chestR, MechaMeshId.ArmorSpChestRight, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
                 rig.RegisterArmorPlate(BodyPartId.TorsoCore, chestR, detachTier: 2, "Armor_Torso_ChestRight");
 
-                Transform backCowl = CreateArmorPlateRoot("Armor_Torso_BackCowl", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", backCowl, MechaMeshId.ArmorIcBackCowl, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-                rig.RegisterArmorPlate(BodyPartId.TorsoCore, backCowl, detachTier: 2, "Armor_Torso_BackCowl");
+                Transform backSpine = CreateArmorPlateRoot("Armor_Torso_BackSpine", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", backSpine, MechaMeshId.ArmorSpBackSpine, matSecondary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                rig.RegisterArmorPlate(BodyPartId.TorsoCore, backSpine, detachTier: 1, "Armor_Torso_BackSpine");
+
+                Transform backWings = CreateArmorPlateRoot("Armor_Torso_BackWings", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", backWings, MechaMeshId.ArmorSpBackWings, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                rig.RegisterArmorPlate(BodyPartId.TorsoCore, backWings, detachTier: 2, "Armor_Torso_BackWings");
             }
             else
             {
-                Transform sternumV = CreateArmorPlateRoot("Armor_Torso_SternumV", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", sternumV, MechaMeshId.ArmorOrSternumV, matSecondary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-                AddChildMesh("DecalIXSternum", sternumV, MechaMeshId.ArmorDecalBadge, matDecal, new Vector3(0, -0.125f * s, 0.200f * s), Quaternion.Euler(-10f, 0, 0), new Vector3(0.76f, 0.72f, 0.50f) * s);
-                rig.RegisterArmorPlate(BodyPartId.TorsoCore, sternumV, detachTier: 1, "Armor_Torso_SternumV");
+                Transform abdomenPlate = CreateArmorPlateRoot("Armor_Torso_AbdomenSlats", rig.Spine, new Vector3(0, 0.08f * s, 0), Quaternion.identity);
+                AddChildMesh("Slats", abdomenPlate, MechaMeshId.FuncAbdomenSlats, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                rig.RegisterArmorPlate(BodyPartId.TorsoCore, abdomenPlate, detachTier: 1, "Armor_Torso_AbdomenSlats");
 
-                Transform pecL = CreateArmorPlateRoot("Armor_Torso_PecLeft", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", pecL, MechaMeshId.ArmorOrPecLeft, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-                rig.RegisterArmorPlate(BodyPartId.TorsoCore, pecL, detachTier: 2, "Armor_Torso_PecLeft");
+                if (!m.IsObsidian)
+                {
+                    Transform chestL = CreateArmorPlateRoot("Armor_Torso_ChestLeft", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", chestL, MechaMeshId.ArmorIcChestLeft, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, chestL, detachTier: 1, "Armor_Torso_ChestLeft");
 
-                Transform pecR = CreateArmorPlateRoot("Armor_Torso_PecRight", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", pecR, MechaMeshId.ArmorOrPecRight, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-                rig.RegisterArmorPlate(BodyPartId.TorsoCore, pecR, detachTier: 2, "Armor_Torso_PecRight");
+                    Transform chestR = CreateArmorPlateRoot("Armor_Torso_ChestRight", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", chestR, MechaMeshId.ArmorIcChestRight, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, chestR, detachTier: 2, "Armor_Torso_ChestRight");
 
-                Transform backCowl = CreateArmorPlateRoot("Armor_Torso_BackCowl", rig.ChestCore, Vector3.zero, Quaternion.identity);
-                AddChildMesh("Mesh", backCowl, MechaMeshId.ArmorOrBackVentCowl, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-                rig.RegisterArmorPlate(BodyPartId.TorsoCore, backCowl, detachTier: 2, "Armor_Torso_BackCowl");
+                    Transform backCowl = CreateArmorPlateRoot("Armor_Torso_BackCowl", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", backCowl, MechaMeshId.ArmorIcBackCowl, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, backCowl, detachTier: 2, "Armor_Torso_BackCowl");
+                }
+                else
+                {
+                    Transform sternumV = CreateArmorPlateRoot("Armor_Torso_SternumV", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", sternumV, MechaMeshId.ArmorOrSternumV, matSecondary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    AddChildMesh("DecalIXSternum", sternumV, MechaMeshId.ArmorDecalBadge, matDecal, new Vector3(0, -0.125f * s, 0.200f * s), Quaternion.Euler(-10f, 0, 0), new Vector3(0.76f, 0.72f, 0.50f) * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, sternumV, detachTier: 1, "Armor_Torso_SternumV");
+
+                    Transform pecL = CreateArmorPlateRoot("Armor_Torso_PecLeft", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", pecL, MechaMeshId.ArmorOrPecLeft, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, pecL, detachTier: 2, "Armor_Torso_PecLeft");
+
+                    Transform pecR = CreateArmorPlateRoot("Armor_Torso_PecRight", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", pecR, MechaMeshId.ArmorOrPecRight, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, pecR, detachTier: 2, "Armor_Torso_PecRight");
+
+                    Transform backCowl = CreateArmorPlateRoot("Armor_Torso_BackCowl", rig.ChestCore, Vector3.zero, Quaternion.identity);
+                    AddChildMesh("Mesh", backCowl, MechaMeshId.ArmorOrBackVentCowl, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    rig.RegisterArmorPlate(BodyPartId.TorsoCore, backCowl, detachTier: 2, "Armor_Torso_BackCowl");
+                }
             }
         }
 
@@ -421,7 +511,7 @@ namespace Steelbond.RobotArt
             Material matEndo, Material matDarkAlloy, Material matChrome, Material matCopper, Material matHose,
             Material matPrimary, Material matSecondary, Material matFaceMesh, Material matVisor)
         {
-            float s = m.IsObsidian ? 1.04f : 0.96f;
+            float s = m.IsShogun ? 1.00f : (m.IsObsidian ? 1.04f : 0.96f);
 
             AddPartMesh(rig, BodyPartId.Head, LayerKind.Endo, "Endo_NeckColumn", rig.Neck, MechaMeshId.EndoVertebra, matDarkAlloy,
                 new Vector3(0, 0.045f, 0), Quaternion.identity, Vector3.one * (0.82f * s));
@@ -440,37 +530,59 @@ namespace Steelbond.RobotArt
                 matDarkAlloy, matChrome, 0.45f * s);
 
             AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_HeadSkull", rig.Head, MechaMeshId.FuncHeadSkull,
-                m.IsObsidian ? matDarkAlloy : matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
-            AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_FaceMeshPlate", rig.Head, MechaMeshId.FuncJawGrille,
-                m.IsObsidian ? matDarkAlloy : matFaceMesh, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                m.IsObsidian || m.IsShogun ? matDarkAlloy : matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
 
-            if (!m.IsObsidian)
+            if (m.IsShogun)
             {
-                // Image-2 dark oiled-steel ribbed skullcap dome sitting right above the weathered bronze forehead brow band!
-                AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_RibbedCrown", rig.Head, MechaMeshId.FuncRibbedCrown, matDarkAlloy,
-                    Vector3.zero, Quaternion.identity, Vector3.one * s);
-                AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_EarLedRings", rig.Head, MechaMeshId.FuncHeadAntennas, matVisor,
-                    Vector3.zero, Quaternion.identity, Vector3.one * s);
+                AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_SpVisorShield", rig.Head, MechaMeshId.FuncSpVisorShield,
+                    matDarkAlloy, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                Renderer spVisor = AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_OpticalVisor", rig.Head,
+                    MechaMeshId.FuncSpVisorSlit, matVisor, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                driver.VisorRenderer = spVisor;
             }
+            else
+            {
+                AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_FaceMeshPlate", rig.Head, MechaMeshId.FuncJawGrille,
+                    m.IsObsidian ? matDarkAlloy : matFaceMesh, Vector3.zero, Quaternion.identity, Vector3.one * s);
 
-            Renderer visorRend = AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_OpticalVisor", rig.Head,
-                m.IsObsidian ? MechaMeshId.FuncVisorObsidian : MechaMeshId.FuncVisorIronclad,
-                matVisor, Vector3.zero, Quaternion.identity, Vector3.one * s);
-            driver.VisorRenderer = visorRend;
+                if (!m.IsObsidian)
+                {
+                    // Image-2 dark oiled-steel ribbed skullcap dome sitting right above the weathered bronze forehead brow band!
+                    AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_RibbedCrown", rig.Head, MechaMeshId.FuncRibbedCrown, matDarkAlloy,
+                        Vector3.zero, Quaternion.identity, Vector3.one * s);
+                    AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_EarLedRings", rig.Head, MechaMeshId.FuncHeadAntennas, matVisor,
+                        Vector3.zero, Quaternion.identity, Vector3.one * s);
+                }
+
+                Renderer visorRend = AddPartMesh(rig, BodyPartId.Head, LayerKind.Func, "Func_OpticalVisor", rig.Head,
+                    m.IsObsidian ? MechaMeshId.FuncVisorObsidian : MechaMeshId.FuncVisorIronclad,
+                    matVisor, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                driver.VisorRenderer = visorRend;
+            }
 
             var visorLightObj = new GameObject("Func_VisorPointLight");
             visorLightObj.transform.SetParent(rig.Head, false);
             visorLightObj.transform.localPosition = new Vector3(0, 0.034f, 0.16f);
             var visorLight = visorLightObj.AddComponent<Light>();
             visorLight.type = LightType.Point;
-            visorLight.color = m.IsObsidian ? new Color(1.0f, 0.14f, 0.18f) : new Color(0.10f, 0.85f, 1.0f);
+            visorLight.color = m.IsShogun ? new Color(1.0f, 0.74f, 0.16f) : m.IsObsidian ? new Color(1.0f, 0.14f, 0.18f) : new Color(0.10f, 0.85f, 1.0f);
             visorLight.intensity = driver.BaseVisorLightIntensity;
             visorLight.range = 0.42f;
             visorLight.shadows = LightShadows.None;
             driver.VisorPointLight = visorLight;
             rig.GetOrCreatePartGroup(BodyPartId.Head).PartEmissiveLight = visorLight;
 
-            if (!m.IsObsidian)
+            if (m.IsShogun)
+            {
+                Transform dome = CreateArmorPlateRoot("Armor_Head_Dome", rig.Head, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", dome, MechaMeshId.ArmorSpHeadDome, matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                rig.RegisterArmorPlate(BodyPartId.Head, dome, detachTier: 1, "Armor_Head_Dome");
+
+                Transform jaw = CreateArmorPlateRoot("Armor_Head_Jaw", rig.Head, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", jaw, MechaMeshId.ArmorSpHeadJaw, matSecondary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                rig.RegisterArmorPlate(BodyPartId.Head, jaw, detachTier: 2, "Armor_Head_Jaw");
+            }
+            else if (!m.IsObsidian)
             {
                 Transform brow = CreateArmorPlateRoot("Armor_Head_BrowPlate", rig.Head, Vector3.zero, Quaternion.identity);
                 AddChildMesh("Mesh", brow, MechaMeshId.ArmorIcHeadBrow, matSecondary, Vector3.zero, Quaternion.identity, Vector3.one * s);
@@ -558,14 +670,23 @@ namespace Steelbond.RobotArt
                 new Vector3(-side * 0.026f * s, -0.058f * s, 0.058f * s), Quaternion.Euler(0, side * 22f, side * -74f), new Vector3(0.84f, 0.62f, 0.72f) * s);
 
             // Rounded padded boxing glove!
+            // ShogunPulse: Glossy metallic indigo glove + gleaming championship gold outer knuckle armor!
             // Ironclad (Image 2): Deep oiled dark-gunmetal base glove + weathered burnished bronze-brass layered knuckle/dorsal armor plates!
             // Obsidian: Glossy jet-black boxing glove + subtle recessed emerald seam accent!
+            MechaMeshId gloveMeshId = m.IsShogun
+                ? MechaMeshId.FuncSpBoxingGlove
+                : m.IsObsidian ? MechaMeshId.FuncBoxingFistObsidian : MechaMeshId.FuncBoxingFistIronclad;
             AddPartMesh(rig, part, LayerKind.Func, $"Func_{prefix}_BoxingGlove", fist,
-                m.IsObsidian ? MechaMeshId.FuncBoxingFistObsidian : MechaMeshId.FuncBoxingFistIronclad,
-                matPrimary,
+                gloveMeshId, matPrimary,
                 Vector3.zero, Quaternion.identity, new Vector3(isLeft ? -1f : 1f, 1f, 1f));
 
-            if (!m.IsObsidian)
+            if (m.IsShogun)
+            {
+                AddPartMesh(rig, part, LayerKind.Func, $"Func_{prefix}_GloveGoldShell", fist,
+                    MechaMeshId.FuncSpGloveGoldShell, matSecondary,
+                    Vector3.zero, Quaternion.identity, new Vector3(isLeft ? -1f : 1f, 1f, 1f));
+            }
+            else if (!m.IsObsidian)
             {
                 AddPartMesh(rig, part, LayerKind.Func, $"Func_{prefix}_GloveBronzePlates", fist,
                     MechaMeshId.FuncGloveBronzePlates, matSecondary,
@@ -578,8 +699,23 @@ namespace Steelbond.RobotArt
                     Vector3.zero, Quaternion.identity, new Vector3(isLeft ? -1.11f : 1.11f, 1.11f, 1.11f));
             }
 
-            // --- LAYER 3: COMPACT LAYERED PAULDRONS & DARK OILED GUNMETAL SLEEVES (IMAGE 2!) ---
-            if (!m.IsObsidian)
+            // --- LAYER 3: COMPACT LAYERED PAULDRONS & ARM SLEEVES ---
+            if (m.IsShogun)
+            {
+                Transform wingP = CreateArmorPlateRoot($"Armor_{prefix}_WingPauldron", shoulder, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", wingP, MechaMeshId.ArmorSpWingPauldron, matPrimary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
+                AddChildMesh("DecalCalligraphyPauldron", wingP, MechaMeshId.ArmorDecalBadge, matDecal, new Vector3(side * 0.140f * s, 0.025f * s, 0.025f * s), Quaternion.Euler(0, isLeft ? -90f : 90f, side * 18f), new Vector3(0.58f, 0.56f, 0.40f) * s);
+                rig.RegisterArmorPlate(part, wingP, detachTier: 2, $"Armor_{prefix}_WingPauldron");
+
+                Transform bicep = CreateArmorPlateRoot($"Armor_{prefix}_Bicep", upperArm, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", bicep, MechaMeshId.ArmorSpBicep, matPrimary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
+                rig.RegisterArmorPlate(part, bicep, detachTier: 1, $"Armor_{prefix}_Bicep");
+
+                Transform forearmPlate = CreateArmorPlateRoot($"Armor_{prefix}_Forearm", forearm, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", forearmPlate, MechaMeshId.ArmorSpForearm, matPrimary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
+                rig.RegisterArmorPlate(part, forearmPlate, detachTier: 1, $"Armor_{prefix}_Forearm");
+            }
+            else if (!m.IsObsidian)
             {
                 if (isLeft)
                 {
@@ -686,10 +822,10 @@ namespace Steelbond.RobotArt
                 calfCylMat, matChrome, 0.62f * s);
 
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_KneeShield_{suffix}", knee,
-                m.IsObsidian ? MechaMeshId.FuncFloatingKneeShieldOr : MechaMeshId.FuncFloatingKneeShieldIc,
-                matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
+                m.IsShogun ? MechaMeshId.FuncSpKneeGuard : (m.IsObsidian ? MechaMeshId.FuncFloatingKneeShieldOr : MechaMeshId.FuncFloatingKneeShieldIc),
+                m.IsShogun ? matSecondary : matPrimary, Vector3.zero, Quaternion.identity, Vector3.one * s);
 
-            // Image-2 recessed mid-thigh & suprapatellar knee sub-frame LED seam strips (cyan on Ironclad, emerald on ObsidianRex!)
+            // Recessed mid-thigh & suprapatellar knee sub-frame LED seam strips (cyan Ironclad / emerald Obsidian / golden-amber Shogun!)
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_ThighSeamGlow_{suffix}", thigh,
                 MechaMeshId.FuncSubframeGlowBar, matCore,
                 new Vector3(0, 0.022f * s, (m.IsObsidian ? 0.088f : 0.074f) * s), Quaternion.identity, new Vector3(0.88f, 0.76f, 0.85f) * s);
@@ -697,12 +833,23 @@ namespace Steelbond.RobotArt
                 MechaMeshId.FuncSubframeGlowBar, matCore,
                 new Vector3(0, (m.IsObsidian ? 0.072f : 0.062f) * s, (m.IsObsidian ? 0.068f : 0.056f) * s), Quaternion.Euler(-10f, 0, 0), new Vector3(0.76f, 0.65f, 0.78f) * s);
 
-            AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_CombatBoot_{suffix}", foot, MechaMeshId.FuncCombatBoot,
-                m.IsObsidian ? matPrimary : matDarkAlloy, Vector3.zero, Quaternion.identity, Vector3.one * s);
+            AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_CombatBoot_{suffix}", foot,
+                m.IsShogun ? MechaMeshId.FuncSpCyberBoot : MechaMeshId.FuncCombatBoot,
+                m.IsObsidian || m.IsShogun ? matPrimary : matDarkAlloy, Vector3.zero, Quaternion.identity, Vector3.one * s);
             AddPartMesh(rig, BodyPartId.Legs, LayerKind.Func, $"Func_BootSoleTread_{suffix}", foot, MechaMeshId.ArmorOrHazardTrimBar,
                 matHose, new Vector3(0, -0.062f * s, 0.03f * s), Quaternion.identity, new Vector3(0.92f * s, 0.42f * s, 8.8f * s));
 
-            if (!m.IsObsidian)
+            if (m.IsShogun)
+            {
+                Transform thighPlate = CreateArmorPlateRoot($"Armor_Legs_Thigh{suffix}", thigh, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", thighPlate, MechaMeshId.ArmorSpThigh, matPrimary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
+                rig.RegisterArmorPlate(BodyPartId.Legs, thighPlate, detachTier: 1, $"Armor_Legs_Thigh{suffix}");
+
+                Transform shinCalf = CreateArmorPlateRoot($"Armor_Legs_Shin{suffix}", shin, Vector3.zero, Quaternion.identity);
+                AddChildMesh("Mesh", shinCalf, MechaMeshId.ArmorSpShinCalf, matPrimary, Vector3.zero, Quaternion.identity, new Vector3(side * s, s, s));
+                rig.RegisterArmorPlate(BodyPartId.Legs, shinCalf, detachTier: 2, $"Armor_Legs_Shin{suffix}");
+            }
+            else if (!m.IsObsidian)
             {
                 // Inner child mesh carries side*s so outer U-shaped hydraulic stirrups sit on outer L/R flanks while PlateTransform keeps scale +1!
                 Transform thighPlate = CreateArmorPlateRoot($"Armor_Legs_Thigh{suffix}", thigh, Vector3.zero, Quaternion.identity);

@@ -105,8 +105,8 @@ namespace Steelbond.UI
         private GameObject _resultRoot;
 
         // Hangar widgets
-        private UnityEngine.UI.Image[] _modelBtnBgs = new UnityEngine.UI.Image[2];
-        private UnityEngine.UI.Text[] _modelBtnTexts = new UnityEngine.UI.Text[2];
+        private UnityEngine.UI.Image[] _modelBtnBgs = new UnityEngine.UI.Image[3];
+        private UnityEngine.UI.Text[] _modelBtnTexts = new UnityEngine.UI.Text[3];
         private UnityEngine.UI.Image[] _inspectBtnBgs = new UnityEngine.UI.Image[3];
         private UnityEngine.UI.Text[] _inspectBtnTexts = new UnityEngine.UI.Text[3];
         private UnityEngine.UI.Image[] _camPresetBtnBgs = new UnityEngine.UI.Image[5];
@@ -1533,6 +1533,11 @@ namespace Steelbond.UI
         {
             SteelbondUiPrimitives.SetButtonSelectedVisual(_modelBtnBgs[0], _modelBtnTexts[0], _selectedPlayerModel == RobotModelId.IroncladMkIV, SteelbondUiTheme.BgButtonActive, SteelbondUiTheme.BgButton);
             SteelbondUiPrimitives.SetButtonSelectedVisual(_modelBtnBgs[1], _modelBtnTexts[1], _selectedPlayerModel == RobotModelId.ObsidianRex, new Color(0.55f, 0.16f, 0.20f, 0.96f), SteelbondUiTheme.BgButton);
+            SteelbondUiPrimitives.SetButtonSelectedVisual(_modelBtnBgs[2], _modelBtnTexts[2], _selectedPlayerModel == RobotModelId.ShogunPulse, new Color(0.24f, 0.18f, 0.62f, 0.98f), SteelbondUiTheme.BgButton);
+            if (_modelBtnTexts[2] != null && _selectedPlayerModel == RobotModelId.ShogunPulse)
+            {
+                _modelBtnTexts[2].color = new Color(1f, 0.84f, 0.28f, 1f); // Championship gold on indigo!
+            }
 
             for (int i = 0; i < 3; i++)
             {
@@ -1750,11 +1755,18 @@ namespace Steelbond.UI
             AddSectionHeader(dock.rectTransform, "1. CHỌN CHIẾN BINH (ROBOT MODEL)", ref y);
             BuildHangarRowButtons(
                 dock.rectTransform, ref y, 60f,
-                new[] { "IRONCLAD MK-IV\n<size=12>Rèn Thép</size>", "OBSIDIAN REX\n<size=12>Hắc Vương</size>" },
+                new[]
+                {
+                    "IRONCLAD\n<size=11>Rèn Thép</size>",
+                    "OBSIDIAN\n<size=11>Hắc Vương</size>",
+                    "SHOGUN\n<size=11>Lôi Võ Sĩ</size>"
+                },
                 _modelBtnBgs, _modelBtnTexts,
                 idx =>
                 {
-                    _selectedPlayerModel = idx == 0 ? RobotModelId.IroncladMkIV : RobotModelId.ObsidianRex;
+                    _selectedPlayerModel = idx == 0
+                        ? RobotModelId.IroncladMkIV
+                        : idx == 1 ? RobotModelId.ObsidianRex : RobotModelId.ShogunPulse;
                     RefreshHangarSelections();
                     OnPlayerModelSelected?.Invoke(_selectedPlayerModel);
                 });
@@ -2802,6 +2814,14 @@ namespace Steelbond.UI
                 rt.anchorMax = new Vector2((i + 1) * frac, 1f);
                 rt.offsetMin = new Vector2(i == 0 ? 0f : 3f, 0f);
                 rt.offsetMax = new Vector2(i == count - 1 ? 0f : -3f, 0f);
+                if (texts[i] != null)
+                {
+                    texts[i].rectTransform.offsetMin = new Vector2(4f, 2f);
+                    texts[i].rectTransform.offsetMax = new Vector2(-4f, -2f);
+                    texts[i].resizeTextForBestFit = true;
+                    texts[i].resizeTextMinSize = 10;
+                    texts[i].resizeTextMaxSize = 13;
+                }
             }
 
             y -= height;

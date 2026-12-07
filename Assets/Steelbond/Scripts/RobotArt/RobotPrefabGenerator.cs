@@ -1,6 +1,7 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
+using Steelbond.Audio;
 using Steelbond.Core;
 using UnityEditor;
 using UnityEngine;
@@ -17,29 +18,37 @@ namespace Steelbond.RobotArt
         public const string PrefabsFolder = "Assets/Steelbond/Prefabs";
         public const string IroncladPrefabPath = PrefabsFolder + "/IroncladMkIV.prefab";
         public const string ObsidianPrefabPath = PrefabsFolder + "/ObsidianRex.prefab";
+        public const string ShogunPrefabPath = PrefabsFolder + "/ShogunPulse.prefab";
 
         [MenuItem("Steelbond/Art/Generate All Robot Assets & Prefabs")]
         public static string GenerateAllAssetsAndPrefabs()
         {
             EnsureFolder(PrefabsFolder);
 
-            // 1. Bake all 9 procedural 1024x1024 PBR texture sets (27 PNGs total)
+            // 1. Load existing 1024px PBR sets & freshly bake any new ShogunPulse sets (fast & safe!)
             var texIds = (PbrTextureSetId[])Enum.GetValues(typeof(PbrTextureSetId));
             for (int i = 0; i < texIds.Length; i++)
             {
-                ProceduralPbrTextureBaker.BakeAndImportSet(texIds[i], ProceduralPbrTextureBaker.DefaultResolution);
+                bool isShogunTex = texIds[i] == PbrTextureSetId.ShogunIndigo
+                    || texIds[i] == PbrTextureSetId.ShogunGoldAccent
+                    || texIds[i] == PbrTextureSetId.ShogunCalligraphy;
+                if (isShogunTex)
+                    ProceduralPbrTextureBaker.BakeAndImportSet(texIds[i], ProceduralPbrTextureBaker.DefaultResolution);
+                else
+                    ProceduralPbrTextureBaker.LoadExistingOrBake(texIds[i], ProceduralPbrTextureBaker.DefaultResolution);
             }
 
-            // 2. Configure Blender 5.3 FBX packs + bake remaining internal endoskeleton meshes
+            // 2. Configure all 3 Blender 5.3 FBX packs + bake remaining internal endoskeleton meshes
             AssetDatabase.Refresh();
             Dictionary<MechaMeshId, Mesh> meshes = ProceduralMechaMeshKit.BakeAllMeshesToAssets();
 
-            // 3. Bake all custom URP 17.6 PBR materials to .mat files
+            // 3. Bake all custom URP 17.6 PBR materials to .mat files (preserving Wave 8 URP/Lit Ironclad materials)
             Dictionary<RobotMaterialId, Material> materials = RobotMaterialLibrary.BakeAllMaterialsToAssets(rebakeTextures: false);
 
-            // 4. Build, validate, and save both robot prefabs
+            // 4. Build, validate, attach MetalCombatAudioManager, and save all 3 robot prefabs
             string icReport = BakeRobotPrefab(RobotModelId.IroncladMkIV, IroncladPrefabPath);
             string orReport = BakeRobotPrefab(RobotModelId.ObsidianRex, ObsidianPrefabPath);
+            string spReport = BakeRobotPrefab(RobotModelId.ShogunPulse, ShogunPrefabPath);
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
@@ -50,7 +59,8 @@ namespace Steelbond.RobotArt
                 $"- Meshes: {meshes.Count} total ({ProceduralMechaMeshKit.LastConfiguredBlenderMeshCount} Blender 5.3 FBX cinema meshes + procedural endo kit)\n" +
                 $"- Materials: {materials.Count} URP 17.6 PBR .mat assets\n" +
                 $"- {icReport}\n" +
-                $"- {orReport}";
+                $"- {orReport}\n" +
+                $"- {spReport}";
 
             Debug.Log(summary);
             return summary;
@@ -83,14 +93,31 @@ namespace Steelbond.RobotArt
                 int pistons = driver != null ? driver.PistonLinks.Count : 0;
                 bool impactOk = impact != null && impact.Rig == rig && impact.ShardMesh != null && impact.ShardMaterial != null;
 
+                // Wire Wave 10 3D MetalCombatAudioManager + 12 synthesized .wav banks on all 3 prefabs!
+                var metalAudio = rig.GetComponent<MetalCombatAudioManager>();
+                if (metalAudio == null) metalAudio = rig.gameObject.AddComponent<MetalCombatAudioManager>();
+                metalAudio.heavyPunchClips = LoadAudioClips("HeavyPunch_01", "HeavyPunch_02", "HeavyPunch_03");
+                metalAudio.metalBlockClips = LoadAudioClips("MetalBlock_01", "MetalBlock_02", "MetalBlock_03");
+                metalAudio.servoWhooshClips = LoadAudioClips("ServoWhoosh_01", "ServoWhoosh_02", "ServoWhoosh_03");
+                metalAudio.mechFootstepClips = LoadAudioClips("MechFootstep_01", "MechFootstep_02", "MechFootstep_03");
+                bool audioOk = metalAudio.heavyPunchClips.Length == 3 && metalAudio.heavyPunchClips[0] != null;
+
                 PrefabUtility.SaveAsPrefabAsset(rig.gameObject, prefabPath);
 
-                return $"{modelId} -> {prefabPath} | Renderers={renderers.Length}, Tris={totalTris}, ArmorPlates={rig.ArmorPlates.Count}, Pistons={pistons}, Hitboxes={hitboxes.Length}, Strikes={strikes.Length}, SelfCaps={selfCaps.Length}, ImpactDriver={(impactOk ? "OK" : "MISSING")}, NullJoints={nullJoints}, MissingMeshes={missingMeshes}, MissingMats={missingMats}";
+                return $"{modelId} -> {prefabPath} | Renderers={renderers.Length}, Tris={totalTris}, ArmorPlates={rig.ArmorPlates.Count}, Pistons={pistons}, Hitboxes={hitboxes.Length}, Strikes={strikes.Length}, SelfCaps={selfCaps.Length}, ImpactDriver={(impactOk ? "OK" : "MISSING")}, MetalAudio={(audioOk ? "OK" : "MISSING")}, NullJoints={nullJoints}, MissingMeshes={missingMeshes}, MissingMats={missingMats}";
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(rig.gameObject);
             }
+        }
+
+        private static AudioClip[] LoadAudioClips(params string[] names)
+        {
+            var clips = new AudioClip[names.Length];
+            for (int i = 0; i < names.Length; i++)
+                clips[i] = AssetDatabase.LoadAssetAtPath<AudioClip>($"Assets/Audio/Combat/{names[i]}.wav");
+            return clips;
         }
 
         private static int CountNullJoints(RobotRigRefs r)

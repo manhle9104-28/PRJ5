@@ -15,7 +15,8 @@ namespace Steelbond.Core
     public enum RobotModelId
     {
         IroncladMkIV = 0,
-        ObsidianRex = 1
+        ObsidianRex = 1,
+        ShogunPulse = 2
     }
 
     public enum ArenaHazardMode

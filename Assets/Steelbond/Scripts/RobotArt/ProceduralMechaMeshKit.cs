@@ -76,7 +76,28 @@ namespace Steelbond.RobotArt
         FuncRibbedCrown = 53,
         FuncSubframeGlowBar = 54,
         ArmorChipShard = 55,
-        FuncGloveBronzePlates = 56
+        FuncGloveBronzePlates = 56,
+
+        // Wave 12 ShogunPulse ("Loi Vo Si") Blender 5.3 Cinema Sculpt Parts
+        ArmorSpHeadDome = 57,
+        FuncSpVisorShield = 58,
+        FuncSpVisorSlit = 59,
+        ArmorSpHeadJaw = 60,
+        ArmorSpChestLeft = 61,
+        ArmorSpChestRight = 62,
+        FuncSpLightningTrim = 63,
+        ArmorSpAbdomenV = 64,
+        ArmorSpBackSpine = 65,
+        ArmorSpBackWings = 66,
+        ArmorSpWingPauldron = 67,
+        ArmorSpBicep = 68,
+        ArmorSpForearm = 69,
+        FuncSpBoxingGlove = 70,
+        FuncSpGloveGoldShell = 71,
+        ArmorSpThigh = 72,
+        FuncSpKneeGuard = 73,
+        ArmorSpShinCalf = 74,
+        FuncSpCyberBoot = 75
     }
 
     /// <summary>
@@ -93,6 +114,7 @@ namespace Steelbond.RobotArt
         public const string ModelsFolder = "Assets/Steelbond/Models";
         public const string IroncladBlenderFbxPath = ModelsFolder + "/IroncladMkIV_BlenderParts.fbx";
         public const string ObsidianBlenderFbxPath = ModelsFolder + "/ObsidianRex_BlenderParts.fbx";
+        public const string ShogunBlenderFbxPath = ModelsFolder + "/ShogunPulse_BlenderParts.fbx";
 
         private static readonly Dictionary<MechaMeshId, Mesh> RuntimeCache = new Dictionary<MechaMeshId, Mesh>();
         private static readonly Dictionary<string, Mesh> BlenderFbxCache = new Dictionary<string, Mesh>();
@@ -141,7 +163,7 @@ namespace Steelbond.RobotArt
             BlenderFbxCache.Clear();
             BlenderFbxCacheLoaded = true;
 
-            string[] fbxPaths = { IroncladBlenderFbxPath, ObsidianBlenderFbxPath };
+            string[] fbxPaths = { IroncladBlenderFbxPath, ObsidianBlenderFbxPath, ShogunBlenderFbxPath };
             for (int f = 0; f < fbxPaths.Length; f++)
             {
                 string fbxPath = fbxPaths[f];
@@ -180,6 +202,7 @@ namespace Steelbond.RobotArt
             BlenderFbxCacheLoaded = true;
             LoadMeshesFromFbx(IroncladBlenderFbxPath);
             LoadMeshesFromFbx(ObsidianBlenderFbxPath);
+            LoadMeshesFromFbx(ShogunBlenderFbxPath);
             LastConfiguredBlenderMeshCount = BlenderFbxCache.Count;
         }
 
@@ -708,6 +731,29 @@ namespace Steelbond.RobotArt
                     b.AddBeveledBox(new Vector3(0, 0.015f, 0.112f), new Vector3(0.094f, 0.340f, 0.042f), 0.011f, Quaternion.Euler(-4f, 0, 0), 1.08f, 0.96f, 0.72f, 0.80f);
                     b.AddRoundedCapsule(new Vector3(0.122f,  0.128f, -0.010f), new Vector3(0.112f, -0.162f, -0.010f), 0.013f, 12);
                     b.AddHollowRing(new Vector3(0, -0.205f, 0), Vector3.up, 0.070f, 0.102f, 0.032f, 20);
+                    break;
+
+                // ==================== LAYER 3C: SHOGUNPULSE PROCEDURAL FALLBACKS (Primary geometry from ShogunPulse_BlenderParts.fbx) ====================
+                case MechaMeshId.ArmorSpHeadDome:
+                case MechaMeshId.FuncSpVisorShield:
+                case MechaMeshId.FuncSpVisorSlit:
+                case MechaMeshId.ArmorSpHeadJaw:
+                case MechaMeshId.ArmorSpChestLeft:
+                case MechaMeshId.ArmorSpChestRight:
+                case MechaMeshId.FuncSpLightningTrim:
+                case MechaMeshId.ArmorSpAbdomenV:
+                case MechaMeshId.ArmorSpBackSpine:
+                case MechaMeshId.ArmorSpBackWings:
+                case MechaMeshId.ArmorSpWingPauldron:
+                case MechaMeshId.ArmorSpBicep:
+                case MechaMeshId.ArmorSpForearm:
+                case MechaMeshId.FuncSpBoxingGlove:
+                case MechaMeshId.FuncSpGloveGoldShell:
+                case MechaMeshId.ArmorSpThigh:
+                case MechaMeshId.FuncSpKneeGuard:
+                case MechaMeshId.ArmorSpShinCalf:
+                case MechaMeshId.FuncSpCyberBoot:
+                    b.AddBeveledBox(Vector3.zero, new Vector3(0.14f, 0.14f, 0.08f), 0.01f);
                     break;
             }
 

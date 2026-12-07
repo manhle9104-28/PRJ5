@@ -20,7 +20,10 @@ namespace Steelbond.RobotArt
         EndoBraidedHose = 8,
         IroncladDecal04 = 9,
         ObsidianDecalIX = 10,
-        IroncladFaceMesh = 11
+        IroncladFaceMesh = 11,
+        ShogunIndigo = 12,
+        ShogunGoldAccent = 13,
+        ShogunCalligraphy = 14
     }
 
     public struct BakedPbrTextureSet
@@ -57,6 +60,9 @@ namespace Steelbond.RobotArt
                 case PbrTextureSetId.IroncladDecal04:  return "Tex_Ironclad_Decal04";
                 case PbrTextureSetId.ObsidianDecalIX:  return "Tex_Obsidian_DecalIX";
                 case PbrTextureSetId.IroncladFaceMesh: return "Tex_Ironclad_FaceMesh";
+                case PbrTextureSetId.ShogunIndigo:     return "Tex_Shogun_Indigo";
+                case PbrTextureSetId.ShogunGoldAccent: return "Tex_Shogun_GoldAccent";
+                case PbrTextureSetId.ShogunCalligraphy: return "Tex_Shogun_Calligraphy";
                 default: return "Tex_Endo_Titanium";
             }
         }
@@ -235,6 +241,18 @@ namespace Steelbond.RobotArt
                 case PbrTextureSetId.IroncladFaceMesh:
                     GeneratePerforatedFaceMesh(size, albedo, mask, height);
                     normalStrength = 5.5f;
+                    break;
+                case PbrTextureSetId.ShogunIndigo:
+                    GenerateShogunIndigoPlate(size, albedo, mask, height);
+                    normalStrength = 3.8f;
+                    break;
+                case PbrTextureSetId.ShogunGoldAccent:
+                    GenerateShogunGoldPlate(size, albedo, mask, height);
+                    normalStrength = 3.4f;
+                    break;
+                case PbrTextureSetId.ShogunCalligraphy:
+                    GenerateShogunCalligraphyDecal(size, albedo, mask, height);
+                    normalStrength = 3.6f;
                     break;
             }
 
@@ -801,6 +819,147 @@ namespace Steelbond.RobotArt
                     float ao = Mathf.Lerp(0.95f, 0.10f, inHole);
                     float edge = Mathf.Clamp01(holeRim * 0.70f);
                     float smooth = Mathf.Lerp(0.56f, 0.14f, inHole);
+
+                    albedo[idx] = ToColor32(c);
+                    mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
+                }
+            }
+        }
+
+        private static void GenerateShogunIndigoPlate(int size, Color32[] albedo, Color32[] mask, float[] height)
+        {
+            // Noisy-Boy inspired deep glossy automotive-lacquer metallic indigo-violet (#1D1A60..#2E2890)
+            // with crisp brushed grain, recessed panel seams, corner rivets & subtle championship gold pinstriping!
+            Color indigoDeep = new Color(0.18f, 0.16f, 0.56f);
+            Color indigoBright = new Color(0.28f, 0.24f, 0.78f);
+            Color seamDark = new Color(0.05f, 0.05f, 0.14f);
+            Color goldStripe = new Color(0.96f, 0.74f, 0.14f);
+            Color flakeEdge = new Color(0.62f, 0.58f, 0.92f);
+            float invSize = 1f / size;
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = y * invSize;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x * invSize;
+                    int idx = y * size + x;
+
+                    float pu = (u * 2f) % 1f;
+                    float pv = (v * 2f) % 1f;
+                    float seamDist = Mathf.Min(Mathf.Min(pu, 1f - pu), Mathf.Min(pv, 1f - pv));
+                    float seamGroove = 1f - Smoothstep(0.007f, 0.018f, seamDist);
+                    float bevelEdge = Smoothstep(0.012f, 0.026f, seamDist) * (1f - Smoothstep(0.026f, 0.046f, seamDist));
+
+                    float diag = Mathf.Abs((pu + pv) - 1.18f);
+                    float goldPin = (1f - Smoothstep(0.010f, 0.020f, diag)) * Smoothstep(0.04f, 0.09f, seamDist);
+                    float subPin = (1f - Smoothstep(0.004f, 0.010f, Mathf.Abs(diag - 0.036f))) * Smoothstep(0.04f, 0.09f, seamDist);
+                    float goldMask = Mathf.Clamp01(goldPin + subPin * 0.85f);
+
+                    float bx = Mathf.Min(Mathf.Abs(pu - 0.075f), Mathf.Abs(pu - 0.925f));
+                    float by = Mathf.Min(Mathf.Abs(pv - 0.075f), Mathf.Abs(pv - 0.925f));
+                    float bDist = Mathf.Sqrt(bx * bx + by * by);
+                    float boltRing = Smoothstep(0.032f, 0.022f, bDist) * (1f - Smoothstep(0.020f, 0.013f, bDist));
+                    float boltH = bDist < 0.032f ? (Smoothstep(0.032f, 0.020f, bDist) * 0.36f) : 0f;
+
+                    float brush = ValueNoise(u * 22f, v * 190f) * 0.62f + ValueNoise(u * 96f, v * 96f) * 0.38f;
+                    float mottle = Fbm(u * 7f, v * 7f);
+
+                    height[idx] = Mathf.Clamp01(0.55f + (brush - 0.5f) * 0.04f - seamGroove * 0.42f + boltH + goldMask * 0.05f);
+
+                    Color c = Color.Lerp(indigoDeep, indigoBright, 0.38f + brush * 0.42f + (mottle - 0.5f) * 0.16f);
+                    c = Color.Lerp(c, goldStripe, goldMask * 0.92f);
+                    c = Color.Lerp(c, seamDark, seamGroove * 0.85f);
+                    c = Color.Lerp(c, flakeEdge, Mathf.Clamp01(bevelEdge * 0.35f + boltRing * 0.55f));
+
+                    float met = Mathf.Clamp01(0.88f + goldMask * 0.06f - seamGroove * 0.35f);
+                    float ao = Mathf.Clamp01(1f - seamGroove * 0.65f - (bDist < 0.038f && bDist > 0.026f ? 0.18f : 0f));
+                    float edge = Mathf.Clamp01(bevelEdge * 0.72f + boltRing * 0.65f);
+                    float smooth = Mathf.Clamp01(0.76f + (brush - 0.5f) * 0.10f + goldMask * 0.08f - seamGroove * 0.45f);
+
+                    albedo[idx] = ToColor32(c);
+                    mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
+                }
+            }
+        }
+
+        private static void GenerateShogunGoldPlate(int size, Color32[] albedo, Color32[] mask, float[] height)
+        {
+            // Anodized championship gold (#F0B418..#FFD248) with dark machined grooves & subtle specular bevels
+            Color goldMain = new Color(0.96f, 0.75f, 0.18f);
+            Color goldBright = new Color(1.00f, 0.86f, 0.36f);
+            Color grooveDark = new Color(0.24f, 0.16f, 0.05f);
+            float invSize = 1f / size;
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = y * invSize;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x * invSize;
+                    int idx = y * size + x;
+
+                    float brush = ValueNoise(u * 14f, v * 210f) * 0.65f + ValueNoise(u * 40f, v * 360f) * 0.35f;
+                    float chan = Mathf.Min(Mathf.Abs(((v * 3f) % 1f) - 0.5f), Mathf.Abs(((u * 3f) % 1f) - 0.5f));
+                    float groove = 1f - Smoothstep(0.008f, 0.020f, chan);
+                    float bevel = Smoothstep(0.014f, 0.028f, chan) * (1f - Smoothstep(0.028f, 0.048f, chan));
+
+                    height[idx] = Mathf.Clamp01(0.56f + (brush - 0.5f) * 0.04f - groove * 0.38f + bevel * 0.06f);
+
+                    Color c = Color.Lerp(goldMain * (0.92f + brush * 0.14f), goldBright, bevel * 0.55f);
+                    c = Color.Lerp(c, grooveDark, groove * 0.76f);
+
+                    float met = Mathf.Clamp01(0.94f - groove * 0.25f);
+                    float ao = Mathf.Clamp01(1f - groove * 0.58f);
+                    float edge = Mathf.Clamp01(bevel * 0.85f);
+                    float smooth = Mathf.Clamp01(0.80f + (brush - 0.5f) * 0.12f - groove * 0.40f);
+
+                    albedo[idx] = ToColor32(c);
+                    mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));
+                }
+            }
+        }
+
+        private static void GenerateShogunCalligraphyDecal(int size, Color32[] albedo, Color32[] mask, float[] height)
+        {
+            // Original Steelbond "LOI-08" Samurai Thunder Calligraphy Emblem (bold gold lightning-katana strokes on glossy indigo!)
+            Color indigoBg = new Color(0.11f, 0.10f, 0.36f);
+            Color goldInk = new Color(1.00f, 0.80f, 0.20f);
+            Color goldBorder = new Color(0.88f, 0.66f, 0.16f);
+            float invSize = 1f / size;
+
+            for (int y = 0; y < size; y++)
+            {
+                float v = y * invSize;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x * invSize;
+                    int idx = y * size + x;
+
+                    float borderDist = Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v));
+                    float borderGroove = 1f - Smoothstep(0.015f, 0.030f, borderDist);
+                    float frameLine = Smoothstep(0.036f, 0.044f, borderDist) * (1f - Smoothstep(0.056f, 0.066f, borderDist));
+
+                    float dTop = SdfBox(u - 0.50f, v - 0.78f, 0.26f, 0.030f);
+                    float dSpine = SdfBox(u - 0.50f, v - 0.56f, 0.032f, 0.22f);
+                    float dBolt1 = SdfSegment(new Vector2(u, v), new Vector2(0.28f, 0.66f), new Vector2(0.72f, 0.52f)) - 0.030f;
+                    float dBolt2 = SdfSegment(new Vector2(u, v), new Vector2(0.70f, 0.52f), new Vector2(0.30f, 0.34f)) - 0.032f;
+                    float cx = Mathf.Abs(u - 0.50f);
+                    float dChev = (cx < 0.34f) ? (Mathf.Abs((v - 0.18f) - cx * 0.44f) - 0.022f) : 1f;
+                    float dGlyph = Mathf.Min(Mathf.Min(dTop, dSpine), Mathf.Min(Mathf.Min(dBolt1, dBolt2), dChev));
+                    float glyphMask = 1f - Smoothstep(-0.005f, 0.008f, dGlyph);
+
+                    float brush = ValueNoise(u * 18f, v * 150f);
+                    Color c = indigoBg * (0.88f + brush * 0.22f);
+                    c = Color.Lerp(c, goldBorder, frameLine * 0.85f);
+                    c = Color.Lerp(c, goldInk, glyphMask);
+                    c *= (1f - borderGroove * 0.62f);
+
+                    height[idx] = Mathf.Clamp01(0.52f - borderGroove * 0.38f + glyphMask * 0.12f + frameLine * 0.08f);
+                    float met = Mathf.Lerp(0.86f, 0.94f, Mathf.Max(glyphMask, frameLine));
+                    float ao = Mathf.Clamp01(1f - borderGroove * 0.65f);
+                    float edge = Mathf.Clamp01(frameLine * 0.75f + glyphMask * 0.45f);
+                    float smooth = Mathf.Lerp(0.68f, 0.82f, glyphMask);
 
                     albedo[idx] = ToColor32(c);
                     mask[idx] = new Color32(ToByte(met), ToByte(ao), ToByte(edge), ToByte(smooth));

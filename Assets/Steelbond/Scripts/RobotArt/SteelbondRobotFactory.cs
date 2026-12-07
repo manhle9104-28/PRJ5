@@ -17,10 +17,12 @@ namespace Steelbond.RobotArt
     {
         public const string IroncladPrefabPath = "Assets/Steelbond/Prefabs/IroncladMkIV.prefab";
         public const string ObsidianPrefabPath = "Assets/Steelbond/Prefabs/ObsidianRex.prefab";
+        public const string ShogunPrefabPath = "Assets/Steelbond/Prefabs/ShogunPulse.prefab";
 
         [Header("Baked Robot Prefabs (Optional — auto-resolved or built procedurally if empty)")]
         public GameObject IroncladMkIVPrefab;
         public GameObject ObsidianRexPrefab;
+        public GameObject ShogunPulsePrefab;
 
         private void Awake()
         {
@@ -91,15 +93,24 @@ namespace Steelbond.RobotArt
 
         private GameObject ResolvePrefab(RobotModelId modelId)
         {
-            GameObject prefab = modelId == RobotModelId.ObsidianRex ? ObsidianRexPrefab : IroncladMkIVPrefab;
+            GameObject prefab = modelId == RobotModelId.ObsidianRex
+                ? ObsidianRexPrefab
+                : modelId == RobotModelId.ShogunPulse
+                    ? ShogunPulsePrefab
+                    : IroncladMkIVPrefab;
             if (prefab != null) return prefab;
 
 #if UNITY_EDITOR
-            string path = modelId == RobotModelId.ObsidianRex ? ObsidianPrefabPath : IroncladPrefabPath;
+            string path = modelId == RobotModelId.ObsidianRex
+                ? ObsidianPrefabPath
+                : modelId == RobotModelId.ShogunPulse
+                    ? ShogunPrefabPath
+                    : IroncladPrefabPath;
             prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab != null)
             {
                 if (modelId == RobotModelId.ObsidianRex) ObsidianRexPrefab = prefab;
+                else if (modelId == RobotModelId.ShogunPulse) ShogunPulsePrefab = prefab;
                 else IroncladMkIVPrefab = prefab;
             }
 #endif

@@ -246,10 +246,8 @@ namespace Steelbond.GameFlow
 
             EnsureFightersSpawned();
 
-            // Guarantee rival model on opponent
-            RobotModelId desiredOpp = playerModelId == RobotModelId.IroncladMkIV
-                ? RobotModelId.ObsidianRex
-                : RobotModelId.IroncladMkIV;
+            // Guarantee distinct rival model on opponent (Ironclad/Shogun -> ObsidianRex; ObsidianRex -> IroncladMkIV)
+            RobotModelId desiredOpp = GetDefaultOpponentFor(playerModelId);
             if (OpponentRig != null && OpponentRig.ModelId != desiredOpp)
             {
                 opponentModelId = desiredOpp;
@@ -328,9 +326,7 @@ namespace Steelbond.GameFlow
         public void SelectPlayerModel(RobotModelId modelId)
         {
             playerModelId = modelId;
-            opponentModelId = modelId == RobotModelId.IroncladMkIV
-                ? RobotModelId.ObsidianRex
-                : RobotModelId.IroncladMkIV;
+            opponentModelId = GetDefaultOpponentFor(modelId);
 
             EnsureFightersSpawned();
 
@@ -420,9 +416,7 @@ namespace Steelbond.GameFlow
                 HudController?.SetVoiceTrainerOpen(false);
                 CameraDirector?.SetVoiceShowcaseFocus(false);
 
-                RobotModelId desiredOpp = playerModelId == RobotModelId.IroncladMkIV
-                    ? RobotModelId.ObsidianRex
-                    : RobotModelId.IroncladMkIV;
+                RobotModelId desiredOpp = GetDefaultOpponentFor(playerModelId);
                 if (OpponentRig != null && OpponentRig.ModelId != desiredOpp)
                 {
                     opponentModelId = desiredOpp;
@@ -1157,11 +1151,28 @@ namespace Steelbond.GameFlow
             return pos;
         }
 
+        private static RobotModelId GetDefaultOpponentFor(RobotModelId playerModel)
+        {
+            return playerModel == RobotModelId.ObsidianRex
+                ? RobotModelId.IroncladMkIV
+                : RobotModelId.ObsidianRex;
+        }
+
+        private static string GetModelDisplayName(RobotModelId model)
+        {
+            switch (model)
+            {
+                case RobotModelId.ObsidianRex: return "OBSIDIAN REX";
+                case RobotModelId.ShogunPulse: return "SHOGUN PULSE";
+                default: return "IRONCLAD MK-IV";
+            }
+        }
+
         private string BuildStoppageSummary(int loserFighterIndex, FightStoppageReason reason)
         {
             string loserName = loserFighterIndex == 0
-                ? (PlayerRig != null ? PlayerRig.DisplayName : "IRONCLAD MK-IV")
-                : (OpponentRig != null ? OpponentRig.DisplayName : "OBSIDIAN REX");
+                ? (PlayerRig != null && !string.IsNullOrEmpty(PlayerRig.DisplayName) ? PlayerRig.DisplayName : GetModelDisplayName(playerModelId))
+                : (OpponentRig != null && !string.IsNullOrEmpty(OpponentRig.DisplayName) ? OpponentRig.DisplayName : GetModelDisplayName(opponentModelId));
 
             switch (reason)
             {

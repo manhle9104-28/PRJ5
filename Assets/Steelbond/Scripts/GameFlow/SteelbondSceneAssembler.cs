@@ -68,14 +68,17 @@ namespace Steelbond.GameFlow
             // Link baked 3-layer robot prefabs on SteelbondRobotFactory
             var ironcladPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SteelbondRobotFactory.IroncladPrefabPath);
             var obsidianPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SteelbondRobotFactory.ObsidianPrefabPath);
-            if (ironcladPrefab == null || obsidianPrefab == null)
+            var shogunPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SteelbondRobotFactory.ShogunPrefabPath);
+            if (ironcladPrefab == null || obsidianPrefab == null || shogunPrefab == null)
             {
                 RobotPrefabGenerator.GenerateAllAssetsAndPrefabs();
                 ironcladPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SteelbondRobotFactory.IroncladPrefabPath);
                 obsidianPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SteelbondRobotFactory.ObsidianPrefabPath);
+                shogunPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SteelbondRobotFactory.ShogunPrefabPath);
             }
             robotFactory.IroncladMkIVPrefab = ironcladPrefab;
             robotFactory.ObsidianRexPrefab = obsidianPrefab;
+            robotFactory.ShogunPulsePrefab = shogunPrefab;
 
             cameraDirector.TargetCamera = mainCam;
             cameraDirector.DefaultMode = CameraMode.GarageInspect;

@@ -29,7 +29,11 @@ namespace Steelbond.RobotArt
         ObsidianDecalIX = 15,
         DarkMachinedAlloy = 16,
         IroncladFaceMesh = 17,
-        ObsidianWarmSeamAmber = 18
+        ObsidianWarmSeamAmber = 18,
+        ShogunArmorIndigo = 19,
+        ShogunGoldAccent = 20,
+        ShogunCalligraphy = 21,
+        ShogunAmberGlow = 22
     }
 
     /// <summary>
@@ -70,6 +74,10 @@ namespace Steelbond.RobotArt
                 case RobotMaterialId.DarkMachinedAlloy:     return "Mat_DarkMachinedAlloy";
                 case RobotMaterialId.IroncladFaceMesh:      return "Mat_Ironclad_FaceMesh";
                 case RobotMaterialId.ObsidianWarmSeamAmber: return "Mat_Obsidian_WarmSeamAmber";
+                case RobotMaterialId.ShogunArmorIndigo:     return "Mat_Shogun_Indigo";
+                case RobotMaterialId.ShogunGoldAccent:      return "Mat_Shogun_GoldAccent";
+                case RobotMaterialId.ShogunCalligraphy:     return "Mat_Shogun_Calligraphy";
+                case RobotMaterialId.ShogunAmberGlow:       return "Mat_Shogun_AmberGlow";
                 default: return "Mat_Endo_Titanium";
             }
         }
@@ -119,11 +127,17 @@ namespace Steelbond.RobotArt
                 Material existing = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
                 if (existing != null)
                 {
-                    existing.shader = fresh.shader;
-                    existing.CopyPropertiesFromMaterial(fresh);
-                    existing.enableInstancing = true;
+                    // Preserve Wave 8 Universal Render Pipeline/Lit calibration on Ironclad materials if already upgraded
+                    bool keepUrpLit = existing.shader != null && existing.shader.name == "Universal Render Pipeline/Lit"
+                        && (id == RobotMaterialId.IroncladArmorGunmetal || id == RobotMaterialId.IroncladArmorCobalt || id == RobotMaterialId.IroncladVisorCoreCyan);
+                    if (!keepUrpLit)
+                    {
+                        existing.shader = fresh.shader;
+                        existing.CopyPropertiesFromMaterial(fresh);
+                        existing.enableInstancing = true;
+                        EditorUtility.SetDirty(existing);
+                    }
                     UnityEngine.Object.DestroyImmediate(fresh);
-                    EditorUtility.SetDirty(existing);
                     result[id] = existing;
                     RuntimeCache[id] = existing;
                 }
@@ -357,6 +371,46 @@ namespace Steelbond.RobotArt
                         swirlSpeed: 1.8f,
                         pulseSpeed: 2.8f,
                         bandFreq: 6.0f,
+                        gridScale: 10f);
+                    break;
+
+                case RobotMaterialId.ShogunArmorIndigo:
+                    // Noisy-Boy inspired glossy automotive-lacquer metallic indigo-violet (#1D1A60..#2E2890, Metallic 0.88, Smoothness 0.62!)
+                    mat = CreateArmorMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ShogunIndigo, useEditorTextures,
+                        baseColor: Hex("#8A84E8"), metallic: 0.88f, smoothness: 0.62f, bumpScale: 1.05f,
+                        edgeWear: 0.42f, edgeColor: Hex("#D4B458"), rimSheen: 0.30f, rimColor: Hex("#7E76FF"),
+                        clearCoat: 0.38f);
+                    break;
+
+                case RobotMaterialId.ShogunGoldAccent:
+                    // Vibrant anodized championship gold (#F0B418..#FFD248) for lightning trim, V-chevrons, medallions & wrist cuffs!
+                    mat = CreateArmorMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ShogunGoldAccent, useEditorTextures,
+                        baseColor: Hex("#F5C438"), metallic: 0.92f, smoothness: 0.66f, bumpScale: 0.92f,
+                        edgeWear: 0.36f, edgeColor: Hex("#FFE898"), rimSheen: 0.22f, rimColor: Hex("#FFD452"),
+                        clearCoat: 0.30f);
+                    break;
+
+                case RobotMaterialId.ShogunCalligraphy:
+                    // Deep metallic indigo badge with bold gold Samurai Thunder Calligraphy crest!
+                    mat = CreateArmorMaterial(
+                        GetMaterialName(id), PbrTextureSetId.ShogunCalligraphy, useEditorTextures,
+                        baseColor: Color.white, metallic: 0.88f, smoothness: 0.64f, bumpScale: 1.02f,
+                        edgeWear: 0.30f, edgeColor: Hex("#F5C438"), rimSheen: 0.22f, rimColor: Hex("#FFD452"),
+                        clearCoat: 0.34f);
+                    break;
+
+                case RobotMaterialId.ShogunAmberGlow:
+                    // Crisp golden-amber visor/core/lightning-seam LED glow (#FFB820, controlled HDR, zero whiteout!)
+                    mat = CreateReactorMaterial(
+                        GetMaterialName(id),
+                        coolColor: Hex("#FFB820"),
+                        overheatColor: Hex("#FF4810"),
+                        hdrIntensity: 1.04f,
+                        swirlSpeed: 2.2f,
+                        pulseSpeed: 3.0f,
+                        bandFreq: 6.5f,
                         gridScale: 10f);
                     break;
 
