@@ -833,6 +833,7 @@ namespace Steelbond.Combat
         {
             if (a == null || b == null) return;
             if (Steelbond.Cameras.KnockdownReplayRecorder.IsPlaying || a.IsReplayPaused || b.IsReplayPaused) return;
+            if (a.IsActiveRagdollRunning || b.IsActiveRagdollRunning) return;
             if (a.CurrentPhase != GameMatchPhase.Fighting || b.CurrentPhase != GameMatchPhase.Fighting) return;
             if (a.Rig == null || b.Rig == null) return;
 

@@ -35,6 +35,7 @@ namespace Steelbond.VFX
         private const int ShrapnelPoolSize = 6;
         private const int ConcussionRingPoolSize = 10;
         private const int FloorBattleMarkPoolSize = 24;
+        private const int ShatterPoolSize = 6;
 
         private struct ConcussionRingSlot
         {
@@ -78,6 +79,9 @@ namespace Steelbond.VFX
         private readonly ParticleSystem[] _footstepRingPool = new ParticleSystem[FootstepPoolSize];
         private readonly ParticleSystem[] _footstepDustPool = new ParticleSystem[FootstepPoolSize];
         private readonly ParticleSystem[] _shrapnelPool = new ParticleSystem[ShrapnelPoolSize];
+        private readonly ParticleSystem[] _armorShardPool = new ParticleSystem[ShatterPoolSize];
+        private readonly ParticleSystem[] _visorShardPool = new ParticleSystem[ShatterPoolSize];
+        private readonly ParticleSystem[] _shatterDustPool = new ParticleSystem[ShatterPoolSize];
         private readonly ConcussionRingSlot[] _concussionRings = new ConcussionRingSlot[ConcussionRingPoolSize];
         private readonly GameObject[] _floorMarkPool = new GameObject[FloorBattleMarkPoolSize];
         private readonly MeshRenderer[] _floorMarkRenderers = new MeshRenderer[FloorBattleMarkPoolSize];
@@ -87,8 +91,11 @@ namespace Steelbond.VFX
         private Material _matShrapnelHot;
         private Material _matFloorOilMark;
         private Material _matFloorScorchMark;
+        private Material _matArmorShardLit;
+        private Material _matVisorGlassShard;
         private Mesh _shockwaveQuadMesh;
         private Mesh _floorDecalQuadMesh;
+        private Mesh[] _razorShardMeshes;
 
         private int _sparkCursor;
         private int _guardCursor;
@@ -100,6 +107,7 @@ namespace Steelbond.VFX
         private int _shrapnelCursor;
         private int _concussionCursor;
         private int _floorMarkCursor;
+        private int _shatterCursor;
 
         private RobotRigRefs _playerRig;
         private RobotRigRefs _opponentRig;
@@ -337,6 +345,72 @@ namespace Steelbond.VFX
                 camDir.TriggerPunchAftershockRipple(contactPos, 0.52f);
             }
             Steelbond.Arena.ArenaAtmosphereDirector.Instance?.PulseArenaCue(new Color(0.25f, 0.90f, 1.0f, 1f), 0.38f);
+        }
+
+        /// <summary>
+        /// Wave 20 — Explosive Image-1 Directional Armor &amp; Visor Shatter Shards VFX (Zero-GC 60+ FPS Pooled!).
+        /// Fires 18-34 sharp faceted tumbling 3D polygon shards (large jagged flake, medium triangle,
+        /// needle splinter) in a tight forward blast along punchDir + radial shatter corona, plus
+        /// 35-60 glittering micro-dust flecks catching specular rim light, with real floor bounce at Y=0.012m!
+        /// </summary>
+        public void SpawnArmorShatterBurst(Vector3 hitPos, Vector3 punchDir, Color armorColor, bool isVisorGlass, float intensity01)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            float t = Mathf.Clamp01(intensity01);
+            var gov = Steelbond.Arena.SteelbondPerformanceGovernor.Instance;
+            float density = gov != null ? gov.ParticleDensityMultiplier : 1f;
+
+            Vector3 dir = punchDir.sqrMagnitude > 0.001f ? punchDir.normalized : Vector3.forward;
+            Vector3 forwardBlastDir = (dir + Vector3.up * 0.22f).normalized;
+            Quaternion forwardOrient = Quaternion.LookRotation(forwardBlastDir, Vector3.up);
+            Quaternion coronaOrient = Quaternion.LookRotation((-dir + Vector3.up * 0.42f).normalized, Vector3.up);
+
+            int idx = _shatterCursor;
+            _shatterCursor = (_shatterCursor + 1) % ShatterPoolSize;
+
+            int totalShards = Mathf.Max(8, Mathf.RoundToInt(Mathf.Lerp(18f, 34f, t) * density));
+            int forwardCount = Mathf.RoundToInt(totalShards * 0.65f);
+            int coronaCount = Mathf.Max(4, totalShards - forwardCount);
+
+            ParticleSystem shardPs = isVisorGlass ? _visorShardPool[idx] : _armorShardPool[idx];
+            Color shardA = isVisorGlass
+                ? new Color(0.92f, 0.98f, 1.0f, 0.88f)
+                : Color.Lerp(armorColor, Color.white, 0.14f);
+            Color shardB = isVisorGlass
+                ? new Color(0.62f, 0.88f, 1.0f, 0.72f)
+                : new Color(0.58f, 0.63f, 0.70f, 1f); // raw chipped titanium underside
+
+            var sMain = shardPs.main;
+            sMain.startColor = new ParticleSystem.MinMaxGradient(shardA, shardB);
+            sMain.startSpeed = new ParticleSystem.MinMaxCurve(Mathf.Lerp(5.0f, 8.2f, t), Mathf.Lerp(11.0f, 17.5f, t));
+            var sShape = shardPs.shape;
+
+            // 1. Tight explosive forward punch-through burst along punchDir
+            sShape.angle = 26f;
+            shardPs.transform.SetPositionAndRotation(hitPos, forwardOrient);
+            shardPs.Emit(forwardCount);
+
+            // 2. Wide radial shatter corona spinning off the fracture rim
+            sShape.angle = 78f;
+            sMain.startSpeed = new ParticleSystem.MinMaxCurve(Mathf.Lerp(2.8f, 4.8f, t), Mathf.Lerp(6.2f, 10.5f, t));
+            shardPs.transform.SetPositionAndRotation(hitPos, coronaOrient);
+            shardPs.Emit(coronaCount);
+
+            // 3. 35-60 glittering micro-dust flecks catching specular rim light
+            int dustCount = Mathf.Max(14, Mathf.RoundToInt(Mathf.Lerp(35f, 60f, t) * density));
+            var dustPs = _shatterDustPool[idx];
+            var dMain = dustPs.main;
+            dMain.startColor = isVisorGlass
+                ? new ParticleSystem.MinMaxGradient(new Color(1.0f, 1.0f, 1.0f, 0.95f), new Color(0.55f, 0.92f, 1.0f, 0.85f))
+                : new ParticleSystem.MinMaxGradient(new Color(1.0f, 0.97f, 0.88f, 0.92f), Color.Lerp(armorColor, Color.white, 0.45f));
+            dustPs.transform.SetPositionAndRotation(hitPos, forwardOrient);
+            dustPs.Emit(dustCount);
+
+            if (ServiceHub.CombatAudio is Steelbond.Audio.ProceduralCombatAudio audio)
+            {
+                audio.PlayArmorShatterCrack(hitPos, isVisorGlass, t);
+            }
         }
 
         public void SpawnImpact(AttackHitInfo hitInfo)
@@ -873,6 +947,192 @@ namespace Steelbond.VFX
                 _floorMarkPool[i] = markGo;
                 _floorMarkRenderers[i] = mr;
             }
+
+            // 11. Wave 20 — Explosive Image-1 Directional Armor & Visor Shatter Shards Pool (3 faceted razor meshes, Zero-GC!)
+            _razorShardMeshes = new[]
+            {
+                Track(BuildRazorShardMesh(0)), // Large jagged armor flake
+                Track(BuildRazorShardMesh(1)), // Medium sharp triangular shard
+                Track(BuildRazorShardMesh(2))  // Needle-sharp ceramic/glass splinter
+            };
+            for (int i = 0; i < ShatterPoolSize; i++)
+            {
+                _armorShardPool[i] = BuildShatterShardSystem($"ArmorShatterShards_{i}", _matArmorShardLit, isVisorGlass: false);
+                _visorShardPool[i] = BuildShatterShardSystem($"VisorShatterShards_{i}", _matVisorGlassShard, isVisorGlass: true);
+                _shatterDustPool[i] = BuildShatterDustSystem($"ShatterGlitterDust_{i}");
+            }
+        }
+
+        private ParticleSystem BuildShatterShardSystem(string name, Material shardMat, bool isVisorGlass)
+        {
+            var ps = CreateParticleGo(name, _poolRoot);
+            var main = ps.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.85f, 1.65f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(6.0f, 15.0f);
+            main.startSize = isVisorGlass
+                ? new ParticleSystem.MinMaxCurve(0.032f, 0.088f)
+                : new ParticleSystem.MinMaxCurve(0.045f, 0.125f);
+            main.startRotation3D = true;
+            main.startRotationX = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startRotationY = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startRotationZ = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.gravityModifier = 2.15f;
+            main.maxParticles = 64;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var em = ps.emission;
+            em.enabled = false;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 26f;
+            shape.radius = 0.045f;
+
+            var rotLife = ps.rotationOverLifetime;
+            rotLife.enabled = true;
+            rotLife.separateAxes = true;
+            rotLife.x = new ParticleSystem.MinMaxCurve(-16f, 16f);
+            rotLife.y = new ParticleSystem.MinMaxCurve(-18f, 18f);
+            rotLife.z = new ParticleSystem.MinMaxCurve(-16f, 16f);
+
+            var sizeLife = ps.sizeOverLifetime;
+            sizeLife.enabled = true;
+            var shrinkCurve = new AnimationCurve(
+                new Keyframe(0f, 1f),
+                new Keyframe(0.76f, 1f),
+                new Keyframe(1f, 0f));
+            sizeLife.size = new ParticleSystem.MinMaxCurve(1f, shrinkCurve);
+
+            // Real floor collision bounce (Y = 0.012m, bounce 0.42, dampened slide across steel deck!)
+            var col = ps.collision;
+            col.enabled = true;
+            col.type = ParticleSystemCollisionType.Planes;
+            col.SetPlane(0, _floorBouncePlane);
+            col.bounce = 0.42f;
+            col.dampen = 0.38f;
+            col.lifetimeLoss = 0.04f;
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.renderMode = ParticleSystemRenderMode.Mesh;
+            rend.SetMeshes(_razorShardMeshes);
+            rend.sharedMaterial = shardMat;
+            rend.enableGPUInstancing = true;
+            rend.shadowCastingMode = ShadowCastingMode.Off;
+            rend.receiveShadows = false;
+            return ps;
+        }
+
+        private ParticleSystem BuildShatterDustSystem(string name)
+        {
+            var ps = CreateParticleGo(name, _poolRoot);
+            var main = ps.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.32f, 0.85f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(3.2f, 11.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.008f, 0.024f);
+            main.gravityModifier = 1.15f;
+            main.maxParticles = 96;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+            var em = ps.emission;
+            em.enabled = false;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 54f;
+            shape.radius = 0.06f;
+
+            var colLife = ps.colorOverLifetime;
+            colLife.enabled = true;
+            colLife.color = BuildFadeOutGradient(0.95f);
+
+            var col = ps.collision;
+            col.enabled = true;
+            col.type = ParticleSystemCollisionType.Planes;
+            col.SetPlane(0, _floorBouncePlane);
+            col.bounce = 0.38f;
+            col.dampen = 0.45f;
+
+            var rend = ps.GetComponent<ParticleSystemRenderer>();
+            rend.sharedMaterial = _matSparkAdditive;
+            rend.renderMode = ParticleSystemRenderMode.Billboard;
+            rend.shadowCastingMode = ShadowCastingMode.Off;
+            return ps;
+        }
+
+        private static Mesh BuildRazorShardMesh(int variant)
+        {
+            var mesh = new Mesh { name = $"Mesh_Vfx_RazorShard_{variant}" };
+            Vector3[] front;
+            float thickness;
+            if (variant == 0)
+            {
+                // Large jagged pentagon armor plate flake
+                front = new[]
+                {
+                    new Vector3(-0.65f, -0.28f, 0f),
+                    new Vector3( 0.52f, -0.45f, 0f),
+                    new Vector3( 0.85f,  0.14f, 0f),
+                    new Vector3( 0.12f,  0.62f, 0f),
+                    new Vector3(-0.74f,  0.34f, 0f)
+                };
+                thickness = 0.09f;
+            }
+            else if (variant == 1)
+            {
+                // Medium sharp razor triangle shard
+                front = new[]
+                {
+                    new Vector3(-0.48f, -0.35f, 0f),
+                    new Vector3( 0.78f, -0.18f, 0f),
+                    new Vector3(-0.08f,  0.74f, 0f)
+                };
+                thickness = 0.065f;
+            }
+            else
+            {
+                // Needle-sharp long ceramic/glass splinter
+                front = new[]
+                {
+                    new Vector3(-0.18f, -0.78f, 0f),
+                    new Vector3( 0.22f, -0.12f, 0f),
+                    new Vector3( 0.04f,  0.96f, 0f),
+                    new Vector3(-0.24f,  0.08f, 0f)
+                };
+                thickness = 0.045f;
+            }
+
+            int n = front.Length;
+            var verts = new Vector3[n * 2];
+            for (int i = 0; i < n; i++)
+            {
+                verts[i] = front[i] + new Vector3(0f, 0f, thickness * 0.5f);
+                verts[n + i] = front[i] - new Vector3(0f, 0f, thickness * 0.5f);
+            }
+
+            var tris = new List<int>(n * 12);
+            // Front & back faces
+            for (int i = 1; i < n - 1; i++)
+            {
+                tris.Add(0); tris.Add(i + 1); tris.Add(i);
+                tris.Add(n); tris.Add(n + i); tris.Add(n + i + 1);
+            }
+            // Razor beveled rim edges catching bright specular light
+            for (int i = 0; i < n; i++)
+            {
+                int next = (i + 1) % n;
+                tris.Add(i); tris.Add(next); tris.Add(n + next);
+                tris.Add(i); tris.Add(n + next); tris.Add(n + i);
+            }
+
+            mesh.vertices = verts;
+            mesh.triangles = tris.ToArray();
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         private static Mesh BuildHorizontalFloorQuadMesh()
@@ -937,6 +1197,28 @@ namespace Steelbond.VFX
             _matFloorScorchMark = Track(CreateParticleMaterial("Mat_Vfx_FloorScorchMark", litShader, scorchTex, new Color(0.06f, 0.045f, 0.035f, 0.68f), additive: false));
             _matFloorScorchMark.SetFloat("_Metallic", 0.15f);
             _matFloorScorchMark.SetFloat("_Smoothness", 0.25f);
+
+            // Wave 20 — Glossy clearcoat armor shard & bright rimmed visor glass shard materials (GPU-instanced)
+            Shader partLit = Shader.Find("Universal Render Pipeline/Particles/Lit") ?? litShader;
+            _matArmorShardLit = Track(new Material(partLit) { name = "Mat_Vfx_ArmorShardLit", enableInstancing = true });
+            _matArmorShardLit.SetColor("_BaseColor", Color.white);
+            _matArmorShardLit.SetFloat("_Metallic", 0.72f);
+            _matArmorShardLit.SetFloat("_Smoothness", 0.88f);
+            _matArmorShardLit.SetFloat("_Cull", 0f);
+
+            _matVisorGlassShard = Track(new Material(partLit) { name = "Mat_Vfx_VisorGlassShard", enableInstancing = true });
+            _matVisorGlassShard.SetColor("_BaseColor", new Color(0.86f, 0.96f, 1.0f, 0.80f));
+            _matVisorGlassShard.SetFloat("_Metallic", 0.25f);
+            _matVisorGlassShard.SetFloat("_Smoothness", 0.96f);
+            _matVisorGlassShard.SetFloat("_Surface", 1f);
+            _matVisorGlassShard.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            _matVisorGlassShard.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            _matVisorGlassShard.SetFloat("_ZWrite", 0f);
+            _matVisorGlassShard.SetFloat("_Cull", 0f);
+            _matVisorGlassShard.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            _matVisorGlassShard.EnableKeyword("_EMISSION");
+            _matVisorGlassShard.SetColor("_EmissionColor", new Color(0.45f, 0.85f, 1.15f, 1f));
+            _matVisorGlassShard.renderQueue = (int)RenderQueue.Transparent + 18;
         }
 
         private static Material CreateParticleMaterial(string name, Shader shader, Texture2D tex, Color baseColor, bool additive)

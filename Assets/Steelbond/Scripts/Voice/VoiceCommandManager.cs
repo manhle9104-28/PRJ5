@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Steelbond.Audio;
 using Steelbond.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -91,7 +92,10 @@ namespace Steelbond.Voice
         private readonly float[] _utterancePcmBuffer = new float[MaxUtteranceSamples];
         private int _utterancePcmCount;
 
-        // Live meter & noise floor calibration
+        // Live meter, 85Hz 1-pole High-Pass + DC-blocker filter, & noise floor calibration
+        private const float MicHighPassAlpha = 0.9677f; // fc = 85 Hz @ 16 kHz (blocks 50/60Hz hum & DC offset)
+        private float _hpfPrevInput;
+        private float _hpfPrevOutput;
         private float _micLevel01;
         private float _smoothedMicLevel;
         private float _micDb = -60f;
@@ -891,6 +895,7 @@ namespace Steelbond.Voice
 
             StartMicrophoneCapture();
             StartWindowsKeywordRecognizer();
+            ArenaMusicManager.Instance?.SetVoiceMicDucking(true);
             UpdateDiagnosticMessage();
             OnVoiceStateChanged?.Invoke();
         }
@@ -908,6 +913,7 @@ namespace Steelbond.Voice
 
             StopWindowsKeywordRecognizer();
             StopMicrophoneCapture();
+            ArenaMusicManager.Instance?.SetVoiceMicDucking(false);
             UpdateDiagnosticMessage();
             OnVoiceStateChanged?.Invoke();
         }
@@ -1458,6 +1464,8 @@ namespace Steelbond.Voice
                 }
                 _micClip = Microphone.Start(_activeMicDevice, true, MicClipSeconds, MicSampleRate);
                 _lastMicSamplePos = 0;
+                _hpfPrevInput = 0f;
+                _hpfPrevOutput = 0f;
             }
             catch (Exception ex)
             {
@@ -1523,6 +1531,9 @@ namespace Steelbond.Voice
             ReadCircularClipSamples(_micClip, _lastMicSamplePos, delta, _pcmChunkBuffer);
             _lastMicSamplePos = currentPos;
 
+            // Wave 20 — 0-GC 85Hz 1-pole High-Pass + DC-blocker removes 50/60Hz laptop electrical hum before VAD/DTW!
+            ApplyMicHighPassFilter(_pcmChunkBuffer, delta);
+
             double sumSq = 0.0;
             for (int i = 0; i < delta; i++)
             {
@@ -1548,6 +1559,22 @@ namespace Steelbond.Voice
             }
 
             StepLiveDtwListening(_pcmChunkBuffer, delta, level01, dt, "DTW VoicePrint", bypassCooldown: false, forceEvaluateWithoutTemplates: false);
+        }
+
+        private void ApplyMicHighPassFilter(float[] buffer, int count)
+        {
+            float prevIn = _hpfPrevInput;
+            float prevOut = _hpfPrevOutput;
+            for (int i = 0; i < count; i++)
+            {
+                float x = buffer[i];
+                float y = MicHighPassAlpha * (prevOut + x - prevIn);
+                prevIn = x;
+                prevOut = y;
+                buffer[i] = y;
+            }
+            _hpfPrevInput = prevIn;
+            _hpfPrevOutput = prevOut;
         }
 
         private static void ReadCircularClipSamples(AudioClip clip, int startPos, int count, float[] dest)

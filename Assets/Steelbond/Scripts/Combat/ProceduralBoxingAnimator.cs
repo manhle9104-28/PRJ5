@@ -95,6 +95,7 @@ namespace Steelbond.Combat
         [Header("References")]
         [SerializeField] private RobotRigRefs rigRefs;
         [SerializeField] private LimbDamageController limbDamage;
+        private RobotActiveRagdollController activeRagdoll;
 
         [Header("Procedural Tuning")]
         [SerializeField] private float blendSharpness = 18f;
@@ -241,6 +242,10 @@ namespace Steelbond.Combat
         private bool _fallBodySlamEmitted;
         private FallenPoseSnapshot _fallenEndPose;
         private bool _hasFallenEndPose;
+        private bool _hasCapturedRagdollStartPose;
+        private bool _ragdollStartProneOrSide;
+        private readonly Dictionary<Transform, Quaternion> _ragdollCapturedLocalRots = new Dictionary<Transform, Quaternion>(32);
+        private Vector3 _ragdollCapturedPelvisLocalPos;
         private KnockdownRecoveryStyle _recoveryStyle = KnockdownRecoveryStyle.LegThrust;
         private float _recoveryProgress01;
         private float _displayRecoveryP;
@@ -1071,6 +1076,40 @@ namespace Steelbond.Combat
             }
         }
 
+        public void SetActiveRagdoll(RobotActiveRagdollController ragdoll)
+        {
+            activeRagdoll = ragdoll;
+        }
+
+        /// <summary>
+        /// Wave 20: Captures exact settled 29-joint local transforms from the 12-bone EA UFC Active Ragdoll
+        /// right before handing off to the Seamless 4-Phase Tripod Get-Up (ZERO snap/pop, ZERO backward jerk!).
+        /// </summary>
+        public void CaptureLiveRagdollStartPose(bool isProneOrSide, float rollSideSign)
+        {
+            _ragdollCapturedLocalRots.Clear();
+            _ragdollStartProneOrSide = isProneOrSide;
+            _knockdownSideRoll = rollSideSign >= 0f ? 1f : -1f;
+            foreach (var kv in _restPoses)
+            {
+                if (kv.Key != null)
+                {
+                    _ragdollCapturedLocalRots[kv.Key] = kv.Key.localRotation;
+                }
+            }
+            if (rigRefs != null && rigRefs.Pelvis != null && _restPoses.TryGetValue(rigRefs.Pelvis, out var pRest))
+            {
+                _ragdollCapturedPelvisLocalPos = rigRefs.Pelvis.localPosition - pRest.LocalPosition;
+            }
+            else
+            {
+                _ragdollCapturedPelvisLocalPos = Vector3.zero;
+            }
+            _hasCapturedRagdollStartPose = true;
+            _hasFallenEndPose = true;
+            _displayRecoveryP = 0f;
+        }
+
         public void TriggerKnockdown(KnockdownRecoveryStyle style, float fallSideSign = 1f)
         {
             _isKnockedDown = true;
@@ -1079,6 +1118,7 @@ namespace Steelbond.Combat
             _fallKneeSlamEmitted = false;
             _fallBodySlamEmitted = false;
             _hasFallenEndPose = false;
+            _hasCapturedRagdollStartPose = false;
             _recoveryStyle = style;
             _recoveryProgress01 = 0f;
             _displayRecoveryP = 0f;
@@ -1093,7 +1133,15 @@ namespace Steelbond.Combat
         {
             _recoveryStyle = style;
             _recoveryProgress01 = Mathf.Clamp01(progress01);
-            if (_recoveryProgress01 <= 0.001f) _displayRecoveryP = 0f;
+            if (_recoveryProgress01 <= 0.001f)
+            {
+                _displayRecoveryP = 0f;
+            }
+            else if (activeRagdoll != null && activeRagdoll.IsActiveRagdollRunning)
+            {
+                // Seamless Ragdoll -> 4-Phase Tripod Get-Up handoff!
+                activeRagdoll.BeginGetUpFromRagdoll();
+            }
         }
 
         public void TriggerRecoveryStumble()
@@ -1103,6 +1151,7 @@ namespace Steelbond.Combat
 
         public void CompleteKnockdownRecovery()
         {
+            activeRagdoll?.DeactivateAndReset();
             _isKnockedDown = false;
             _knockdownFallProgress01 = 0f;
             _fallElapsedSeconds = 0f;
@@ -1110,17 +1159,20 @@ namespace Steelbond.Combat
             _displayRecoveryP = 0f;
             _recoveryStumbleDip = 0f;
             _hasFallenEndPose = false;
+            _hasCapturedRagdollStartPose = false;
             ClearContactClamp();
         }
 
         public void ResetPoseImmediate()
         {
+            activeRagdoll?.DeactivateAndReset();
             _isKnockedDown = false;
             _knockdownFallProgress01 = 0f;
             _fallElapsedSeconds = 0f;
             _fallKneeSlamEmitted = false;
             _fallBodySlamEmitted = false;
             _hasFallenEndPose = false;
+            _hasCapturedRagdollStartPose = false;
             _recoveryProgress01 = 0f;
             _displayRecoveryP = 0f;
             _recoveryStumbleDip = 0f;
@@ -1269,6 +1321,17 @@ namespace Steelbond.Combat
 
             if (_isKnockedDown)
             {
+                // Wave 20 EA UFC Active Ragdoll: let the 12-bone PhysX articulated ragdoll drive bones freely!
+                if (activeRagdoll != null && activeRagdoll.IsActiveRagdollRunning)
+                {
+                    if (rigRefs.ReactorTurbine != null)
+                    {
+                        float heat01 = limbDamage != null ? limbDamage.CoreHeat01 : 0f;
+                        rigRefs.ReactorTurbine.Rotate(0f, 0f, Mathf.Lerp(120f, 540f, heat01) * dt, Space.Self);
+                    }
+                    return;
+                }
+
                 if (_recoveryProgress01 <= 0.005f)
                 {
                     _fallElapsedSeconds += dt;
@@ -1469,6 +1532,28 @@ namespace Steelbond.Combat
                 ApplyJointRotation(rigRefs.RightFist, Vector3.zero, tCore);
             }
 
+            // Wave 20: During initial ragdoll->tripod get-up handoff (p in 0..0.28), smoothly Slerp from the EXACT
+            // captured PhysX ragdoll joint local poses into Phase 1/2 so ZERO pop or backward jerk occurs!
+            if (_isKnockedDown && _hasCapturedRagdollStartPose && _recoveryProgress01 > 0.005f)
+            {
+                float handoffT = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_displayRecoveryP / 0.28f));
+                if (handoffT < 0.999f)
+                {
+                    if (rigRefs.Pelvis != null && _restPoses.TryGetValue(rigRefs.Pelvis, out var pRestCap))
+                    {
+                        Vector3 animPelvisOffset = rigRefs.Pelvis.localPosition - pRestCap.LocalPosition;
+                        rigRefs.Pelvis.localPosition = pRestCap.LocalPosition + Vector3.Lerp(_ragdollCapturedPelvisLocalPos, animPelvisOffset, handoffT);
+                    }
+                    foreach (var kv in _ragdollCapturedLocalRots)
+                    {
+                        if (kv.Key != null)
+                        {
+                            kv.Key.localRotation = Quaternion.Slerp(kv.Value, kv.Key.localRotation, handoffT);
+                        }
+                    }
+                }
+            }
+
             // Wave 19: Keep ALL fallen & rising skeleton joints cleanly above steel ring deck (Y >= 0.035m)!
             if (_isKnockedDown)
             {
@@ -1597,20 +1682,32 @@ namespace Steelbond.Combat
             _leftFootWasAirborne = leftAirborne;
             _rightFootWasAirborne = rightAirborne;
 
-            // Rear-foot pivot yaw on RightCross / RightHook / OverdriveHaymaker (lifting heel UP slightly so toe stays >= Y=0!)
-            float rightFootPivotYaw = 14f * m;
-            float leftFootPivotYaw = -8f * m;
+            // Wave 20 Real Steel Pro Boxing Kinetic Chain Footwork Pivots (strictly Y >= rootY + SoleHeight!):
+            float rightFootPivotYaw = 16f * m;
+            float leftFootPivotYaw = -10f * m;
             if (attackPhase == AttackMotionPhase.Active || attackPhase == AttackMotionPhase.HitHold)
             {
                 float pivotAmt = attackPhase == AttackMotionPhase.HitHold ? 1f : ExponentialSnapEaseOut(attackProgress01, 7f);
                 if (attack == AttackType.RightCross || attack == AttackType.RightHook || attack == AttackType.OverdriveHaymaker)
                 {
-                    rightFootPivotYaw -= 34f * pivotAmt;
-                    rightLift = Mathf.Max(rightLift, 0.025f * pivotAmt); // Heel rises UP cleanly, zero floor clip!
+                    // 28 deg rear-heel pivot transferring torque from steel deck up into hip & fist!
+                    rightFootPivotYaw -= (attack == AttackType.RightCross ? 28f : 34f) * pivotAmt;
+                    rightLift = Mathf.Max(rightLift, 0.024f * pivotAmt);
                 }
-                else if (attack == AttackType.LeftHook || attack == AttackType.LeftJab)
+                else if (attack == AttackType.LeftJab)
                 {
-                    leftFootPivotYaw += 18f * pivotAmt;
+                    // Crisp lead-foot boxing micro-step (+0.07m) driving straight jab snap!
+                    leftFootLocal.z += 0.07f * pivotAmt;
+                    leftFootPivotYaw += 14f * pivotAmt;
+                }
+                else if (attack == AttackType.LeftHook)
+                {
+                    leftFootPivotYaw += 26f * pivotAmt;
+                }
+                else if (isRightLegKicking)
+                {
+                    // Muay Thai / K-1 38 deg standing-hip pivot turnover!
+                    leftFootPivotYaw -= 38f * pivotAmt;
                 }
             }
 
@@ -1932,11 +2029,11 @@ namespace Steelbond.Combat
                 ? new Vector3(hangarHandX + 0.12f, -0.30f * reachScale, -0.14f * reachScale)
                 : new Vector3(hangarHandX + 0.18f, -0.34f * reachScale, -0.07f * reachScale);
 
-            // Real-Steel Orthodox Boxing Stance (GuardState.None: hands proudly forward of broad V-taper chest, chin/visor visibly open!)
-            Vector3 gLeftHand = new Vector3(-0.22f * shoulderWidthScale + weave * 0.02f, openChinY + bob * 0.02f, 0.40f * reachScale);
-            Vector3 gLeftPole = new Vector3(-0.48f * shoulderWidthScale, -0.32f * reachScale, 0.09f * reachScale);
-            Vector3 gRightHand = new Vector3(0.21f * shoulderWidthScale + weave * 0.02f, openChinY + 0.02f - bob * 0.02f, 0.35f * reachScale);
-            Vector3 gRightPole = new Vector3(0.48f * shoulderWidthScale, -0.34f * reachScale, 0.06f * reachScale);
+            // Wave 20 Real-Steel Pro Orthodox Stance (Philly-Shell / Peek-a-Boo shoulder roll, elbows tucked to ribs, rear glove guarding jaw!)
+            Vector3 gLeftHand = new Vector3(-0.21f * shoulderWidthScale + weave * 0.02f, openChinY + 0.02f + bob * 0.02f, 0.41f * reachScale);
+            Vector3 gLeftPole = new Vector3(-0.42f * shoulderWidthScale, -0.34f * reachScale, 0.11f * reachScale);
+            Vector3 gRightHand = new Vector3(0.18f * shoulderWidthScale + weave * 0.02f, openChinY + 0.06f - bob * 0.02f, 0.35f * reachScale);
+            Vector3 gRightPole = new Vector3(0.42f * shoulderWidthScale, -0.36f * reachScale, 0.08f * reachScale);
 
             switch (guard)
             {
@@ -3044,21 +3141,22 @@ namespace Steelbond.Combat
             // Wave 13 Heavyweight Gait: contralateral hip heave (+-4 deg) & shoulder counter-roll (+-6 deg)!
             float gaitSin = Mathf.Sin(_gaitPhase) * moveSpeed01;
 
-            // Wave 15: Tall heroic athletic boxing stance (-0.055m knee flex so 51%-height pillar legs stay commanding!)
+            // Wave 20 Real-Steel Bladed 22-deg Stance + Philly-Shell lead shoulder roll + weighted 1.5-ton piston knee bounce!
+            float pistonBounce = (0.5f + 0.5f * bob);
             pelvisPos = new Vector3(
                 weave * 0.048f,
-                -0.055f + bob * 0.020f,
+                -0.056f + pistonBounce * 0.022f,
                 Mathf.Clamp(_localMoveVelocity.z, -1f, 1f) * 0.04f);
 
             pelvisRot = new Vector3(
-                4f + _localMoveVelocity.z * 2.0f,
-                20f * m + weave * 3.5f - gaitSin * 3.5f,
+                4.5f + _localMoveVelocity.z * 2.0f,
+                22f * m + weave * 3.5f - gaitSin * 3.5f,
                 -_localMoveVelocity.x * 2.8f + weave * 2.2f + gaitSin * 4.0f);
 
-            spineRot = new Vector3(8.5f + bob * 2.4f, 6f * m + gaitSin * 2.5f, weave * 4.2f - gaitSin * 2.5f);
-            chestRot = new Vector3(5.5f + bob * 1.9f, 4f * m + gaitSin * 4.5f, weave * 2.4f - gaitSin * 6.0f);
-            neckRot = new Vector3(-5f, -10f * m, 0f);
-            headRot = new Vector3(-6.5f - bob * 1.8f, -18f * m + figure8Head * 2.5f, -weave * 3.4f);
+            spineRot = new Vector3(9.0f + bob * 2.4f, 6.5f * m + gaitSin * 2.5f, weave * 4.2f - 2.8f * m - gaitSin * 2.5f);
+            chestRot = new Vector3(6.0f + bob * 1.9f, 4.5f * m + gaitSin * 4.5f, weave * 2.4f - 2.4f * m - gaitSin * 6.0f);
+            neckRot = new Vector3(-5f, -11f * m, 0f);
+            headRot = new Vector3(-7.0f - bob * 1.8f, -20f * m + figure8Head * 2.5f, -weave * 3.4f);
 
             // Base leg FK values (only used when Leg IK is bypassed during Kick)
             lHip = new Vector3(-20f, -8f, -5f);
@@ -3791,9 +3889,11 @@ namespace Steelbond.Combat
             float standMirror = southpawMirror;
 
             // Adaptive roll bias so both supine (back-fall) and prone/side endings roll naturally onto hip -> one-knee tripod
-            bool isProneOrSideEnd = _fallArchetype == KnockdownFallArchetype.SolarPlexusFoldCrumple ||
-                                    _fallArchetype == KnockdownFallArchetype.LegBuckleSweepCollapse ||
-                                    _fallArchetype == KnockdownFallArchetype.GuardCrushSideTumble;
+            bool isProneOrSideEnd = _hasCapturedRagdollStartPose
+                ? _ragdollStartProneOrSide
+                : (_fallArchetype == KnockdownFallArchetype.SolarPlexusFoldCrumple ||
+                   _fallArchetype == KnockdownFallArchetype.LegBuckleSweepCollapse ||
+                   _fallArchetype == KnockdownFallArchetype.GuardCrushSideTumble);
             float stylePushBias = _recoveryStyle == KnockdownRecoveryStyle.HandPushUp ? 1.15f
                 : (_recoveryStyle == KnockdownRecoveryStyle.RollAndStand ? 0.85f : 1.0f);
 

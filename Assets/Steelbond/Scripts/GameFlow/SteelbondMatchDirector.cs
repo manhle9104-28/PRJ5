@@ -80,6 +80,9 @@ namespace Steelbond.GameFlow
         private float _perfHudAccum;
         private ArenaMood _lastArenaMood = ArenaMood.Hangar;
         private bool _arenaMoodInitialized;
+        private MusicContext _lastMusicContext = MusicContext.Hangar;
+        private bool _musicContextInitialized;
+        private bool _lastMusicMuted;
 
         public bool IsDualCompareActive => _isDualCompareActive;
         public string PostMatchSequenceStage { get; private set; } = "None";
@@ -116,6 +119,7 @@ namespace Steelbond.GameFlow
             ResolveAllSystems();
             SteelbondPerformanceGovernor.EnsureExists();
             ArenaAtmosphereDirector.EnsureExists();
+            var music = ArenaMusicManager.EnsureExists();
 
             if (ArenaBuilder != null && ArenaBuilder.GeneratedRoot == null)
             {
@@ -129,6 +133,11 @@ namespace Steelbond.GameFlow
             }
 
             EnsureFightersSpawned();
+
+            if (VoiceManager != null && music != null)
+            {
+                music.SetVoiceMicDucking(VoiceManager.IsListening);
+            }
 
             if (HudController != null)
             {
@@ -144,6 +153,11 @@ namespace Steelbond.GameFlow
                 {
                     HudController.SetGraphicsQualityLabel(FormatQualityTierLabel(gov.CurrentTier));
                 }
+                if (music != null)
+                {
+                    _lastMusicMuted = music.IsMuted;
+                    HudController.SetMusicMutedVisual(_lastMusicMuted);
+                }
             }
 
             SetHazardMode(currentHazardMode);
@@ -155,6 +169,14 @@ namespace Steelbond.GameFlow
             if (WasF11Pressed())
             {
                 TogglePerfOverlay();
+            }
+
+            // Keep Hangar [F12] BGM mute visual cleanly synced (ArenaMusicManager owns the [F12] hotkey)
+            var music = ArenaMusicManager.Instance;
+            if (music != null && music.IsMuted != _lastMusicMuted)
+            {
+                _lastMusicMuted = music.IsMuted;
+                HudController?.SetMusicMutedVisual(_lastMusicMuted);
             }
 
             // Throttled 4 Hz 0-GC telemetry update (runs ONLY while PerfTelemetryPanel is visible!)
@@ -590,6 +612,14 @@ namespace Steelbond.GameFlow
             {
                 PushPerfTelemetryToHud();
             }
+        }
+
+        public void ToggleArenaMusicMute()
+        {
+            var music = ArenaMusicManager.EnsureExists();
+            music.ToggleMute();
+            _lastMusicMuted = music.IsMuted;
+            HudController?.SetMusicMutedVisual(_lastMusicMuted);
         }
 
         public void SetShadowModeActive(bool active)
@@ -1375,10 +1405,11 @@ namespace Steelbond.GameFlow
                 }
             }
 
-            // Wave 18 Combat/Arena/Perf static event wiring (always symmetrically unsubscribed!)
+            // Wave 18 & Wave 20 Combat/Arena/Perf/Shatter static event wiring (always symmetrically unsubscribed!)
             FighterController.OnFistClash -= HandleFistClash;
             FighterController.OnPerfectParry -= HandlePerfectParry;
             FighterController.OnFloorBattleMarkRequested -= HandleFloorBattleMarkRequested;
+            FighterController.OnArmorShatterRequested -= HandleArmorShatterRequested;
             SteelbondPerformanceGovernor.OnQualityTierChanged -= HandleQualityTierChanged;
 
             if (subscribe)
@@ -1386,8 +1417,15 @@ namespace Steelbond.GameFlow
                 FighterController.OnFistClash += HandleFistClash;
                 FighterController.OnPerfectParry += HandlePerfectParry;
                 FighterController.OnFloorBattleMarkRequested += HandleFloorBattleMarkRequested;
+                FighterController.OnArmorShatterRequested += HandleArmorShatterRequested;
                 SteelbondPerformanceGovernor.OnQualityTierChanged += HandleQualityTierChanged;
             }
+        }
+
+        private void HandleArmorShatterRequested(Vector3 hitPos, Vector3 punchDir, Color armorColor, bool isVisorGlass, float intensity01)
+        {
+            (CombatVfxManager.Instance ?? VfxManager)?.SpawnArmorShatterBurst(hitPos, punchDir, armorColor, isVisorGlass, intensity01);
+            (CombatAudio ?? ServiceHub.CombatAudio as ProceduralCombatAudio)?.PlayArmorShatterCrack(hitPos, isVisorGlass, intensity01);
         }
 
         private void HandleFistClash(Vector3 contactPos)
@@ -1432,40 +1470,65 @@ namespace Steelbond.GameFlow
         private void UpdateArenaAtmosphereMood()
         {
             var atmo = ArenaAtmosphereDirector.Instance;
-            if (atmo == null) return;
+            var music = ArenaMusicManager.Instance;
+            if (atmo == null && music == null) return;
+
+            bool isSlowMoReplayActive = CurrentPhase == GameMatchPhase.SlowMoReplay ||
+                                        PostMatchSequenceStage == "DecisiveBlowReplay" ||
+                                        KnockdownReplayRecorder.IsPlaying;
 
             ArenaMood desired;
+            MusicContext desiredMusic;
             switch (CurrentPhase)
             {
                 case GameMatchPhase.HangarInspect:
                 case GameMatchPhase.PitStopRepair:
                     desired = ArenaMood.Hangar;
+                    desiredMusic = MusicContext.Hangar;
                     break;
                 case GameMatchPhase.MatchResult:
                     desired = ArenaMood.VictoryKO;
+                    desiredMusic = isSlowMoReplayActive ? MusicContext.SlowMoReplay : MusicContext.Hangar;
                     break;
                 case GameMatchPhase.SlowMoReplay:
                 case GameMatchPhase.KnockdownCount:
                     desired = ArenaMood.FlashKnockdown;
+                    desiredMusic = isSlowMoReplayActive ? MusicContext.SlowMoReplay : MusicContext.Climax;
                     break;
                 default:
                     bool overdriveOrHot =
                         (PlayerFighter?.CurrentVitals != null && (PlayerFighter.CurrentVitals.OverdriveCharge >= 85f || PlayerFighter.CurrentVitals.CoreHeat >= 80f)) ||
                         (OpponentFighter?.CurrentVitals != null && (OpponentFighter.CurrentVitals.OverdriveCharge >= 85f || OpponentFighter.CurrentVitals.CoreHeat >= 80f));
                     if (overdriveOrHot)
+                    {
                         desired = ArenaMood.Overdrive;
+                        desiredMusic = MusicContext.Overdrive;
+                    }
                     else if (scoreboard != null && scoreboard.RoundTimeRemaining <= 30f)
+                    {
                         desired = ArenaMood.ClimaxFinal30s;
+                        desiredMusic = MusicContext.Climax;
+                    }
                     else
+                    {
                         desired = ArenaMood.FightNormal;
+                        desiredMusic = MusicContext.Fight;
+                    }
                     break;
             }
 
-            if (!_arenaMoodInitialized || desired != _lastArenaMood)
+            if (atmo != null && (!_arenaMoodInitialized || desired != _lastArenaMood))
             {
                 _arenaMoodInitialized = true;
                 _lastArenaMood = desired;
                 atmo.SetArenaMood(desired);
+            }
+
+            if (music != null && (!_musicContextInitialized || desiredMusic != _lastMusicContext))
+            {
+                _musicContextInitialized = true;
+                _lastMusicContext = desiredMusic;
+                music.SetMusicContext(desiredMusic);
             }
         }
 
@@ -1517,6 +1580,7 @@ namespace Steelbond.GameFlow
             HudController.OnWatchDecisiveReplayClicked -= WatchDecisiveBlowReplayAgain;
             HudController.OnTogglePerfOverlayClicked -= TogglePerfOverlay;
             HudController.OnCycleGraphicsPresetClicked -= CycleGraphicsPreset;
+            HudController.OnToggleMusicMuteClicked -= ToggleArenaMusicMute;
             HudController.OnQuickTestPitStopClicked -= TriggerTestPitStop;
             HudController.OnQuickTestKnockdownClicked -= HandleUiQuickKnockdown;
 
@@ -1549,6 +1613,7 @@ namespace Steelbond.GameFlow
             HudController.OnWatchDecisiveReplayClicked += WatchDecisiveBlowReplayAgain;
             HudController.OnTogglePerfOverlayClicked += TogglePerfOverlay;
             HudController.OnCycleGraphicsPresetClicked += CycleGraphicsPreset;
+            HudController.OnToggleMusicMuteClicked += ToggleArenaMusicMute;
             HudController.OnQuickTestPitStopClicked += TriggerTestPitStop;
             HudController.OnQuickTestKnockdownClicked += HandleUiQuickKnockdown;
         }

@@ -21,8 +21,8 @@ namespace Steelbond.Audio
         [Header("Master Volume Mix")]
         [Range(0f, 1f)] public float MasterVolume = 0.85f;
         [Range(0f, 1f)] public float SfxVolume = 0.90f;
-        [Range(0f, 1f)] public float AmbienceVolume = 0.24f;
-        public bool PlayAmbienceOnStart = true;
+        [Range(0f, 1f)] public float AmbienceVolume = 0.08f;
+        public bool PlayAmbienceOnStart = false;
 
         private AudioSource[] _sfxPool;
         private AudioSource _ambienceSource;
@@ -47,6 +47,8 @@ namespace Steelbond.Audio
         private AudioClip _clipJawShockwave;
         private AudioClip _clipFistClashGong;
         private AudioClip _clipPerfectParryRing;
+        private AudioClip _clipArmorShatterMetal;
+        private AudioClip _clipArmorShatterGlass;
         private AudioClip _clipBellSingle;
         private AudioClip _clipBellTriple;
         private AudioClip _clipRefCountBeep;
@@ -277,6 +279,13 @@ namespace Steelbond.Audio
             PlayClip(_clipPerfectParryRing, pos, 0.96f, UnityEngine.Random.Range(0.97f, 1.05f));
         }
 
+        public void PlayArmorShatterCrack(Vector3 pos, bool isVisorGlass, float intensity01 = 1f)
+        {
+            float t = Mathf.Clamp01(intensity01);
+            AudioClip clip = isVisorGlass ? _clipArmorShatterGlass : _clipArmorShatterMetal;
+            PlayClip(clip, pos, Mathf.Lerp(0.55f, 1.0f, t), UnityEngine.Random.Range(0.93f, 1.09f));
+        }
+
         public void PlayOverheatAlarm(Vector3 position, float heat01)
         {
             if (Time.unscaledTime - _lastKlaxonTime < 2.2f) return;
@@ -338,15 +347,18 @@ namespace Steelbond.Audio
             _currentHazard = hazardMode;
             if (_ambienceSource == null) return;
 
-            AudioClip target = hazardMode == ArenaHazardMode.Rain
-                ? _clipAmbienceRain
-                : hazardMode == ArenaHazardMode.OilSlick
-                    ? _clipAmbienceOil
-                    : _clipAmbienceDry;
-
-            if (_ambienceSource.clip != target)
+            // Wave 20 Hum Elimination: zero low-frequency mains-hum drone in Dry/OilSlick;
+            // only play crisp >=110Hz high-passed rain patter during Rain mode (bypassing Hangar reverb!).
+            if (hazardMode != ArenaHazardMode.Rain)
             {
-                _ambienceSource.clip = target;
+                if (_ambienceSource.isPlaying) _ambienceSource.Stop();
+                _ambienceSource.volume = 0f;
+                return;
+            }
+
+            if (_ambienceSource.clip != _clipAmbienceRain)
+            {
+                _ambienceSource.clip = _clipAmbienceRain;
                 _ambienceSource.Play();
             }
             else if (!_ambienceSource.isPlaying)
@@ -354,8 +366,7 @@ namespace Steelbond.Audio
                 _ambienceSource.Play();
             }
 
-            float hazardBoost = hazardMode == ArenaHazardMode.Rain ? 1.25f : 1.0f;
-            _ambienceSource.volume = Mathf.Clamp01(MasterVolume * AmbienceVolume * hazardBoost);
+            _ambienceSource.volume = Mathf.Clamp01(MasterVolume * AmbienceVolume * 1.15f);
         }
 
         private void PlayClip(AudioClip clip, Vector3 position, float volume, float pitch, bool spatial = true)
@@ -389,6 +400,7 @@ namespace Steelbond.Audio
                 src.playOnAwake = false;
                 src.loop = false;
                 src.spatialBlend = 0.55f;
+                src.reverbZoneMix = 0.35f;
                 src.minDistance = 2.5f;
                 src.maxDistance = 28f;
                 src.rolloffMode = AudioRolloffMode.Logarithmic;
@@ -401,7 +413,8 @@ namespace Steelbond.Audio
             _ambienceSource.playOnAwake = false;
             _ambienceSource.loop = true;
             _ambienceSource.spatialBlend = 0f;
-            _ambienceSource.volume = MasterVolume * AmbienceVolume;
+            _ambienceSource.bypassReverbZones = true;
+            _ambienceSource.volume = 0f;
         }
 
         private void SynthesizeAllClips()
@@ -424,6 +437,8 @@ namespace Steelbond.Audio
             _clipJawShockwave = Track(BuildJawShockwaveClip());
             _clipFistClashGong = Track(BuildFistClashGongClip());
             _clipPerfectParryRing = Track(BuildPerfectParryRingClip());
+            _clipArmorShatterMetal = Track(BuildArmorShatterClip(isVisorGlass: false));
+            _clipArmorShatterGlass = Track(BuildArmorShatterClip(isVisorGlass: true));
             _clipBellSingle = Track(BuildRingBellClip(rings: 1));
             _clipBellTriple = Track(BuildRingBellClip(rings: 3));
             _clipRefCountBeep = Track(BuildRefCountClip());
@@ -1118,38 +1133,90 @@ namespace Steelbond.Audio
             return CreateClip("SFX_VoiceAck", data);
         }
 
-        private AudioClip BuildAmbienceLoop(string name, float rainMix, float deepHum)
+        private AudioClip BuildArmorShatterClip(bool isVisorGlass)
         {
-            const float seconds = 3.0f;
-            int len = Mathf.RoundToInt(SampleRate * seconds);
-            float[] raw = new float[len];
-            var rng = new System.Random(name.GetHashCode());
+            int len = Mathf.RoundToInt(SampleRate * (isVisorGlass ? 0.56f : 0.64f));
+            float[] data = new float[len];
+            var rng = new System.Random(isVisorGlass ? 2002 : 2001);
+            float lp = 0f;
+            float hpIn = 0f;
+            float hpOut = 0f;
 
-            float lpRum = 0f;
-            float lpRain = 0f;
-            // Exact integer-cycle frequencies over 3.0s so hum wraps seamlessly with zero click!
-            float f1 = 55f;   // 165 cycles in 3s
-            float f2 = 110f;  // 330 cycles in 3s
-            float f3 = 82f;   // 246 cycles in 3s
+            // Scatter micro-shard clatter ticks across 0.04..0.46s
+            int shardHits = isVisorGlass ? 16 : 12;
+            float[] hitTimes = new float[shardHits];
+            float[] hitFreqs = new float[shardHits];
+            for (int k = 0; k < shardHits; k++)
+            {
+                hitTimes[k] = 0.03f + (float)rng.NextDouble() * (isVisorGlass ? 0.36f : 0.44f);
+                hitFreqs[k] = isVisorGlass
+                    ? 2800f + (float)rng.NextDouble() * 4800f
+                    : 780f + (float)rng.NextDouble() * 2200f;
+            }
 
             for (int i = 0; i < len; i++)
             {
                 float t = (float)i / SampleRate;
                 float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.76f + white * 0.24f;
+                float hi = white - lp;
 
-                lpRum = lpRum * 0.985f + white * 0.015f;
-                lpRain = lpRain * 0.74f + white * 0.26f;
+                // Initial fracture crack + steel/ceramic plate rip
+                float initialSnap = hi * Mathf.Exp(-t * (isVisorGlass ? 42f : 28f)) * 0.85f;
+                float plateRip = isVisorGlass
+                    ? (Mathf.Sin(2f * Mathf.PI * 3420f * t) * 0.32f + Mathf.Sin(2f * Mathf.PI * 5680f * t) * 0.24f) * Mathf.Exp(-t * 18f)
+                    : (Mathf.Sin(2f * Mathf.PI * 380f * t) * 0.45f + Mathf.Sin(2f * Mathf.PI * 1190f * t) * 0.34f + lp * 0.42f) * Mathf.Exp(-t * 14f);
 
-                float hum = (Mathf.Sin(2f * Mathf.PI * f1 * t) * 0.24f
-                           + Mathf.Sin(2f * Mathf.PI * f2 * t) * 0.12f
-                           + Mathf.Sin(2f * Mathf.PI * f3 * t) * 0.08f) * deepHum;
-                float crowdSub = lpRum * 2.6f;
-                float rainHiss = (white - lpRain * 0.45f) * 0.26f * rainMix;
+                float clatter = 0f;
+                for (int k = 0; k < shardHits; k++)
+                {
+                    float dt = t - hitTimes[k];
+                    if (dt > 0f && dt < 0.07f)
+                    {
+                        clatter += Mathf.Sin(2f * Mathf.PI * hitFreqs[k] * dt) * Mathf.Exp(-dt * (isVisorGlass ? 68f : 44f)) * 0.16f;
+                    }
+                }
 
-                raw[i] = SoftLimit(hum + crowdSub + rainHiss);
+                float raw = (initialSnap + plateRip + clatter) * 1.25f;
+                // Clean > 110 Hz high-pass so shatter crack cuts sharply without mud
+                float hp = 0.9844f * (hpOut + raw - hpIn);
+                hpIn = raw;
+                hpOut = hp;
+                data[i] = SoftLimit(hp);
+            }
+            return CreateClip(isVisorGlass ? "SFX_ArmorShatterGlass" : "SFX_ArmorShatterMetal", data);
+        }
+
+        private AudioClip BuildAmbienceLoop(string name, float rainMix, float deepHum)
+        {
+            // Wave 20 Hum Elimination: zero 55/82/110Hz mains-hum drone; 2-stage >= 110 Hz high-passed clean air/rain bed
+            const float seconds = 3.0f;
+            int len = Mathf.RoundToInt(SampleRate * seconds);
+            float[] raw = new float[len];
+            var rng = new System.Random(name.GetHashCode());
+
+            float lpRain = 0f;
+            float hp1In = 0f, hp1Out = 0f;
+            float hp2In = 0f, hp2Out = 0f;
+            const float hpAlpha = 0.9844f; // ~110 Hz high-pass @ 44.1 kHz
+
+            for (int i = 0; i < len; i++)
+            {
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lpRain = lpRain * 0.72f + white * 0.28f;
+                float airy = (white - lpRain * 0.55f) * (0.04f + 0.32f * rainMix);
+
+                // Two-stage high-pass removes 100% of sub-110 Hz hum & bass buzz
+                float h1 = hpAlpha * (hp1Out + airy - hp1In);
+                hp1In = airy;
+                hp1Out = h1;
+                float h2 = hpAlpha * (hp2Out + h1 - hp2In);
+                hp2In = h1;
+                hp2Out = h2;
+
+                raw[i] = SoftLimit(h2);
             }
 
-            // Crossfade last 0.15s with start so filtered noise loops 100% seamlessly
             int fadeSamples = Mathf.RoundToInt(SampleRate * 0.15f);
             float[] seamless = new float[len];
             Array.Copy(raw, seamless, len);

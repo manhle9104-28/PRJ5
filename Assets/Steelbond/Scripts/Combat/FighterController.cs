@@ -87,6 +87,7 @@ namespace Steelbond.Combat
         public static event Action<Vector3> OnFistClash;
         public static event Action<FighterController, Vector3, Vector3> OnPerfectParry;
         public static event Action<Vector3, Vector3, bool, float> OnFloorBattleMarkRequested;
+        public static event Action<Vector3, Vector3, Color, bool, float> OnArmorShatterRequested;
 
         public static void RequestFloorBattleMark(Vector3 worldPos, Vector3 dir, bool isOilLeak, float scale)
         {
@@ -101,6 +102,7 @@ namespace Steelbond.Combat
             OnFistClash = null;
             OnPerfectParry = null;
             OnFloorBattleMarkRequested = null;
+            OnArmorShatterRequested = null;
         }
 
         public static IReadOnlyList<FighterController> AllFighters => RegisteredFighters;
@@ -121,6 +123,8 @@ namespace Steelbond.Combat
         [SerializeField] private RobotRigRefs rigRefs;
         [SerializeField] private LimbDamageController limbDamage;
         [SerializeField] private ProceduralBoxingAnimator boxingAnimator;
+        [SerializeField] private RobotActiveRagdollController activeRagdoll;
+        [SerializeField] private RobotPartImpactDriver impactDriver;
         [SerializeField] private Transform opponentTransform;
 
         [Header("Identity & Control")]
@@ -249,6 +253,11 @@ namespace Steelbond.Combat
         public RobotRigRefs Rig => rigRefs;
         public LimbDamageController LimbDamage => limbDamage;
         public ProceduralBoxingAnimator BoxingAnimator => boxingAnimator;
+        public RobotActiveRagdollController ActiveRagdoll => activeRagdoll;
+        public RobotPartImpactDriver ImpactDriver => impactDriver != null ? impactDriver : (impactDriver = GetComponent<RobotPartImpactDriver>());
+        public bool IsActiveRagdollRunning => activeRagdoll != null && activeRagdoll.IsActiveRagdollRunning;
+        public string LastRagdollCollapseMode => activeRagdoll != null ? activeRagdoll.LastRagdollCollapseMode : "None";
+        public int ActiveRagdollBoneCount => activeRagdoll != null ? activeRagdoll.ActiveRagdollBoneCount : 0;
         public FighterController Opponent => ResolveOpponent();
         public Transform OpponentTransform => opponentTransform;
         public GuardState CurrentGuard => _activeGuard;
@@ -371,6 +380,15 @@ namespace Steelbond.Combat
                 boxingAnimator = GetComponent<ProceduralBoxingAnimator>();
                 if (boxingAnimator == null) boxingAnimator = gameObject.AddComponent<ProceduralBoxingAnimator>();
             }
+            if (activeRagdoll == null)
+            {
+                activeRagdoll = GetComponent<RobotActiveRagdollController>();
+                if (activeRagdoll == null) activeRagdoll = gameObject.AddComponent<RobotActiveRagdollController>();
+            }
+            if (impactDriver == null)
+            {
+                impactDriver = GetComponent<RobotPartImpactDriver>();
+            }
         }
 
         public void Initialize(int fighterIndex, RobotRigRefs rig, Transform opponentTransform, bool isPlayerControlled)
@@ -390,6 +408,9 @@ namespace Steelbond.Combat
 
             limbDamage.Initialize(fighterIndex, fighterName, modelId, rigRefs);
             boxingAnimator.Initialize(rigRefs, limbDamage, isSouthpaw: fighterIndex == 1);
+            activeRagdoll.Initialize(rigRefs, this, boxingAnimator);
+            boxingAnimator.SetActiveRagdoll(activeRagdoll);
+            impactDriver = GetComponent<RobotPartImpactDriver>();
 
             InitPhysicsLayerMask();
             RefreshStrikeVolumes();
@@ -508,6 +529,11 @@ namespace Steelbond.Combat
             if (previous != phase && phase != GameMatchPhase.SlowMoReplay)
             {
                 ClearVoiceTickerState(emitEmpty: true);
+            }
+            if (phase == GameMatchPhase.HangarInspect)
+            {
+                activeRagdoll?.DeactivateAndReset();
+                ImpactDriver?.ClearAllImpactCraters();
             }
             if (phase != GameMatchPhase.Fighting)
             {
@@ -961,7 +987,12 @@ namespace Steelbond.Combat
 
         public void ResetForNewRound(bool fullReset)
         {
+            activeRagdoll?.DeactivateAndReset();
             ClearCombatTransientState();
+            if (fullReset)
+            {
+                ImpactDriver?.ClearAllImpactCraters();
+            }
             if (limbDamage != null)
             {
                 limbDamage.ResetForNewRound(fullReset);
@@ -2543,6 +2574,28 @@ namespace Steelbond.Combat
                 OnFloorBattleMarkRequested?.Invoke(oilPos, -flatNormal, true, oilScale);
             }
 
+            // Wave 20 Stage 2: Stamp RDR2/GTA VI Local Object-Space Impact Crater & fire Image-1 Explosive Armor/Visor Shatter!
+            RobotPartImpactDriver defDriver = defender.ImpactDriver;
+            if (!isSmothered && defDriver != null)
+            {
+                float craterSev = Mathf.Clamp01((dmgResult.EffectiveDamage / 22f) + (wasBlocked ? 0.08f : 0.28f));
+                defDriver.StampLocalImpactCrater(targetPart, exactContactPoint, craterSev);
+            }
+
+            bool shatterByIntegrity = !wasBlocked && !isSmothered && dmgResult.NewIntegrity < 62f && dmgResult.EffectiveDamage >= 13f;
+            bool shatterByDetach = dmgResult.CausedArmorDetach;
+            bool shatterByVisor = !wasBlocked && !isSmothered && targetPart == BodyPartId.Head &&
+                                  (dmgResult.NewIntegrity < 65f || isFlashChinBomb || triggersKnockdown || triggersInstantFlashKO);
+            bool shatterByGuardCrush = causedGuardCrush;
+            if (shatterByIntegrity || shatterByDetach || shatterByVisor || shatterByGuardCrush)
+            {
+                Color armorCol = defDriver != null ? defDriver.GetPrimaryArmorColor() : new Color(0.14f, 0.25f, 0.18f, 1f);
+                float shatterIntensity = Mathf.Clamp01(
+                    (isFlashChinBomb || triggersKnockdown || triggersInstantFlashKO || shatterByDetach) ? 1.0f
+                    : (shatterByGuardCrush ? 0.90f : Mathf.Lerp(0.65f, 1.0f, dmgResult.EffectiveDamage / 26f)));
+                OnArmorShatterRequested?.Invoke(exactContactPoint, -flatNormal, armorCol, shatterByVisor, shatterIntensity);
+            }
+
             if (wasCounterBreaker)
             {
                 CombatEvents.RaiseCounterBreakerLanded(fighterIndex, defender.FighterIndex, exactContactPoint);
@@ -2809,6 +2862,12 @@ namespace Steelbond.Combat
             boxingAnimator?.SetKnockdownFallArchetype(causePart, knockDirWorld, triggerHit.Attack, hitLeftSide, triggerHit.CausedGuardCrush);
             boxingAnimator?.TriggerKnockdown(style, fallSideSign);
 
+            // Wave 20: Engage EA UFC 12-Bone 1,450kg Active Ragdoll with exact struck-bone impulse & hydraulic collapse mode!
+            HydraulicCollapseMode collapseMode = SelectHydraulicCollapseMode(causePart, triggerHit.Attack, triggerHit.CausedGuardCrush);
+            float impulseMag = triggerHit.Attack == AttackType.OverdriveHaymaker ? 1850f
+                : (triggerHit.WasCritical || triggerHit.Attack == AttackType.Uppercut ? 1450f : 1080f);
+            activeRagdoll?.ActivateUfcRagdoll(causePart, triggerHit.HitPoint, knockDirWorld, impulseMag, collapseMode);
+
             // Wave 18: Persistent floor scorch + oil splatter under downed 1.5-ton chassis
             Vector3 floorPos = new Vector3(transform.position.x, 0.005f, transform.position.z);
             OnFloorBattleMarkRequested?.Invoke(floorPos, -transform.forward, false, 1.35f);
@@ -2829,6 +2888,7 @@ namespace Steelbond.Combat
 
         public void CompleteKnockdownWakeup()
         {
+            activeRagdoll?.DeactivateAndReset();
             limbDamage?.MarkRecoveredFromKnockdown();
             boxingAnimator?.CompleteKnockdownRecovery();
             _wakeupInvulnTimer = 1.0f;
@@ -3239,12 +3299,14 @@ namespace Steelbond.Combat
         private void HandleReplayStarted(AttackHitInfo hit, float slowMoScale)
         {
             _isReplayPaused = true;
+            activeRagdoll?.SetReplayPaused(true);
             boxingAnimator?.PauseProceduralOverrides(true);
         }
 
         private void HandleReplayEnded()
         {
             _isReplayPaused = false;
+            activeRagdoll?.SetReplayPaused(false);
             boxingAnimator?.PauseProceduralOverrides(false);
         }
 
@@ -3263,9 +3325,28 @@ namespace Steelbond.Combat
                     : (reason == FightStoppageReason.LegFailureTenCount ? AttackType.LowLegKick : AttackType.RightCross);
                 boxingAnimator?.SetKnockdownFallArchetype(stopPart, -transform.forward, stopAtk, hitLeftSide: false, causedGuardCrush: false);
                 boxingAnimator?.TriggerKnockdown(KnockdownRecoveryStyle.RollAndStand, 1f);
+                HydraulicCollapseMode stopMode = SelectHydraulicCollapseMode(stopPart, stopAtk, causedGuardCrush: false);
+                Vector3 hitPt = rigRefs != null && rigRefs.GetJointForPart(stopPart) != null
+                    ? rigRefs.GetJointForPart(stopPart).position
+                    : transform.position + Vector3.up * 1.6f;
+                activeRagdoll?.ActivateUfcRagdoll(stopPart, hitPt, -transform.forward, 1350f, stopMode);
             }
 
             OnStoppageTriggered?.Invoke(fighterIndex, reason);
+        }
+
+        private static HydraulicCollapseMode SelectHydraulicCollapseMode(BodyPartId causePart, AttackType attack, bool causedGuardCrush)
+        {
+            if (attack == AttackType.Uppercut || attack == AttackType.OverdriveHaymaker)
+            {
+                return HydraulicCollapseMode.HydraulicLockStiff;
+            }
+            if (causedGuardCrush || causePart == BodyPartId.Legs || causePart == BodyPartId.TorsoCore ||
+                attack == AttackType.LowLegKick || attack == AttackType.BodyRip || attack == AttackType.FrontPushKick)
+            {
+                return HydraulicCollapseMode.PressureLeakStumble;
+            }
+            return HydraulicCollapseMode.LimpPowerCut;
         }
 
         private void CancelCurrentAttack()

@@ -34,7 +34,7 @@ namespace Steelbond.Audio
         [Range(0f, 1f)] public float masterVolume = 1.0f;
         public float minDistance = 2.5f;
         public float maxDistance = 28f;
-        [Range(0f, 1.1f)] public float reverbZoneMix = 1.0f;
+        [Range(0f, 1.1f)] public float reverbZoneMix = 0.38f;
         [Range(4, 24)] public int poolSize = 10;
 
         [Header("Event Routing")]
@@ -243,7 +243,7 @@ namespace Steelbond.Audio
             src.rolloffMode = AudioRolloffMode.Logarithmic;
             src.minDistance = minDistance;
             src.maxDistance = maxDistance;
-            src.reverbZoneMix = reverbZoneMix;
+            src.reverbZoneMix = Mathf.Min(reverbZoneMix, 0.42f);
             src.dopplerLevel = 0f;
             src.spread = 35f;
             src.priority = 96;

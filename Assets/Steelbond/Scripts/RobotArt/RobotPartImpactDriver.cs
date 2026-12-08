@@ -5,19 +5,45 @@ using UnityEngine;
 namespace Steelbond.RobotArt
 {
     /// <summary>
-    /// Wave 5 physical hit-response driver attached to every robot root:
-    /// 1. Localized struck-part armor plate jolt & metallic shudder (~1.5-3.2 cm damped spring compression
+    /// Wave 5 + Wave 20 physical hit-response driver attached to every robot root:
+    /// 1. Localized struck-part armor plate jolt &amp; metallic shudder (~1.5-3.2 cm damped spring compression
     ///    strictly relative to ArmorPlateEntry.InitialLocalPosition/Rotation so rest poses never corrupt).
     /// 2. Non-destructive 0.22s incandescent contact flash (_ImpactFlash via MaterialPropertyBlock)
-    ///    on the struck BodyPartId's armor & functional renderers.
-    /// 3. Zero-GC pooled spinning beveled metallic armor-flake shrapnel ejected from HitPoint along HitNormal,
+    ///    on the struck BodyPartId's armor &amp; functional renderers.
+    /// 3. Zero-GC 4-slot object-space localized impact craters (_ImpactCrater0..3 via MaterialPropertyBlock)
+    ///    driving concave metallic dents, spiderweb fracture cracks, raw titanium scrapes &amp; soot rims.
+    /// 4. Zero-GC pooled spinning beveled metallic armor-flake shrapnel ejected from HitPoint along HitNormal,
     ///    bouncing off the Y=0 ring deck and fading cleanly.
     /// </summary>
     [DefaultExecutionOrder(60)]
     public class RobotPartImpactDriver : MonoBehaviour
     {
         private const int BodyPartCount = 5;
+        private const int ImpactCraterSlots = 4;
+        private const float CraterStampProximityMeters = 0.26f;
+        private const float CraterStampProximitySq = CraterStampProximityMeters * CraterStampProximityMeters;
+
+        private static readonly Vector4 InactiveCraterValue = new Vector4(0f, -999f, 0f, 0f);
         private static readonly int ImpactFlashPropId = Shader.PropertyToID("_ImpactFlash");
+        private static readonly int BaseColorPropId = Shader.PropertyToID("_BaseColor");
+        private static readonly int[] ImpactCraterPropIds =
+        {
+            Shader.PropertyToID("_ImpactCrater0"),
+            Shader.PropertyToID("_ImpactCrater1"),
+            Shader.PropertyToID("_ImpactCrater2"),
+            Shader.PropertyToID("_ImpactCrater3")
+        };
+
+        private static readonly Color FallbackIroncladColor = new Color(0.0706f, 0.2314f, 0.1412f, 1f); // #123B24
+        private static readonly Color FallbackObsidianColor = new Color(0.4941f, 0.0706f, 0.0980f, 1f); // #7E1219
+        private static readonly Color FallbackShogunColor   = new Color(0.1804f, 0.0863f, 0.3373f, 1f); // #2E1656
+
+        private struct RendererCraterTracker
+        {
+            public Renderer Renderer;
+            public int NextSlot;
+            public bool HasAnyCrater;
+        }
 
         private struct PartImpactState
         {
@@ -65,9 +91,14 @@ namespace Steelbond.RobotArt
         public int TotalImpactJolts { get; private set; }
         public int TotalShardsSpawned { get; private set; }
         public int ActiveShrapnelCount { get; private set; }
+        public int TotalCratersStamped { get; private set; }
+        public int ActiveCraterRendererCount { get; private set; }
         public BodyPartId LastJoltedPart { get; private set; } = BodyPartId.TorsoCore;
 
         private readonly PartImpactState[] _partStates = new PartImpactState[BodyPartCount];
+        private readonly List<RendererCraterTracker> _craterTrackers = new List<RendererCraterTracker>(48);
+        private readonly Dictionary<Renderer, int> _craterIndexByRenderer = new Dictionary<Renderer, int>(48);
+        private bool _craterCacheBuilt;
         private MaterialPropertyBlock _mpb;
 
         private Transform _shrapnelContainer;
@@ -78,6 +109,7 @@ namespace Steelbond.RobotArt
         {
             if (Rig == null) Rig = GetComponent<RobotRigRefs>();
             _mpb = new MaterialPropertyBlock();
+            EnsureCraterCache();
         }
 
         private void OnEnable()
@@ -108,6 +140,7 @@ namespace Steelbond.RobotArt
         public void ResetImpactState()
         {
             RestoreAllActiveJoltsAndFlashes();
+            ClearAllImpactCraters();
 
             if (_shards != null)
             {
@@ -125,8 +158,144 @@ namespace Steelbond.RobotArt
         }
 
         /// <summary>
+        /// Wave 20 Stage 1B: Stamps a localized object-space impact crater (concave metallic dent,
+        /// spiderweb fracture cracks, raw brushed titanium scrape &amp; soot core) onto the struck
+        /// BodyPartId's closest armor/functional renderers via zero-GC MaterialPropertyBlock 4-slot ring buffer.
+        /// Craters remain 100% locked to the struck armor mesh during movement, rotation, and ragdoll physics.
+        /// </summary>
+        public void StampLocalImpactCrater(BodyPartId part, Vector3 worldHitPoint, float severity01)
+        {
+            if (severity01 <= 0.01f) return;
+            if (Rig == null) Rig = GetComponent<RobotRigRefs>();
+            if (Rig == null) return;
+            if (_mpb == null) _mpb = new MaterialPropertyBlock();
+            EnsureCraterCache();
+
+            float sev = Mathf.Clamp(severity01, 0.12f, 1.0f);
+            Vector3 hitPos = worldHitPoint;
+            if (hitPos.sqrMagnitude < 0.0001f)
+            {
+                Transform anchor = Rig.GetPrimaryVfxAnchor(part);
+                if (anchor == null) anchor = Rig.GetJointForPart(part);
+                hitPos = anchor != null ? anchor.position : Rig.transform.position + Vector3.up * 1.35f;
+            }
+
+            int stampedCount = 0;
+            Renderer closestFallback = null;
+            float closestSqrDist = float.MaxValue;
+
+            var group = Rig.GetPartGroup(part);
+            if (group != null)
+            {
+                stampedCount += StampNearbyRenderersInList(group.ArmorRenderers, hitPos, sev, ref closestFallback, ref closestSqrDist);
+                stampedCount += StampNearbyRenderersInList(group.FunctionalRenderers, hitPos, sev * 0.88f, ref closestFallback, ref closestSqrDist);
+            }
+
+            // Fallback: if hit point was slightly outside proximity radius (e.g. collider skin offset), stamp closest renderer on this part
+            if (stampedCount == 0 && closestFallback != null)
+            {
+                if (StampSingleRendererCrater(closestFallback, hitPos, sev))
+                    stampedCount = 1;
+            }
+
+            // Final fallback: search across all part groups if the requested group had no crater-capable renderers
+            if (stampedCount == 0 && Rig.PartGroups != null)
+            {
+                for (int g = 0; g < Rig.PartGroups.Count; g++)
+                {
+                    var pg = Rig.PartGroups[g];
+                    if (pg == null || pg == group) continue;
+                    FindClosestCraterRendererInList(pg.ArmorRenderers, hitPos, ref closestFallback, ref closestSqrDist);
+                    FindClosestCraterRendererInList(pg.FunctionalRenderers, hitPos, ref closestFallback, ref closestSqrDist);
+                }
+
+                if (closestFallback != null && StampSingleRendererCrater(closestFallback, hitPos, sev))
+                    stampedCount = 1;
+            }
+
+            if (stampedCount > 0)
+            {
+                TotalCratersStamped++;
+            }
+        }
+
+        /// <summary>
+        /// Wave 20 Stage 1B: Clears all 4 localized impact crater slots on every armor/functional renderer
+        /// cleanly without clobbering other shader properties. Invoked automatically by ResetImpactState().
+        /// </summary>
+        public void ClearAllImpactCraters()
+        {
+            if (Rig == null) Rig = GetComponent<RobotRigRefs>();
+            if (_mpb == null) _mpb = new MaterialPropertyBlock();
+            EnsureCraterCache();
+
+            for (int i = 0; i < _craterTrackers.Count; i++)
+            {
+                var tracker = _craterTrackers[i];
+                var r = tracker.Renderer;
+                if (r != null && r.sharedMaterial != null && r.sharedMaterial.HasProperty(ImpactCraterPropIds[0]))
+                {
+                    r.GetPropertyBlock(_mpb);
+                    for (int s = 0; s < ImpactCraterSlots; s++)
+                    {
+                        _mpb.SetVector(ImpactCraterPropIds[s], InactiveCraterValue);
+                    }
+                    r.SetPropertyBlock(_mpb);
+                }
+
+                tracker.NextSlot = 0;
+                tracker.HasAnyCrater = false;
+                _craterTrackers[i] = tracker;
+            }
+
+            ActiveCraterRendererCount = 0;
+        }
+
+        /// <summary>
+        /// Wave 20 Stage 1B: Returns this robot's exact primary automotive clearcoat armor paint color
+        /// so Stage 2 explosive armor shatter shards match the struck robot's exact paint coat.
+        /// </summary>
+        public Color GetPrimaryArmorColor()
+        {
+            if (ShardMaterial != null && ShardMaterial.HasProperty(BaseColorPropId))
+            {
+                Color c = ShardMaterial.GetColor(BaseColorPropId);
+                c.a = 1f;
+                return c;
+            }
+
+            if (Rig == null) Rig = GetComponent<RobotRigRefs>();
+            if (Rig != null)
+            {
+                var torso = Rig.GetPartGroup(BodyPartId.TorsoCore);
+                if (torso != null && torso.ArmorRenderers != null)
+                {
+                    for (int i = 0; i < torso.ArmorRenderers.Count; i++)
+                    {
+                        var r = torso.ArmorRenderers[i];
+                        if (r != null && r.sharedMaterial != null && r.sharedMaterial.HasProperty(BaseColorPropId))
+                        {
+                            Color c = r.sharedMaterial.GetColor(BaseColorPropId);
+                            c.a = 1f;
+                            return c;
+                        }
+                    }
+                }
+
+                switch (Rig.ModelId)
+                {
+                    case RobotModelId.ObsidianRex: return FallbackObsidianColor;
+                    case RobotModelId.ShogunPulse: return FallbackShogunColor;
+                    default:                       return FallbackIroncladColor;
+                }
+            }
+
+            return FallbackIroncladColor;
+        }
+
+        /// <summary>
         /// Programmatic / verifier entry point to trigger a localized armor jolt, incandescent contact flash,
-        /// and metallic armor-chip shrapnel burst on a specific body part.
+        /// persistent localized object-space impact crater, and metallic armor-chip shrapnel burst on a specific body part.
         /// </summary>
         public void TriggerImpactFeedback(
             BodyPartId part,
@@ -134,7 +303,8 @@ namespace Steelbond.RobotArt
             Vector3 worldHitNormal,
             float intensity01,
             int shardCount,
-            bool useSecondaryMaterial = false)
+            bool useSecondaryMaterial = false,
+            bool stampCrater = true)
         {
             if (Rig == null) Rig = GetComponent<RobotRigRefs>();
             if (Rig == null) return;
@@ -164,6 +334,12 @@ namespace Steelbond.RobotArt
 
             TotalImpactJolts++;
             LastJoltedPart = part;
+
+            if (stampCrater && worldHitPoint.sqrMagnitude > 0.0001f && clampedIntensity >= 0.32f)
+            {
+                float craterSev = Mathf.Clamp01(Mathf.InverseLerp(0.25f, 1.25f, clampedIntensity) * 0.82f + 0.22f);
+                StampLocalImpactCrater(part, worldHitPoint, craterSev);
+            }
 
             if (shardCount > 0 && Application.isPlaying)
             {
@@ -350,6 +526,129 @@ namespace Steelbond.RobotArt
             }
         }
 
+        private void EnsureCraterCache()
+        {
+            if (_craterCacheBuilt || Rig == null || Rig.PartGroups == null) return;
+            _craterCacheBuilt = true;
+
+            for (int g = 0; g < Rig.PartGroups.Count; g++)
+            {
+                var group = Rig.PartGroups[g];
+                if (group == null) continue;
+                RegisterCraterTrackersFromList(group.ArmorRenderers);
+                RegisterCraterTrackersFromList(group.FunctionalRenderers);
+            }
+        }
+
+        private void RegisterCraterTrackersFromList(List<Renderer> renderers)
+        {
+            if (renderers == null) return;
+            for (int i = 0; i < renderers.Count; i++)
+            {
+                var r = renderers[i];
+                if (r == null || r.sharedMaterial == null) continue;
+                if (!r.sharedMaterial.HasProperty(ImpactCraterPropIds[0])) continue;
+                if (_craterIndexByRenderer.ContainsKey(r)) continue;
+
+                _craterIndexByRenderer.Add(r, _craterTrackers.Count);
+                _craterTrackers.Add(new RendererCraterTracker
+                {
+                    Renderer = r,
+                    NextSlot = 0,
+                    HasAnyCrater = false
+                });
+            }
+        }
+
+        private int StampNearbyRenderersInList(
+            List<Renderer> renderers,
+            Vector3 worldHitPoint,
+            float severity01,
+            ref Renderer closestFallback,
+            ref float closestSqrDist)
+        {
+            if (renderers == null) return 0;
+            int stamped = 0;
+
+            for (int i = 0; i < renderers.Count; i++)
+            {
+                var r = renderers[i];
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (r.sharedMaterial == null || !r.sharedMaterial.HasProperty(ImpactCraterPropIds[0])) continue;
+
+                float sqrDist = r.bounds.SqrDistance(worldHitPoint);
+                if (sqrDist < closestSqrDist)
+                {
+                    closestSqrDist = sqrDist;
+                    closestFallback = r;
+                }
+
+                if (sqrDist <= CraterStampProximitySq)
+                {
+                    if (StampSingleRendererCrater(r, worldHitPoint, severity01))
+                        stamped++;
+                }
+            }
+
+            return stamped;
+        }
+
+        private static void FindClosestCraterRendererInList(
+            List<Renderer> renderers,
+            Vector3 worldHitPoint,
+            ref Renderer closestFallback,
+            ref float closestSqrDist)
+        {
+            if (renderers == null) return;
+            for (int i = 0; i < renderers.Count; i++)
+            {
+                var r = renderers[i];
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (r.sharedMaterial == null || !r.sharedMaterial.HasProperty(ImpactCraterPropIds[0])) continue;
+
+                float sqrDist = r.bounds.SqrDistance(worldHitPoint);
+                if (sqrDist < closestSqrDist)
+                {
+                    closestSqrDist = sqrDist;
+                    closestFallback = r;
+                }
+            }
+        }
+
+        private bool StampSingleRendererCrater(Renderer r, Vector3 worldHitPoint, float severity01)
+        {
+            if (r == null || r.sharedMaterial == null || !r.sharedMaterial.HasProperty(ImpactCraterPropIds[0]))
+                return false;
+
+            if (!_craterIndexByRenderer.TryGetValue(r, out int trackerIdx))
+            {
+                trackerIdx = _craterTrackers.Count;
+                _craterIndexByRenderer.Add(r, trackerIdx);
+                _craterTrackers.Add(new RendererCraterTracker
+                {
+                    Renderer = r,
+                    NextSlot = 0,
+                    HasAnyCrater = false
+                });
+            }
+
+            var tracker = _craterTrackers[trackerIdx];
+            int slot = tracker.NextSlot;
+            tracker.NextSlot = (slot + 1) % ImpactCraterSlots;
+            if (!tracker.HasAnyCrater)
+            {
+                tracker.HasAnyCrater = true;
+                ActiveCraterRendererCount++;
+            }
+            _craterTrackers[trackerIdx] = tracker;
+
+            Vector3 localHitPos = r.transform.InverseTransformPoint(worldHitPoint);
+            r.GetPropertyBlock(_mpb);
+            _mpb.SetVector(ImpactCraterPropIds[slot], new Vector4(localHitPos.x, localHitPos.y, localHitPos.z, severity01));
+            r.SetPropertyBlock(_mpb);
+            return true;
+        }
+
         private void RestoreAllActiveJoltsAndFlashes()
         {
             if (Rig == null) return;
@@ -387,7 +686,9 @@ namespace Steelbond.RobotArt
                 : RobotMaterialLibrary.GetOrCreateMaterial(
                     Rig != null && Rig.ModelId == RobotModelId.ObsidianRex
                         ? RobotMaterialId.ObsidianArmorCarbon
-                        : RobotMaterialId.IroncladArmorGunmetal);
+                        : Rig != null && Rig.ModelId == RobotModelId.ShogunPulse
+                            ? RobotMaterialId.ShogunArmorIndigo
+                            : RobotMaterialId.IroncladArmorGunmetal);
 
             for (int i = 0; i < count; i++)
             {

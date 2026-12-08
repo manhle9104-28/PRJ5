@@ -89,6 +89,7 @@ namespace Steelbond.UI
         public event Action OnWatchDecisiveReplayClicked;
         public event Action OnTogglePerfOverlayClicked;
         public event Action OnCycleGraphicsPresetClicked;
+        public event Action OnToggleMusicMuteClicked;
         public event Action OnQuickTestPitStopClicked;
         public event Action OnQuickTestKnockdownClicked;
 
@@ -162,7 +163,10 @@ namespace Steelbond.UI
         private UnityEngine.UI.Image _hangarPerfToggleBg;
         private UnityEngine.UI.Text _hangarPerfToggleText;
         private UnityEngine.UI.Text _hangarQualityBtnText;
+        private UnityEngine.UI.Image _hangarMusicBtnBg;
+        private UnityEngine.UI.Text _hangarMusicBtnText;
         private string _currentQualityTierLabel = "HIGH 60FPS";
+        private bool _isMusicMutedVisual;
 
         // Wave 11 Noisy-Boy Live Combo Queue Ticker (visible in BOTH Hangar Showcase & Fighting!)
         private const int MaxTickerChips = 8;
@@ -291,6 +295,7 @@ namespace Steelbond.UI
         public bool IsCounterBuffBadgeVisible => _counterBuffBadgeGo != null && _counterBuffBadgeGo.activeSelf;
         public bool IsSmotheredAlertVisible => _smotheredAlertGroup != null && _smotheredAlertGroup.alpha > 0.05f;
         public bool IsPerfOverlayVisible => _perfPanelRoot != null && _perfPanelRoot.activeSelf;
+        public bool IsMusicMutedVisual => _isMusicMutedVisual;
         public bool IsMatchResultVisible => _resultRoot != null && _resultRoot.activeSelf;
         public bool IsDecisiveReplayBannerVisible => _isDecisiveBlowReplayBannerActive && _replayRoot != null && _replayRoot.activeSelf;
         public bool IsWatchDecisiveReplayButtonVisible => _watchDecisiveReplayBtnGo != null && _watchDecisiveReplayBtnGo.activeSelf;
@@ -1380,7 +1385,23 @@ namespace Steelbond.UI
             }
             if (_hangarPerfToggleText != null)
             {
-                _hangarPerfToggleText.text = visible ? "● [F11] FPS: BẬT" : "[F11] BẢNG FPS";
+                _hangarPerfToggleText.text = visible ? "● [F11] FPS" : "[F11] FPS";
+            }
+        }
+
+        public void SetMusicMutedVisual(bool muted)
+        {
+            _isMusicMutedVisual = muted;
+            if (_hangarMusicBtnBg != null)
+            {
+                _hangarMusicBtnBg.color = muted
+                    ? new Color(0.42f, 0.14f, 0.16f, 0.94f)
+                    : new Color(0.10f, 0.44f, 0.34f, 0.94f);
+            }
+            if (_hangarMusicBtnText != null)
+            {
+                _hangarMusicBtnText.text = muted ? "[F12] NHẠC: TẮT" : "[F12] NHẠC: BẬT";
+                _hangarMusicBtnText.color = muted ? SteelbondUiTheme.TextSecondary : Color.white;
             }
         }
 
@@ -1394,7 +1415,9 @@ namespace Steelbond.UI
             }
             if (_hangarQualityBtnText != null)
             {
-                _hangarQualityBtnText.text = $"ĐỒ HỌA: {_currentQualityTierLabel}";
+                string shortTier = _currentQualityTierLabel == "ULTRA CINEMA" ? "ULTRA"
+                    : _currentQualityTierLabel == "PERFORMANCE" ? "PERF" : "HIGH 60";
+                _hangarQualityBtnText.text = $"ĐỒ HỌA: {shortTier}";
             }
         }
 
@@ -2196,32 +2219,50 @@ namespace Steelbond.UI
             shRt.sizeDelta = new Vector2(-20f, 40f);
             y -= 176f;
 
-            // Section 7: 60 FPS Telemetry & Quality Preset Quick Strip (fits cleanly inside LeftControlDock!)
-            AddSectionHeader(dock.rectTransform, "7. HIỆU NĂNG & ĐỒ HỌA 60 FPS", ref y);
+            // Section 7: 60 FPS Telemetry, Quality Preset & [F12] BGM Mute Strip (fits cleanly inside LeftControlDock!)
+            AddSectionHeader(dock.rectTransform, "7. HIỆU NĂNG, ĐỒ HỌA & NHẠC NỀN", ref y);
             var perfRow = SteelbondUiPrimitives.CreateRect("HangarPerfRow", dock.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y), new Vector2(-28f, 42f));
             var fpsBtn = SteelbondUiPrimitives.CreateButton(
-                "HangarFpsToggleBtn", perfRow, "[F11] BẢNG FPS", 12,
+                "HangarFpsToggleBtn", perfRow, "[F11] FPS", 11,
                 SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentCyan,
                 () => OnTogglePerfOverlayClicked?.Invoke(),
                 out _hangarPerfToggleBg, out _hangarPerfToggleText);
             var fRt = fpsBtn.GetComponent<RectTransform>();
-            fRt.anchorMin = new Vector2(0f, 0f); fRt.anchorMax = new Vector2(0.46f, 1f);
-            fRt.offsetMin = Vector2.zero; fRt.offsetMax = new Vector2(-3f, 0f);
+            fRt.anchorMin = new Vector2(0f, 0f); fRt.anchorMax = new Vector2(0.31f, 1f);
+            fRt.offsetMin = Vector2.zero; fRt.offsetMax = new Vector2(-2f, 0f);
+            _hangarPerfToggleText.rectTransform.offsetMin = new Vector2(3f, 2f);
+            _hangarPerfToggleText.rectTransform.offsetMax = new Vector2(-3f, -2f);
             _hangarPerfToggleText.resizeTextForBestFit = true;
-            _hangarPerfToggleText.resizeTextMinSize = 10;
-            _hangarPerfToggleText.resizeTextMaxSize = 12;
+            _hangarPerfToggleText.resizeTextMinSize = 9;
+            _hangarPerfToggleText.resizeTextMaxSize = 11;
 
             var qualBtn = SteelbondUiPrimitives.CreateButton(
-                "HangarQualityCycleBtn", perfRow, $"ĐỒ HỌA: {_currentQualityTierLabel}", 12,
+                "HangarQualityCycleBtn", perfRow, "ĐỒ HỌA: HIGH 60", 11,
                 SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentAmber,
                 () => OnCycleGraphicsPresetClicked?.Invoke(),
                 out _, out _hangarQualityBtnText);
             var qRt = qualBtn.GetComponent<RectTransform>();
-            qRt.anchorMin = new Vector2(0.46f, 0f); qRt.anchorMax = new Vector2(1f, 1f);
-            qRt.offsetMin = new Vector2(3f, 0f); qRt.offsetMax = Vector2.zero;
+            qRt.anchorMin = new Vector2(0.31f, 0f); qRt.anchorMax = new Vector2(0.66f, 1f);
+            qRt.offsetMin = new Vector2(2f, 0f); qRt.offsetMax = new Vector2(-2f, 0f);
+            _hangarQualityBtnText.rectTransform.offsetMin = new Vector2(3f, 2f);
+            _hangarQualityBtnText.rectTransform.offsetMax = new Vector2(-3f, -2f);
             _hangarQualityBtnText.resizeTextForBestFit = true;
             _hangarQualityBtnText.resizeTextMinSize = 9;
-            _hangarQualityBtnText.resizeTextMaxSize = 12;
+            _hangarQualityBtnText.resizeTextMaxSize = 11;
+
+            var musicBtn = SteelbondUiPrimitives.CreateButton(
+                "HangarMusicMuteBtn", perfRow, "[F12] NHẠC: BẬT", 11,
+                new Color(0.10f, 0.44f, 0.34f, 0.94f), Color.white,
+                () => OnToggleMusicMuteClicked?.Invoke(),
+                out _hangarMusicBtnBg, out _hangarMusicBtnText);
+            var mBtnRt = musicBtn.GetComponent<RectTransform>();
+            mBtnRt.anchorMin = new Vector2(0.66f, 0f); mBtnRt.anchorMax = new Vector2(1f, 1f);
+            mBtnRt.offsetMin = new Vector2(2f, 0f); mBtnRt.offsetMax = Vector2.zero;
+            _hangarMusicBtnText.rectTransform.offsetMin = new Vector2(3f, 2f);
+            _hangarMusicBtnText.rectTransform.offsetMax = new Vector2(-3f, -2f);
+            _hangarMusicBtnText.resizeTextForBestFit = true;
+            _hangarMusicBtnText.resizeTextMinSize = 9;
+            _hangarMusicBtnText.resizeTextMaxSize = 11;
 
             // Bottom-Right Start Fight Strip
             var startStrip = SteelbondUiPrimitives.CreateRect("StartFightStrip", rootRt, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-32f, 26f), new Vector2(440f, 96f));

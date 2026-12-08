@@ -124,7 +124,7 @@ namespace Steelbond.Audio.Editor
             mgr.AssignClips(p, b, w, s);
             mgr.minDistance = 2.5f;
             mgr.maxDistance = 28f;
-            mgr.reverbZoneMix = 1.0f;
+            mgr.reverbZoneMix = 0.38f;
             mgr.listenToCombatEvents = true;
             EditorUtility.SetDirty(mgr);
         }

@@ -39,6 +39,12 @@ Shader "Steelbond/MechaArmor"
         _DecalGlowBoost("Emblem Glow Boost", Range(0.0, 1.2)) = 0.0
         [HDR] _HeatColor("Overheat Glow Color", Color) = (2.4, 0.68, 0.14, 1.0)
         _ScratchScale("Damage Scratch Tiling", Float) = 7.0
+
+        [Header(Localized Impact Craters and Spiderweb Fractures)]
+        _ImpactCrater0("Impact Crater 0 (xyz:PosOS w:Severity)", Vector) = (0, -999, 0, 0)
+        _ImpactCrater1("Impact Crater 1 (xyz:PosOS w:Severity)", Vector) = (0, -999, 0, 0)
+        _ImpactCrater2("Impact Crater 2 (xyz:PosOS w:Severity)", Vector) = (0, -999, 0, 0)
+        _ImpactCrater3("Impact Crater 3 (xyz:PosOS w:Severity)", Vector) = (0, -999, 0, 0)
     }
 
     SubShader
@@ -81,6 +87,10 @@ Shader "Steelbond/MechaArmor"
             half _ImpactFlash;
             half _DecalGlowBoost;
             half _ScratchScale;
+            float4 _ImpactCrater0;
+            float4 _ImpactCrater1;
+            float4 _ImpactCrater2;
+            float4 _ImpactCrater3;
         CBUFFER_END
         ENDHLSL
 
@@ -185,6 +195,138 @@ Shader "Steelbond/MechaArmor"
                 return clamp(spec, 0.0h, 0.85h);
             }
 
+            // Evaluates one object-space localized impact crater:
+            // - UV-seam-free world-space concave metallic dent + subtle buckled plastic-deformation rim
+            // - Piecewise-sharp angular radial rays + broken polygonal chord spiderweb cracks (Image-1 shatter look!)
+            // - Tight irregular clearcoat paint-chipping revealing brushed forged titanium + radial knuckle gouges + dark soot core
+            // 100% single-pass, early-out when inactive/far, rotation-locked, mirror-safe, NaN/Inf-proof!
+            void EvaluateImpactCrater(
+                float4 crater,
+                float3 positionOS,
+                half3 geomN,
+                inout half3 dentOffsetWS,
+                inout half dentWeight,
+                inout half crackMask,
+                inout half chipEdgeMask,
+                inout half scrapeMask,
+                inout half sootMask)
+            {
+                float sev = saturate(crater.w);
+                if (sev <= 0.01) return;
+
+                float3 deltaOS = positionOS - crater.xyz;
+                float3 deltaWS = mul((float3x3)GetObjectToWorldMatrix(), deltaOS);
+                float distWS = sqrt(max(dot(deltaWS, deltaWS), 0.0));
+                float radius = lerp(0.088, 0.168, sev);
+                if (distWS >= radius * 1.18) return;
+
+                float rNorm = distWS / max(radius, 1e-4);
+
+                // 100% UV-seam-free world-space surface radial direction for smooth concave dent normal tilt
+                float3 nWS = (float3)geomN;
+                float3 radialSurfWS = deltaWS - nWS * dot(deltaWS, nWS);
+                float rSurf = sqrt(max(dot(radialSurfWS, radialSurfWS), 0.0));
+                float3 radDirWS = (rSurf > 1e-4) ? (radialSurfWS / rSurf) : float3(0.0, 0.0, 0.0);
+
+                // 100% UV-seam-free, rotation-locked object-space tangent plane for spiderweb fracture geometry
+                float3 nOS = SafeNormalize(mul((float3x3)GetWorldToObjectMatrix(), nWS));
+                float3 upOS = (abs(nOS.y) < 0.92) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                float3 uOS = SafeNormalize(cross(upOS, nOS));
+                float3 vOS = SafeNormalize(cross(nOS, uOS));
+                float2 p = float2(dot(deltaOS, uOS), dot(deltaOS, vOS));
+                float ang = (abs(p.x) + abs(p.y) > 1e-5) ? atan2(p.y, p.x) : 0.0;
+
+                // Unique deterministic seed per impact location
+                float seed = frac(sin(dot(crater.xyz, float3(127.1, 311.7, 74.7))) * 43758.5453) * 6.2831853;
+                float patchNoise = Fbm2(p * 42.0 + float2(seed * 3.7, seed * 5.3));
+                float fineChipNoise = Noise2D(p * 115.0 + float2(seed * 9.1, seed * 2.3));
+
+                // 1. Concave metallic dent bowl (tilts normal inward toward punch center) + subtle buckled outer ridge
+                float bowlFalloff = 1.0 - smoothstep(0.0, 0.72, rNorm);
+                float bowlSlope = sin(saturate(rNorm / 0.70) * PI) * (1.0 - step(0.70, rNorm));
+                float lipSlope = -0.24 * sin(saturate((rNorm - 0.70) / 0.28) * PI) * step(0.70, rNorm) * (1.0 - step(0.98, rNorm));
+                float dentMag = (bowlSlope * 0.88 + lipSlope) * lerp(0.42, 1.0, sev);
+                dentOffsetWS -= (half3)(radDirWS * dentMag);
+                dentWeight = max(dentWeight, (half)(saturate(bowlFalloff * 1.25) * sev));
+
+                // 2. Piecewise-straight jagged radial spiderweb fracture rays (sharp angular kinks, zero wavy noodles!)
+                float rayCount1 = 9.0 + floor(frac(seed * 3.71) * 4.0); // 9..12 irregular primary rays
+                float baseRayCoord = (ang + seed + 6.2831853) * (rayCount1 / 6.2831853);
+                float sectorIdx = floor(baseRayCoord);
+                float rSeg = rNorm * 5.2;
+                float rSegId = floor(rSeg);
+                float kinkA = Hash21(float2(rSegId + seed * 3.1, sectorIdx + 5.7)) - 0.5;
+                float kinkB = Hash21(float2(rSegId + 1.0 + seed * 3.1, sectorIdx + 5.7)) - 0.5;
+                float angKink = lerp(kinkA, kinkB, frac(rSeg)) * 0.26 * smoothstep(0.04, 0.20, rNorm);
+
+                float rayPos = lerp(0.26, 0.74, Hash21(float2(sectorIdx + 17.3, seed * 9.7))) + angKink;
+                float sectorFrac = frac(baseRayCoord);
+                float angDist1 = abs(sectorFrac - clamp(rayPos, 0.08, 0.92)) * (6.2831853 / rayCount1);
+                float arcDist1 = angDist1 * max(rNorm, 0.04);
+
+                float rayReach1 = lerp(0.46, 1.08, Hash21(float2(sectorIdx + 41.1, seed * 5.3))) * lerp(0.78, 1.05, sev);
+                float rayFade1 = 1.0 - smoothstep(rayReach1 * 0.74, rayReach1, rNorm);
+                float rayW1 = lerp(0.0115, 0.0022, saturate(rNorm / max(rayReach1, 0.1))) * lerp(0.75, 1.15, sev);
+                float primaryRay = (1.0 - smoothstep(rayW1 * 0.30, rayW1, arcDist1)) * rayFade1;
+                float primaryChip = (1.0 - smoothstep(rayW1 * 0.85, rayW1 * (1.75 + fineChipNoise * 1.35), arcDist1)) * rayFade1;
+
+                // Secondary sharp splinter forks near core
+                float rayCount2 = 17.0;
+                float baseRayCoord2 = (ang + seed + 0.37 + 6.2831853) * (rayCount2 / 6.2831853);
+                float sectorIdx2 = floor(baseRayCoord2);
+                float kink2 = (Hash21(float2(floor(rNorm * 7.0) + seed * 7.1, sectorIdx2)) - 0.5) * 0.20;
+                float angDist2 = abs(frac(baseRayCoord2) - clamp(0.5 + kink2, 0.15, 0.85)) * (6.2831853 / rayCount2);
+                float arcDist2 = angDist2 * max(rNorm, 0.04);
+                float rayReach2 = lerp(0.28, 0.64, Hash21(float2(sectorIdx2 + 23.9, seed * 11.3))) * lerp(0.75, 1.05, sev);
+                float rayFade2 = (1.0 - smoothstep(rayReach2 * 0.65, rayReach2, rNorm)) * smoothstep(0.05, 0.12, rNorm);
+                float rayW2 = lerp(0.0075, 0.0018, saturate(rNorm / max(rayReach2, 0.1)));
+                float secondaryRay = (1.0 - smoothstep(rayW2 * 0.30, rayW2, arcDist2)) * rayFade2 * smoothstep(0.25, 0.65, sev);
+                float secondaryChip = (1.0 - smoothstep(rayW2 * 0.85, rayW2 * (1.65 + fineChipNoise), arcDist2)) * rayFade2 * smoothstep(0.25, 0.65, sev);
+
+                // 3. Broken polygonal spiderweb cross-cracks (straight chords per sector, asymmetric presence -> ZERO bullseye circles!)
+                float chordR = rNorm * cos(clamp((sectorFrac - 0.5) * (6.2831853 / rayCount1), -1.1, 1.1));
+                float r1Pos = 0.20 + (Hash21(float2(sectorIdx + 3.1, seed * 13.7)) - 0.5) * 0.08;
+                float r2Pos = 0.43 + (Hash21(float2(sectorIdx + 19.7, seed * 17.3)) - 0.5) * 0.12;
+                float r3Pos = 0.67 + (Hash21(float2(sectorIdx + 37.9, seed * 21.1)) - 0.5) * 0.14;
+
+                float r1On = step(0.10, Hash21(float2(sectorIdx + 1.3, seed * 4.1)));
+                float r2On = step(0.28, Hash21(float2(sectorIdx + 7.9, seed * 6.3))) * smoothstep(0.28, 0.58, sev);
+                float r3On = step(0.54, Hash21(float2(sectorIdx + 14.7, seed * 8.9))) * smoothstep(0.58, 0.88, sev);
+                float sectorMask = (1.0 - smoothstep(rayReach1 * 0.82, rayReach1 * 0.98, rNorm));
+
+                float dRing1 = abs(chordR - r1Pos);
+                float dRing2 = abs(chordR - r2Pos);
+                float dRing3 = abs(chordR - r3Pos);
+                float cross1 = (1.0 - smoothstep(0.0025, 0.0085, dRing1)) * r1On * sectorMask;
+                float cross2 = (1.0 - smoothstep(0.0022, 0.0072, dRing2)) * r2On * sectorMask;
+                float cross3 = (1.0 - smoothstep(0.0018, 0.0060, dRing3)) * r3On * sectorMask;
+                float crossChip = max(
+                    (1.0 - smoothstep(0.007, 0.015 + fineChipNoise * 0.008, dRing1)) * r1On,
+                    max((1.0 - smoothstep(0.006, 0.013 + fineChipNoise * 0.007, dRing2)) * r2On,
+                        (1.0 - smoothstep(0.005, 0.011 + fineChipNoise * 0.006, dRing3)) * r3On)) * sectorMask;
+
+                float localCrack = saturate(max(max(primaryRay, secondaryRay * 0.90), max(cross1, max(cross2, cross3 * 0.88))));
+                float rawChip = saturate(max(max(primaryChip, secondaryChip * 0.85), crossChip * 0.80));
+                float localChipEdge = saturate((rawChip - localCrack * 0.92) * lerp(0.55, 1.10, fineChipNoise) * lerp(0.70, 1.15, sev));
+
+                // Subtle sharp fracture-edge normal bevel catch
+                dentOffsetWS += (half3)(radDirWS * ((localChipEdge - localCrack) * 0.28 * sev));
+
+                // 4. RDR2/GTA VI localized clearcoat paint scrape -> raw forged titanium core + razor radial knuckle scratches + dark soot core
+                float streakField = 1.0 - abs(Noise2D(float2(ang * 16.0 + seed * 2.1, rNorm * 2.2)) * 2.0 - 1.0);
+                float radialGouge = pow(max(saturate(streakField), 1e-4), 13.0) * (1.0 - smoothstep(0.38, 1.02, rNorm)) * sev;
+
+                // Keep outer glossy automotive paint intact between spiderweb cracks; strip paint mainly inside crushed impact center + gouges!
+                float corePaintStrip = smoothstep(0.46, 0.72, (1.0 - rNorm * 1.95) + (patchNoise - 0.45) * 0.55) * sev;
+                float localScrape = saturate(max(corePaintStrip, max(radialGouge * 0.95, localChipEdge * 0.85)));
+                float localSoot = saturate((1.0 - smoothstep(0.05, 0.24 + patchNoise * 0.10, rNorm)) * lerp(0.48, 0.92, sev));
+
+                crackMask = max(crackMask, (half)localCrack);
+                chipEdgeMask = max(chipEdgeMask, (half)localChipEdge);
+                scrapeMask = max(scrapeMask, (half)localScrape);
+                sootMask = max(sootMask, (half)localSoot);
+            }
+
             Varyings MechaVert(Attributes input)
             {
                 Varyings output = (Varyings)0;
@@ -255,6 +397,18 @@ Shader "Steelbond/MechaArmor"
                 float crackDist = abs(Fbm2(dmgCoordA * 2.4 + float2(1.9, 5.7)) - 0.5) * 2.0;
                 half crackLine = pow(max(saturate(1.0 - smoothstep(0.0, 0.044 + damage * 0.016, crackDist)), 1e-4), 6.0) * smoothstep(0.32, 0.88, damage);
 
+                // Wave 20 Localized Object-Space Impact Craters (4 zero-GC slots: UV-free concave dent + jagged spiderweb fractures + raw brushed titanium + soot core)
+                half3 craterDentWS = half3(0.0h, 0.0h, 0.0h);
+                half craterDentWeight = 0.0h;
+                half craterCrack = 0.0h;
+                half craterBevel = 0.0h;
+                half craterScrape = 0.0h;
+                half craterSoot = 0.0h;
+                EvaluateImpactCrater(_ImpactCrater0, input.positionOS, geomN, craterDentWS, craterDentWeight, craterCrack, craterBevel, craterScrape, craterSoot);
+                EvaluateImpactCrater(_ImpactCrater1, input.positionOS, geomN, craterDentWS, craterDentWeight, craterCrack, craterBevel, craterScrape, craterSoot);
+                EvaluateImpactCrater(_ImpactCrater2, input.positionOS, geomN, craterDentWS, craterDentWeight, craterCrack, craterBevel, craterScrape, craterSoot);
+                EvaluateImpactCrater(_ImpactCrater3, input.positionOS, geomN, craterDentWS, craterDentWeight, craterCrack, craterBevel, craterScrape, craterSoot);
+
                 // Albedo composition: rich automotive basecoat + metallic bevel edge chips + deep crevice contrast
                 half3 albedo = baseSample.rgb * _BaseColor.rgb;
                 half creviceAO = saturate(maskSample.g);
@@ -265,17 +419,36 @@ Shader "Steelbond/MechaArmor"
                 albedo = lerp(albedo, half3(0.68h, 0.71h, 0.76h), scratchMask * 0.42h);
                 albedo = lerp(albedo, half3(0.02h, 0.02h, 0.025h), crackLine * 0.90h);
 
+                // Localized crater paint-strip -> raw forged brushed titanium (#7C8490), crisp micro-chipped fracture lips, and dark charred soot (#0E1014)
+                half brushedGrain = (half)Noise2D(input.positionOS.xy * 78.0 + input.positionOS.zy * 62.0);
+                half3 rawTitanium = half3(0.44h, 0.47h, 0.52h) * lerp(0.80h, 1.18h, brushedGrain);
+                half3 craterBevelSilver = half3(0.68h, 0.72h, 0.78h);
+                half3 charredSoot = half3(0.024h, 0.028h, 0.034h);
+                albedo = lerp(albedo, rawTitanium, craterScrape * 0.88h);
+                albedo = lerp(albedo, craterBevelSilver, craterBevel * 0.72h);
+                albedo = lerp(albedo, charredSoot, saturate(craterSoot * 0.86h + craterCrack * 0.96h));
+
                 half metallic = saturate(_Metallic * maskSample.r + edgeMask * 0.16h + scratchMask * 0.22h - scorchMask * 0.42h);
+                metallic = lerp(metallic, 0.96h, saturate(craterScrape + craterBevel * 0.85h));
+                metallic = lerp(metallic, 0.16h, saturate(craterSoot * 0.82h + craterCrack * 0.94h));
+
                 half smoothness = saturate(_Smoothness * lerp(0.75h, 1.0h, maskSample.a) + flake + edgeMask * 0.08h - scorchMask * 0.52h);
-                half occlusion = lerp(1.0h, creviceAO, _OcclusionStrength) * (1.0h - scorchMask * 0.24h);
+                smoothness = lerp(smoothness, 0.42h, craterScrape);
+                smoothness = lerp(smoothness, 0.66h, craterBevel * 0.65h);
+                smoothness = lerp(smoothness, 0.12h, saturate(craterSoot * 0.86h + craterCrack * 0.96h));
 
-                // Perturb detail normal for scratches/cracks
+                half occlusion = lerp(1.0h, creviceAO, _OcclusionStrength) * (1.0h - scorchMask * 0.24h) * (1.0h - craterCrack * 0.65h - craterSoot * 0.30h);
+
+                // Perturb detail normal for scratches/cracks + UV-seam-free world-space concave dent & fracture lips
                 normalTS = SafeNormalize(normalTS + half3(scratchMask * 0.18h, -crackLine * 0.40h, 0.0h));
-                worldNormal = SafeNormalize(mul(normalTS, TBN));
+                half3 dentClampedWS = clamp(craterDentWS, half3(-1.1h, -1.1h, -1.1h), half3(1.1h, 1.1h, 1.1h));
+                worldNormal = SafeNormalize(mul(normalTS, TBN) + dentClampedWS);
 
-                // Clearcoat layer uses smoother blended normal so paint reflections flow cleanly over panel curves!
-                half3 coatNormal = SafeNormalize(lerp(geomN, worldNormal, 0.35h));
-                half coatWeight = saturate(_ClearCoatMask * (1.0h - scorchMask * 0.75h) * smoothstep(0.25h, 0.70h, creviceAO));
+                // Clearcoat layer uses smoother blended normal so paint reflections flow cleanly over panel curves,
+                // warping realistically into concave impact dents while clearcoat lacquer strips off where scraped!
+                half3 coatNormal = SafeNormalize(lerp(geomN, worldNormal, 0.35h) + dentClampedWS * 0.85h);
+                half coatStrip = saturate(craterScrape * 1.12h + craterSoot * 1.18h + craterCrack * 1.25h);
+                half coatWeight = saturate(_ClearCoatMask * (1.0h - scorchMask * 0.75h) * (1.0h - coatStrip) * smoothstep(0.25h, 0.70h, creviceAO));
                 half coatRough = max(saturate(1.0h - _ClearCoatSmoothness), 0.045h);
 
                 half ndotv = saturate(dot(coatNormal, viewDirWS));
@@ -296,10 +469,10 @@ Shader "Steelbond/MechaArmor"
                 // Controlled combat cracks, heat, localized impact flash & optional glowing emblem
                 half pulse = 0.88h + 0.12h * sin(_Time.y * (4.0h + heat * 7.0h));
                 half seamCrevice = saturate((1.0h - creviceAO) * 1.45h - 0.35h);
-                half3 crackGlow = half3(1.45h, 0.36h, 0.06h) * crackLine * (0.35h + heat * 0.55h) * pulse;
+                half3 crackGlow = half3(1.45h, 0.36h, 0.06h) * saturate(crackLine + craterCrack * smoothstep(0.32h, 0.90h, heat) * 0.65h) * (0.35h + heat * 0.55h) * pulse;
                 half3 seamHeat = half3(1.15h, 0.28h, 0.05h) * (heat * heat * seamCrevice * 0.45h) * pulse;
                 half3 rigEmission = _EmissionColor.rgb * saturate(emissionTex + (crackLine + seamCrevice * heat * 0.45h) * 0.25h);
-                half3 flashGlow = half3(1.15h, 0.68h, 0.28h) * saturate(_ImpactFlash) * (0.35h + edgeMask * 0.65h + fresnel * 0.45h);
+                half3 flashGlow = half3(1.15h, 0.68h, 0.28h) * saturate(_ImpactFlash) * (0.35h + edgeMask * 0.65h + fresnel * 0.45h + craterBevel * 0.85h + craterCrack * 0.55h);
                 half3 totalThermal = min(crackGlow + seamHeat + rigEmission + flashGlow, half3(0.90h, 0.50h, 0.22h));
 
                 // Assemble URP 17.6 InputData & SurfaceData

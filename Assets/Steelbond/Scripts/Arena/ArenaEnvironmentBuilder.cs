@@ -166,6 +166,7 @@ namespace Steelbond.Arena
             {
                 SteelbondPerformanceGovernor.EnsureExists();
                 ArenaAtmosphereDirector.EnsureExists();
+                Steelbond.Audio.ArenaMusicManager.EnsureExists();
             }
             RefreshReflectionProbe();
         }
