@@ -118,7 +118,7 @@ namespace Steelbond.Combat
     public sealed class RobotSolidBodyHull
     {
         public const int RegionCount = 18;
-        public const float ArmorSkinPadding = 0.008f;
+        public const float ArmorSkinPadding = 0.0015f;
 
         public struct SolidObbDef
         {
@@ -407,8 +407,8 @@ namespace Steelbond.Combat
     public sealed class RobotSolidCollisionSolver : MonoBehaviour
     {
         public const int SolverIterations = 8;
-        public const float BodyClearanceMargin = 0.006f;
-        public const float ArmClearanceMargin = 0.008f;
+        public const float BodyClearanceMargin = 0.003f;
+        public const float ArmClearanceMargin = 0.0035f;
 
         private static RobotSolidCollisionSolver _instance;
         public static RobotSolidCollisionSolver Instance => _instance;
@@ -595,6 +595,134 @@ namespace Steelbond.Combat
                 bestRB = rB;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Wave 19 Zero-GC exact 3D OBB-to-OBB surface gap calculator (0m if overlapping,
+        /// &lt; 0.2mm precision Euclidean surface gap via 2-pass alternating convex projection when separated).
+        /// </summary>
+        public static float ComputeObbSurfaceGap(
+            in SolidWorldObb a,
+            in SolidWorldObb b,
+            out Vector3 closestPtOnB,
+            out Vector3 normalBtoA)
+        {
+            if (ComputeObbPenetrationSAT(in a, in b, out Vector3 satNormal, out _, out Vector3 satContactOnB))
+            {
+                closestPtOnB = satContactOnB;
+                normalBtoA = satNormal;
+                return 0f;
+            }
+
+            Vector3 pB = ClosestPointOnObb(in b, a.Center);
+            Vector3 pA = ClosestPointOnObb(in a, pB);
+            pB = ClosestPointOnObb(in b, pA);
+            pA = ClosestPointOnObb(in a, pB);
+
+            Vector3 diff = pA - pB;
+            float dist = diff.magnitude;
+            closestPtOnB = pB;
+            if (dist > 1e-5f)
+            {
+                normalBtoA = diff / dist;
+            }
+            else
+            {
+                Vector3 cDiff = a.Center - b.Center;
+                normalBtoA = cDiff.sqrMagnitude > 1e-6f ? cDiff.normalized : Vector3.forward;
+            }
+            return dist;
+        }
+
+        private static Vector3 ClosestPointOnObb(in SolidWorldObb obb, Vector3 worldPt)
+        {
+            Vector3 d = worldPt - obb.Center;
+            float lx = Mathf.Clamp(Vector3.Dot(d, obb.AxisX), -obb.HalfExtents.x, obb.HalfExtents.x);
+            float ly = Mathf.Clamp(Vector3.Dot(d, obb.AxisY), -obb.HalfExtents.y, obb.HalfExtents.y);
+            float lz = Mathf.Clamp(Vector3.Dot(d, obb.AxisZ), -obb.HalfExtents.z, obb.HalfExtents.z);
+            return obb.Center + obb.AxisX * lx + obb.AxisY * ly + obb.AxisZ * lz;
+        }
+
+        /// <summary>
+        /// Wave 19 Visual-to-Hitbox Surface Gate (0-GC): computes the true minimum outer-armor surface gap (in meters)
+        /// between the attacking limb's outer OBBs (Glove/Forearm for punches, Boot/Shin/Thigh for kicks)
+        /// and ALL 18 outer-armor OBBs of the defender. Returns 0m on flush contact.
+        /// </summary>
+        public static float ComputeAttackLimbVisualSurfaceGap(
+            FighterController attacker,
+            BodyPartId attackingLimb,
+            AttackType attackType,
+            FighterController defender,
+            out BodyPartId closestPart,
+            out SolidHullRegion closestRegion,
+            out Vector3 closestPointOnOpp,
+            out Vector3 closestNormalOppToAttacker)
+        {
+            closestPart = BodyPartId.TorsoCore;
+            closestRegion = SolidHullRegion.Chest;
+            closestPointOnOpp = Vector3.zero;
+            closestNormalOppToAttacker = Vector3.back;
+
+            if (attacker == null || defender == null || attacker.Rig == null || defender.Rig == null) return float.MaxValue;
+
+            RobotSolidBodyHull hullA = attacker.SolidHull;
+            RobotSolidBodyHull hullB = defender.SolidHull;
+            if (hullA == null || hullB == null) return float.MaxValue;
+
+            hullA.EnsureBuiltAndUpdated(attacker.Rig);
+            hullB.EnsureBuiltAndUpdated(defender.Rig);
+
+            var attObbs = hullA.WorldObbs;
+            var oppObbs = hullB.WorldObbs;
+
+            float minGap = float.MaxValue;
+            if (attackingLimb == BodyPartId.LeftArm)
+            {
+                EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.LeftGlove], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+                EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.LeftForearm], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+            }
+            else if (attackingLimb == BodyPartId.RightArm)
+            {
+                EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.RightGlove], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+                EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.RightForearm], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+            }
+            else
+            {
+                EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.RightBoot], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+                EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.RightShinBoot], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+                if (attackType == AttackType.KneeStrike)
+                {
+                    EvalMinGapAgainstHull(in attObbs[(int)SolidHullRegion.RightThigh], oppObbs, ref minGap, ref closestPart, ref closestRegion, ref closestPointOnOpp, ref closestNormalOppToAttacker);
+                }
+            }
+
+            return minGap;
+        }
+
+        private static void EvalMinGapAgainstHull(
+            in SolidWorldObb attObb,
+            SolidWorldObb[] oppObbs,
+            ref float minGap,
+            ref BodyPartId bestPart,
+            ref SolidHullRegion bestRegion,
+            ref Vector3 bestPtOnOpp,
+            ref Vector3 bestNormal)
+        {
+            if (!attObb.Valid) return;
+            for (int k = 0; k < RobotSolidBodyHull.RegionCount; k++)
+            {
+                if (!oppObbs[k].Valid) continue;
+                float gap = ComputeObbSurfaceGap(in attObb, in oppObbs[k], out Vector3 ptOnOpp, out Vector3 normal);
+                if (gap < minGap)
+                {
+                    minGap = gap;
+                    bestPart = oppObbs[k].Part;
+                    bestRegion = oppObbs[k].Region;
+                    bestPtOnOpp = ptOnOpp;
+                    bestNormal = normal;
+                    if (minGap <= 0.0001f) return;
+                }
+            }
         }
 
         /// <summary>

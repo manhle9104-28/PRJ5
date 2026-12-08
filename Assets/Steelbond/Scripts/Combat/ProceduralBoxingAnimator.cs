@@ -15,6 +15,15 @@ namespace Steelbond.Combat
         Recoil = 4
     }
 
+    public enum KnockdownFallArchetype
+    {
+        HeadSnappedStunCollapse,
+        LegBuckleSweepCollapse,
+        SolarPlexusFoldCrumple,
+        UppercutLaunchCollapse,
+        GuardCrushSideTumble
+    }
+
     /// <summary>
     /// Wave 5 Full-Throttle Real-Steel Procedural Boxing Animator:
     /// - Analytic Two-Bone Arm IK (Shoulder -> Elbow -> Glove Knuckle Center) with live bone lengths
@@ -181,11 +190,18 @@ namespace Steelbond.Combat
         private bool _contactClampIsLeftArm;
         private Vector3 _contactClampGloveWorld;
 
-        // Directional Hit Flinch, Heavy Counter-Breaker/Guard-Crush Stagger, OilSlick Stumble,
-        // Wave 13 Smothered Punch Deflection & Attacker Newton-3rd-Law Impact Recoil
+        // Directional Hit Flinch, Wave 19 High-Frequency Limb Shudder ("Rung Ban Bat"),
+        // Heavy Counter-Breaker/Guard-Crush Stagger, OilSlick Stumble, Smothered Deflection & Recoil
         private BodyPartId _flinchPart = BodyPartId.TorsoCore;
         private float _flinchStrength;
         private float _flinchSideSign = 1f;
+        private Vector3 _flinchDirLocal = Vector3.back;
+        private float _shudderHeadAmp;
+        private float _shudderTorsoAmp;
+        private float _shudderLeftArmAmp;
+        private float _shudderRightArmAmp;
+        private float _shudderLegsAmp;
+        private float _shudderLegSideSign = 1f;
         private float _stumbleStrength;
         private float _stumbleSideSign = 1f;
         private float _deflectTimerLeft;
@@ -206,13 +222,34 @@ namespace Steelbond.Combat
         private float _victoryHeadTurnYawDeg;
         private bool _victoryServoCueFired;
 
-        // Knockdown & Recovery state
+        // Wave 19 5-Archetype Euphoria Knockdown & Seamless 4-Phase Get-Up state
+        private struct FallenPoseSnapshot
+        {
+            public Vector3 PelvisPos, PelvisRot, SpineRot, ChestRot, HeadRot;
+            public Vector3 LUpperArm, LElbow, RUpperArm, RElbow;
+            public Vector3 LHip, LKnee, RHip, RKnee;
+        }
+
         private bool _isKnockedDown;
         private float _knockdownFallProgress01;
+        private float _fallElapsedSeconds;
+        private KnockdownFallArchetype _fallArchetype = KnockdownFallArchetype.HeadSnappedStunCollapse;
+        private Vector3 _fallKnockDirLocal = Vector3.back;
+        private AttackType _fallKnockAttack = AttackType.RightCross;
+        private bool _fallHitLeftSide;
+        private bool _fallKneeSlamEmitted;
+        private bool _fallBodySlamEmitted;
+        private FallenPoseSnapshot _fallenEndPose;
+        private bool _hasFallenEndPose;
         private KnockdownRecoveryStyle _recoveryStyle = KnockdownRecoveryStyle.LegThrust;
         private float _recoveryProgress01;
+        private float _displayRecoveryP;
         private float _recoveryStumbleDip;
         private float _knockdownSideRoll = 1f;
+
+        public KnockdownFallArchetype ActiveFallArchetype => _fallArchetype;
+        public string ActiveFallArchetypeName => _fallArchetype.ToString();
+        public float ActiveLimbShudderIntensity => Mathf.Max(_shudderHeadAmp, Mathf.Max(_shudderTorsoAmp, Mathf.Max(_shudderLeftArmAmp, Mathf.Max(_shudderRightArmAmp, _shudderLegsAmp))));
 
         // Hangar Shadowbox Showcase Flex & Voice Studio Move Showcase state (never modifies _restPoses!)
         private const float HangarFlexTotalDuration = 2.85f;
@@ -836,11 +873,49 @@ namespace Steelbond.Combat
             }
         }
 
-        public void TriggerHitReaction(BodyPartId hitPart, float intensity01, float sideSign = 1f)
+        public void TriggerHitReaction(BodyPartId hitPart, float intensity01, float sideSign = 1f, Vector3? impactDirWorld = null)
         {
+            float inten = Mathf.Clamp01(intensity01);
             _flinchPart = hitPart;
-            _flinchStrength = Mathf.Clamp01(Mathf.Max(_flinchStrength, intensity01));
+            _flinchStrength = Mathf.Clamp01(Mathf.Max(_flinchStrength, inten));
             _flinchSideSign = sideSign >= 0f ? 1f : -1f;
+
+            if (impactDirWorld.HasValue && impactDirWorld.Value.sqrMagnitude > 1e-4f)
+            {
+                Vector3 localD = transform.InverseTransformDirection(impactDirWorld.Value);
+                localD.y = 0f;
+                _flinchDirLocal = localD.sqrMagnitude > 1e-4f ? localD.normalized : new Vector3(_flinchSideSign * 0.35f, 0f, -0.94f);
+            }
+            else
+            {
+                _flinchDirLocal = new Vector3(_flinchSideSign * 0.35f, 0f, -0.94f).normalized;
+            }
+
+            // Wave 19 High-Frequency Per-Limb Mechanical Shudder ("Rung Ban Bat")
+            switch (hitPart)
+            {
+                case BodyPartId.Head:
+                    _shudderHeadAmp = Mathf.Max(_shudderHeadAmp, inten);
+                    _shudderTorsoAmp = Mathf.Max(_shudderTorsoAmp, inten * 0.42f);
+                    break;
+                case BodyPartId.TorsoCore:
+                    _shudderTorsoAmp = Mathf.Max(_shudderTorsoAmp, inten);
+                    _shudderHeadAmp = Mathf.Max(_shudderHeadAmp, inten * 0.35f);
+                    break;
+                case BodyPartId.LeftArm:
+                    _shudderLeftArmAmp = Mathf.Max(_shudderLeftArmAmp, inten);
+                    _shudderTorsoAmp = Mathf.Max(_shudderTorsoAmp, inten * 0.32f);
+                    break;
+                case BodyPartId.RightArm:
+                    _shudderRightArmAmp = Mathf.Max(_shudderRightArmAmp, inten);
+                    _shudderTorsoAmp = Mathf.Max(_shudderTorsoAmp, inten * 0.32f);
+                    break;
+                case BodyPartId.Legs:
+                    _shudderLegsAmp = Mathf.Max(_shudderLegsAmp, inten);
+                    _shudderLegSideSign = _flinchSideSign;
+                    _shudderTorsoAmp = Mathf.Max(_shudderTorsoAmp, inten * 0.38f);
+                    break;
+            }
         }
 
         public void TriggerHeavyStagger(float intensity01, BodyPartId hitPart, float sideSign = 1f)
@@ -954,12 +1029,59 @@ namespace Steelbond.Combat
             _victoryServoCueFired = false;
         }
 
+        /// <summary>
+        /// Wave 19: Classifies exact directional Euphoria-inspired KO/knockdown fall archetype
+        /// from the deciding strike's target limb, impact vector, attack type, and struck side.
+        /// </summary>
+        public void SetKnockdownFallArchetype(
+            BodyPartId knockPart,
+            Vector3 knockDirWorld,
+            AttackType knockAttack,
+            bool hitLeftSide,
+            bool causedGuardCrush = false)
+        {
+            Vector3 localDir = knockDirWorld.sqrMagnitude > 1e-4f
+                ? transform.InverseTransformDirection(knockDirWorld)
+                : Vector3.back;
+            localDir.y = 0f;
+            _fallKnockDirLocal = localDir.sqrMagnitude > 1e-4f ? localDir.normalized : Vector3.back;
+            _fallKnockAttack = knockAttack;
+            _fallHitLeftSide = hitLeftSide;
+
+            if (knockAttack == AttackType.Uppercut || (knockAttack == AttackType.OverdriveHaymaker && knockPart == BodyPartId.Head))
+            {
+                _fallArchetype = KnockdownFallArchetype.UppercutLaunchCollapse;
+            }
+            else if (knockPart == BodyPartId.Legs || knockAttack == AttackType.LowLegKick)
+            {
+                _fallArchetype = KnockdownFallArchetype.LegBuckleSweepCollapse;
+            }
+            else if (knockPart == BodyPartId.TorsoCore || knockAttack == AttackType.BodyRip ||
+                     knockAttack == AttackType.FrontPushKick || knockAttack == AttackType.KneeStrike)
+            {
+                _fallArchetype = KnockdownFallArchetype.SolarPlexusFoldCrumple;
+            }
+            else if (causedGuardCrush || knockPart == BodyPartId.LeftArm || knockPart == BodyPartId.RightArm)
+            {
+                _fallArchetype = KnockdownFallArchetype.GuardCrushSideTumble;
+            }
+            else
+            {
+                _fallArchetype = KnockdownFallArchetype.HeadSnappedStunCollapse;
+            }
+        }
+
         public void TriggerKnockdown(KnockdownRecoveryStyle style, float fallSideSign = 1f)
         {
             _isKnockedDown = true;
             _knockdownFallProgress01 = 0f;
+            _fallElapsedSeconds = 0f;
+            _fallKneeSlamEmitted = false;
+            _fallBodySlamEmitted = false;
+            _hasFallenEndPose = false;
             _recoveryStyle = style;
             _recoveryProgress01 = 0f;
+            _displayRecoveryP = 0f;
             _recoveryStumbleDip = 0f;
             _knockdownSideRoll = fallSideSign >= 0f ? 1f : -1f;
             _attackPhase = AttackMotionPhase.None;
@@ -971,6 +1093,7 @@ namespace Steelbond.Combat
         {
             _recoveryStyle = style;
             _recoveryProgress01 = Mathf.Clamp01(progress01);
+            if (_recoveryProgress01 <= 0.001f) _displayRecoveryP = 0f;
         }
 
         public void TriggerRecoveryStumble()
@@ -982,8 +1105,11 @@ namespace Steelbond.Combat
         {
             _isKnockedDown = false;
             _knockdownFallProgress01 = 0f;
+            _fallElapsedSeconds = 0f;
             _recoveryProgress01 = 0f;
+            _displayRecoveryP = 0f;
             _recoveryStumbleDip = 0f;
+            _hasFallenEndPose = false;
             ClearContactClamp();
         }
 
@@ -991,11 +1117,21 @@ namespace Steelbond.Combat
         {
             _isKnockedDown = false;
             _knockdownFallProgress01 = 0f;
+            _fallElapsedSeconds = 0f;
+            _fallKneeSlamEmitted = false;
+            _fallBodySlamEmitted = false;
+            _hasFallenEndPose = false;
             _recoveryProgress01 = 0f;
+            _displayRecoveryP = 0f;
             _recoveryStumbleDip = 0f;
             _attackPhase = AttackMotionPhase.None;
             _attackPhaseProgress01 = 0f;
             _flinchStrength = 0f;
+            _shudderHeadAmp = 0f;
+            _shudderTorsoAmp = 0f;
+            _shudderLeftArmAmp = 0f;
+            _shudderRightArmAmp = 0f;
+            _shudderLegsAmp = 0f;
             _stumbleStrength = 0f;
             _guardState = GuardState.None;
             _localMoveVelocity = Vector3.zero;
@@ -1074,8 +1210,14 @@ namespace Steelbond.Combat
                 _shadowCrouch01 = Mathf.MoveTowards(_shadowCrouch01, 0f, dt * 4f);
             }
 
-            // Decay transient reactions
-            _flinchStrength = Mathf.Max(0f, _flinchStrength - dt * 3.4f);
+            // Decay transient reactions + Wave 19 exponential per-limb shudder decay (~0.35s metallic rattle)
+            _flinchStrength = Mathf.Max(0f, _flinchStrength - dt * 3.1f);
+            float shudderDecay = Mathf.Exp(-7.2f * dt);
+            _shudderHeadAmp = _shudderHeadAmp > 0.005f ? _shudderHeadAmp * shudderDecay : 0f;
+            _shudderTorsoAmp = _shudderTorsoAmp > 0.005f ? _shudderTorsoAmp * shudderDecay : 0f;
+            _shudderLeftArmAmp = _shudderLeftArmAmp > 0.005f ? _shudderLeftArmAmp * shudderDecay : 0f;
+            _shudderRightArmAmp = _shudderRightArmAmp > 0.005f ? _shudderRightArmAmp * shudderDecay : 0f;
+            _shudderLegsAmp = _shudderLegsAmp > 0.005f ? _shudderLegsAmp * shudderDecay : 0f;
             _stumbleStrength = Mathf.Max(0f, _stumbleStrength - dt * 2.1f);
             _recoveryStumbleDip = Mathf.Max(0f, _recoveryStumbleDip - dt * 3.0f);
             if (_deflectTimerLeft > 0f) _deflectTimerLeft = Mathf.Max(0f, _deflectTimerLeft - dt);
@@ -1127,7 +1269,16 @@ namespace Steelbond.Combat
 
             if (_isKnockedDown)
             {
-                _knockdownFallProgress01 = Mathf.Clamp01(_knockdownFallProgress01 + dt * 2.4f);
+                if (_recoveryProgress01 <= 0.005f)
+                {
+                    _fallElapsedSeconds += dt;
+                    _knockdownFallProgress01 = Mathf.Clamp01(_fallElapsedSeconds / 1.15f);
+                }
+                else
+                {
+                    // Smoothly bridge discrete rhythm taps (0.33 -> 0.67 -> 1.0) so all 4 biomechanical phases flow continuously!
+                    _displayRecoveryP = Mathf.MoveTowards(_displayRecoveryP, _recoveryProgress01, dt * 1.85f);
+                }
                 EvaluateKnockdownAndRecoveryPose(
                     ref targetPelvisPos, ref pelvisRot, ref spineRot, ref chestRot, ref headRot,
                     ref lShoulderFk, ref lUpperArmFk, ref lElbowFk,
@@ -1316,6 +1467,12 @@ namespace Steelbond.Combat
                 ApplyJointRotation(rigRefs.RightElbow, rElbowFk, tCore);
                 ApplyJointRotation(rigRefs.RightForearm, Vector3.zero, tCore);
                 ApplyJointRotation(rigRefs.RightFist, Vector3.zero, tCore);
+            }
+
+            // Wave 19: Keep ALL fallen & rising skeleton joints cleanly above steel ring deck (Y >= 0.035m)!
+            if (_isKnockedDown)
+            {
+                EnforceKnockdownJointFloorClearance(transform.position.y + 0.035f);
             }
 
             // Spin reactor turbine visually
@@ -1822,19 +1979,23 @@ namespace Steelbond.Combat
                 }
             }
 
-            if (_flinchStrength > 0.01f)
+            if (_flinchStrength > 0.01f || _shudderLeftArmAmp > 0.01f || _shudderRightArmAmp > 0.01f)
             {
                 float f = _flinchStrength * _flinchStrength;
-                // Wave 13 Arm / Guard knock-aside shock (35-42 deg struck-arm knock-aside!)
-                if (_flinchPart == BodyPartId.LeftArm)
+                // Wave 19 32Hz High-Frequency Arm Metallic Rattle + 35-44 deg Struck-Arm Jolt!
+                if (_shudderLeftArmAmp > 0.01f || (_flinchStrength > 0.01f && _flinchPart == BodyPartId.LeftArm))
                 {
-                    gLeftHand += new Vector3(-0.24f * f, -0.05f * f, -0.12f * f);
-                    gLeftPole += new Vector3(-0.18f * f, 0.06f * f, -0.10f * f);
+                    float a = Mathf.Max(_shudderLeftArmAmp, _flinchPart == BodyPartId.LeftArm ? f : 0f);
+                    float rattleL = Mathf.Sin(_animTime * 201.06f) * a; // 32 Hz metallic rattle!
+                    gLeftHand += new Vector3(-0.27f * a + rattleL * 0.045f, -0.06f * a + rattleL * 0.032f, -0.14f * a);
+                    gLeftPole += new Vector3(-0.21f * a - rattleL * 0.038f, 0.07f * a, -0.12f * a);
                 }
-                else if (_flinchPart == BodyPartId.RightArm)
+                if (_shudderRightArmAmp > 0.01f || (_flinchStrength > 0.01f && _flinchPart == BodyPartId.RightArm))
                 {
-                    gRightHand += new Vector3(0.24f * f, -0.05f * f, -0.12f * f);
-                    gRightPole += new Vector3(0.18f * f, 0.06f * f, -0.10f * f);
+                    float a = Mathf.Max(_shudderRightArmAmp, _flinchPart == BodyPartId.RightArm ? f : 0f);
+                    float rattleR = Mathf.Sin(_animTime * 201.06f) * a; // 32 Hz metallic rattle!
+                    gRightHand += new Vector3(0.27f * a + rattleR * 0.045f, -0.06f * a - rattleR * 0.032f, -0.14f * a);
+                    gRightPole += new Vector3(0.21f * a + rattleR * 0.038f, 0.07f * a, -0.12f * a);
                 }
             }
 
@@ -3081,40 +3242,76 @@ namespace Steelbond.Combat
             ref Vector3 pelvisPos, ref Vector3 spineRot, ref Vector3 chestRot, ref Vector3 headRot,
             ref Vector3 lHip, ref Vector3 rHip)
         {
-            if (_flinchStrength > 0.01f)
+            // Wave 19 Non-KO High-Frequency Limb Shudder ("Rung Ban Bat") + Directional Impact Snap:
+            // Head: 28 Hz + 38-52 deg snap strictly away from punch direction
+            // TorsoCore: 24 Hz + 24 deg crunch
+            // LeftArm/RightArm: 32 Hz metallic rattle + 35-44 deg shoulder/torso jolt
+            // Legs: 26 Hz hydraulic rattle + 26 deg struck-knee buckle
+            float f = _flinchStrength * _flinchStrength;
+
+            if (_shudderHeadAmp > 0.008f || (f > 0.008f && _flinchPart == BodyPartId.Head))
             {
-                float f = _flinchStrength * _flinchStrength;
-                float whiplashOsc = Mathf.Sin(_animTime * 138f) * 0.14f * _flinchStrength;
-                switch (_flinchPart)
+                float a = Mathf.Max(_shudderHeadAmp, _flinchPart == BodyPartId.Head ? f : 0f);
+                float osc28 = Mathf.Sin(_animTime * 175.93f) * _shudderHeadAmp; // 28 Hz damped harmonic
+                float backComp = Mathf.Clamp01(-_flinchDirLocal.z + 0.35f);
+                float sideComp = Mathf.Clamp(_flinchDirLocal.x, -1f, 1f);
+                float pitchBack = -(38f + 14f * backComp) * a + osc28 * 14f;
+                float yawAway = (sideComp * 48f + (Mathf.Abs(sideComp) < 0.15f ? _flinchSideSign * 22f : 0f)) * a + osc28 * 12f;
+                float rollAway = -sideComp * 28f * a + osc28 * 9f;
+                headRot += new Vector3(pitchBack, yawAway, rollAway);
+                chestRot += new Vector3(-14f * a, yawAway * 0.32f, -sideComp * 8f * a);
+                pelvisPos += new Vector3(sideComp * 0.05f * a, 0f, -0.10f * a);
+            }
+
+            if (_shudderTorsoAmp > 0.008f || (f > 0.008f && _flinchPart == BodyPartId.TorsoCore))
+            {
+                float a = Mathf.Max(_shudderTorsoAmp, _flinchPart == BodyPartId.TorsoCore ? f : 0f);
+                float osc24 = Mathf.Sin(_animTime * 150.80f) * _shudderTorsoAmp; // 24 Hz reactor/rib shudder
+                if (_flinchPart == BodyPartId.TorsoCore)
                 {
-                    case BodyPartId.Head:
-                        // Wave 13: 45-55 deg directional jaw/neck snap-back whiplash + damped oscillation!
-                        headRot += new Vector3((-48f - whiplashOsc * 18f) * f, (38f * _flinchSideSign + whiplashOsc * 14f) * f, -22f * f * _flinchSideSign);
-                        chestRot += new Vector3(-14f * f, 15f * f * _flinchSideSign, 0f);
-                        pelvisPos.z -= 0.09f * f;
-                        break;
-                    case BodyPartId.TorsoCore:
-                        // Wave 13: 24-28 deg solar-plexus abdominal fold crunch!
-                        spineRot += new Vector3(26f * f, 0f, 0f);
-                        chestRot += new Vector3(18f * f, 0f, 0f);
-                        pelvisPos += new Vector3(0f, -0.10f * f, -0.11f * f);
-                        break;
-                    case BodyPartId.LeftArm:
-                        // Wave 13: struck-arm knock-aside torque!
-                        spineRot += new Vector3(5f * f, -22f * f, -10f * f);
-                        chestRot += new Vector3(2f * f, -16f * f, -6f * f);
-                        break;
-                    case BodyPartId.RightArm:
-                        spineRot += new Vector3(5f * f, 22f * f, 10f * f);
-                        chestRot += new Vector3(2f * f, 16f * f, 6f * f);
-                        break;
-                    case BodyPartId.Legs:
-                        // Wave 13: 20-24 deg knee inward buckle + brief hip dip!
-                        pelvisPos.y -= 0.16f * f;
-                        spineRot += new Vector3(15f * f, 0f, 14f * f * _flinchSideSign);
-                        lHip += new Vector3(-16f * f, 0f, 10f * f);
-                        rHip += new Vector3(-16f * f, 0f, -10f * f);
-                        break;
+                    spineRot += new Vector3(24f * a + osc24 * 8.5f, osc24 * 6f, osc24 * 5f);
+                    chestRot += new Vector3(16f * a - osc24 * 6.5f, osc24 * 5f, 0f);
+                    pelvisPos += new Vector3(osc24 * 0.025f, -0.11f * a, -0.12f * a);
+                }
+                else
+                {
+                    spineRot += new Vector3(osc24 * 5.5f, osc24 * 4.5f, osc24 * 4f);
+                    chestRot += new Vector3(osc24 * 4.5f, 0f, 0f);
+                }
+            }
+
+            if (_shudderLeftArmAmp > 0.008f)
+            {
+                float a = _shudderLeftArmAmp;
+                float osc32 = Mathf.Sin(_animTime * 201.06f) * a; // 32 Hz metallic arm/shoulder rattle
+                spineRot += new Vector3(5f * a, -26f * a + osc32 * 9f, -12f * a + osc32 * 6f);
+                chestRot += new Vector3(2f * a, -18f * a - osc32 * 7f, -8f * a);
+            }
+
+            if (_shudderRightArmAmp > 0.008f)
+            {
+                float a = _shudderRightArmAmp;
+                float osc32 = Mathf.Sin(_animTime * 201.06f) * a; // 32 Hz metallic arm/shoulder rattle
+                spineRot += new Vector3(5f * a, 26f * a + osc32 * 9f, 12f * a + osc32 * 6f);
+                chestRot += new Vector3(2f * a, 18f * a - osc32 * 7f, 8f * a);
+            }
+
+            if (_shudderLegsAmp > 0.008f || (f > 0.008f && _flinchPart == BodyPartId.Legs))
+            {
+                float a = Mathf.Max(_shudderLegsAmp, _flinchPart == BodyPartId.Legs ? f : 0f);
+                float osc26 = Mathf.Sin(_animTime * 163.36f) * _shudderLegsAmp; // 26 Hz hydraulic leg rattle
+                bool hitLeftLeg = _shudderLegSideSign < 0f;
+                pelvisPos += new Vector3(osc26 * 0.03f, -0.18f * a, -0.05f * a);
+                spineRot += new Vector3(14f * a, 0f, 16f * a * _shudderLegSideSign + osc26 * 7f);
+                if (hitLeftLeg)
+                {
+                    lHip += new Vector3(-26f * a + osc26 * 9f, 0f, 18f * a);
+                    rHip += new Vector3(-10f * a, 0f, -6f * a);
+                }
+                else
+                {
+                    rHip += new Vector3(-26f * a + osc26 * 9f, 0f, -18f * a);
+                    lHip += new Vector3(-10f * a, 0f, 6f * a);
                 }
             }
 
@@ -3532,7 +3729,7 @@ namespace Steelbond.Combat
         }
 
         // ------------------------------------------------------------------
-        // Knockdown & 3-Stance Recovery Pose Evaluator
+        // Wave 19: 5-Archetype Euphoria Knockdown Physics & Seamless 4-Phase Biomechanical Get-Up
         // ------------------------------------------------------------------
 
         private void EvaluateKnockdownAndRecoveryPose(
@@ -3541,136 +3738,481 @@ namespace Steelbond.Combat
             ref Vector3 rShoulder, ref Vector3 rUpperArm, ref Vector3 rElbow,
             ref Vector3 lHip, ref Vector3 lKnee, ref Vector3 rHip, ref Vector3 rKnee)
         {
-            float fall = Mathf.SmoothStep(0f, 1f, _knockdownFallProgress01);
-            float bounce = _knockdownFallProgress01 > 0.7f
-                ? Mathf.Sin((_knockdownFallProgress01 - 0.7f) * Mathf.PI * 3.33f) * 0.06f * (1f - _knockdownFallProgress01)
-                : 0f;
-
             float pelvisHeight = rigRefs != null && rigRefs.Pelvis != null && _restPoses.TryGetValue(rigRefs.Pelvis, out var pRest)
                 ? pRest.LocalPosition.y
                 : 1.12f;
+            float fullDropY = -(pelvisHeight - 0.24f);
 
-            float fullDropY = -(pelvisHeight - 0.26f);
-            float stumbleOffset = _recoveryStumbleDip * 0.18f;
-
-            Vector3 fallenPos = new Vector3(0f, fullDropY + bounce, -0.45f);
-            Vector3 fallenPelvisRot = new Vector3(-84f, 0f, 14f * _knockdownSideRoll);
-            Vector3 fallenSpineRot = new Vector3(8f, 0f, 0f);
-            Vector3 fallenHeadRot = new Vector3(14f, 22f * _knockdownSideRoll, 0f);
-            Vector3 fallenLArm = new Vector3(-18f, 0f, -48f);
-            Vector3 fallenRArm = new Vector3(-22f, 0f, 52f);
-            Vector3 fallenLElbow = new Vector3(-20f, 0f, 0f);
-            Vector3 fallenRElbow = new Vector3(-24f, 0f, 0f);
-            Vector3 fallenLHip = new Vector3(-12f, 0f, -14f);
-            Vector3 fallenRHip = new Vector3(-18f, 0f, 16f);
-            Vector3 fallenLKnee = new Vector3(18f, 0f, 0f);
-            Vector3 fallenRKnee = new Vector3(28f, 0f, 0f);
-
-            if (_recoveryProgress01 <= 0.01f)
+            // Evaluate the exact multi-stage Euphoria fall pose at current elapsed time (or terminal resting pose once recovery starts)
+            if (_recoveryProgress01 <= 0.005f)
             {
-                pelvisPos = fallenPos * fall;
-                pelvisRot = fallenPelvisRot * fall;
-                spineRot = fallenSpineRot * fall;
-                headRot = fallenHeadRot * fall;
-                lUpperArm = fallenLArm * fall;
-                rUpperArm = fallenRArm * fall;
-                lElbow = fallenLElbow * fall;
-                rElbow = fallenRElbow * fall;
-                lHip = fallenLHip * fall;
-                rHip = fallenRHip * fall;
-                lKnee = fallenLKnee * fall;
-                rKnee = fallenRKnee * fall;
+                EvaluateEuphoriaFallAtTime(
+                    _fallElapsedSeconds, fullDropY,
+                    out pelvisPos, out pelvisRot, out spineRot, out chestRot, out headRot,
+                    out lUpperArm, out lElbow, out rUpperArm, out rElbow,
+                    out lHip, out lKnee, out rHip, out rKnee);
+
+                _fallenEndPose = new FallenPoseSnapshot
+                {
+                    PelvisPos = pelvisPos,
+                    PelvisRot = pelvisRot,
+                    SpineRot = spineRot,
+                    ChestRot = chestRot,
+                    HeadRot = headRot,
+                    LUpperArm = lUpperArm,
+                    LElbow = lElbow,
+                    RUpperArm = rUpperArm,
+                    RElbow = rElbow,
+                    LHip = lHip,
+                    LKnee = lKnee,
+                    RHip = rHip,
+                    RKnee = rKnee
+                };
+                _hasFallenEndPose = true;
                 return;
             }
 
-            float p = Mathf.Clamp01(_recoveryProgress01 - stumbleOffset * 0.6f);
-
-            switch (_recoveryStyle)
+            // Ensure we have the exact resting fallen pose of the active archetype (handles instant recovery tests too!)
+            if (!_hasFallenEndPose)
             {
-                case KnockdownRecoveryStyle.LegThrust:
-                    if (p < 0.5f)
-                    {
-                        float sub = p * 2f;
-                        pelvisPos = Vector3.Lerp(fallenPos, new Vector3(0f, fullDropY * 0.58f - stumbleOffset, -0.15f), sub);
-                        pelvisRot = Vector3.Lerp(fallenPelvisRot, new Vector3(18f, 10f, 0f), sub);
-                        spineRot = Vector3.Lerp(fallenSpineRot, new Vector3(24f, 0f, 0f), sub);
-                        lHip = Vector3.Lerp(fallenLHip, new Vector3(-86f, 0f, -8f), sub);
-                        lKnee = Vector3.Lerp(fallenLKnee, new Vector3(95f, 0f, 0f), sub);
-                        rHip = Vector3.Lerp(fallenRHip, new Vector3(-16f, 0f, 8f), sub);
-                        rKnee = Vector3.Lerp(fallenRKnee, new Vector3(105f, 0f, 0f), sub);
-                        lUpperArm = Vector3.Lerp(fallenLArm, new Vector3(-42f, 0f, -10f), sub);
-                        rUpperArm = Vector3.Lerp(fallenRArm, new Vector3(-35f, 0f, 12f), sub);
-                        lElbow = Vector3.Lerp(fallenLElbow, new Vector3(-45f, 0f, 0f), sub);
-                        rElbow = Vector3.Lerp(fallenRElbow, new Vector3(-60f, 0f, 0f), sub);
-                    }
-                    else
-                    {
-                        float sub = (p - 0.5f) * 2f;
-                        pelvisPos = Vector3.Lerp(new Vector3(0f, fullDropY * 0.58f - stumbleOffset, -0.15f), new Vector3(0f, -0.09f, 0f), sub);
-                        pelvisRot = Vector3.Lerp(new Vector3(18f, 10f, 0f), new Vector3(4f, 18f, 0f), sub);
-                        spineRot = Vector3.Lerp(new Vector3(24f, 0f, 0f), new Vector3(8f, 8f, 0f), sub);
-                        lHip = Vector3.Lerp(new Vector3(-86f, 0f, -8f), new Vector3(-20f, 0f, -6f), sub);
-                        lKnee = Vector3.Lerp(new Vector3(95f, 0f, 0f), new Vector3(26f, 0f, 0f), sub);
-                        rHip = Vector3.Lerp(new Vector3(-16f, 0f, 8f), new Vector3(10f, 0f, 6f), sub);
-                        rKnee = Vector3.Lerp(new Vector3(105f, 0f, 0f), new Vector3(22f, 0f, 0f), sub);
-                        lUpperArm = Vector3.Lerp(new Vector3(-42f, 0f, -10f), new Vector3(-46f, 0f, 12f), sub);
-                        rUpperArm = Vector3.Lerp(new Vector3(-35f, 0f, 12f), new Vector3(-38f, 0f, -14f), sub);
-                        lElbow = Vector3.Lerp(new Vector3(-45f, 0f, 0f), new Vector3(-72f, 0f, 0f), sub);
-                        rElbow = Vector3.Lerp(new Vector3(-60f, 0f, 0f), new Vector3(-86f, 0f, 0f), sub);
-                    }
-                    break;
-
-                case KnockdownRecoveryStyle.HandPushUp:
-                    if (p < 0.55f)
-                    {
-                        float sub = p / 0.55f;
-                        pelvisPos = Vector3.Lerp(fallenPos, new Vector3(0f, fullDropY * 0.62f - stumbleOffset, 0.12f), sub);
-                        pelvisRot = Vector3.Lerp(fallenPelvisRot, new Vector3(68f, 0f, 0f), sub);
-                        spineRot = Vector3.Lerp(fallenSpineRot, new Vector3(-22f, 0f, 0f), sub);
-                        headRot = Vector3.Lerp(fallenHeadRot, new Vector3(-30f, 0f, 0f), sub);
-                        lUpperArm = Vector3.Lerp(fallenLArm, new Vector3(-82f, 0f, -18f), sub);
-                        rUpperArm = Vector3.Lerp(fallenRArm, new Vector3(-82f, 0f, 18f), sub);
-                        lElbow = Vector3.Lerp(fallenLElbow, new Vector3(-22f, 0f, 0f), sub);
-                        rElbow = Vector3.Lerp(fallenRElbow, new Vector3(-22f, 0f, 0f), sub);
-                        lHip = Vector3.Lerp(fallenLHip, new Vector3(-45f, 0f, -10f), sub);
-                        rHip = Vector3.Lerp(fallenRHip, new Vector3(-45f, 0f, 10f), sub);
-                        lKnee = Vector3.Lerp(fallenLKnee, new Vector3(72f, 0f, 0f), sub);
-                        rKnee = Vector3.Lerp(fallenRKnee, new Vector3(72f, 0f, 0f), sub);
-                    }
-                    else
-                    {
-                        float sub = (p - 0.55f) / 0.45f;
-                        pelvisPos = Vector3.Lerp(new Vector3(0f, fullDropY * 0.62f - stumbleOffset, 0.12f), new Vector3(0f, -0.10f, 0f), sub);
-                        pelvisRot = Vector3.Lerp(new Vector3(68f, 0f, 0f), new Vector3(6f, 16f, 0f), sub);
-                        spineRot = Vector3.Lerp(new Vector3(-22f, 0f, 0f), new Vector3(12f, 6f, 0f), sub);
-                        headRot = Vector3.Lerp(new Vector3(-30f, 0f, 0f), new Vector3(-6f, -16f, 0f), sub);
-                        lUpperArm = Vector3.Lerp(new Vector3(-82f, 0f, -18f), new Vector3(-42f, 0f, 10f), sub);
-                        rUpperArm = Vector3.Lerp(new Vector3(-82f, 0f, 18f), new Vector3(-36f, 0f, -12f), sub);
-                        lElbow = Vector3.Lerp(new Vector3(-22f, 0f, 0f), new Vector3(-70f, 0f, 0f), sub);
-                        rElbow = Vector3.Lerp(new Vector3(-22f, 0f, 0f), new Vector3(-82f, 0f, 0f), sub);
-                        lHip = Vector3.Lerp(new Vector3(-45f, 0f, -10f), new Vector3(-18f, 0f, -6f), sub);
-                        rHip = Vector3.Lerp(new Vector3(-45f, 0f, 10f), new Vector3(8f, 0f, 6f), sub);
-                        lKnee = Vector3.Lerp(new Vector3(72f, 0f, 0f), new Vector3(28f, 0f, 0f), sub);
-                        rKnee = Vector3.Lerp(new Vector3(72f, 0f, 0f), new Vector3(24f, 0f, 0f), sub);
-                    }
-                    break;
-
-                case KnockdownRecoveryStyle.RollAndStand:
-                    float rock = Mathf.Sin(p * Mathf.PI * 2.5f) * (1f - p) * 28f;
-                    pelvisPos = Vector3.Lerp(fallenPos, new Vector3(0f, -0.12f - stumbleOffset, 0f), Mathf.Pow(p, 1.35f));
-                    pelvisRot = Vector3.Lerp(fallenPelvisRot + new Vector3(rock, 0f, 35f * (1f - p) * _knockdownSideRoll), new Vector3(8f, 14f, 0f), p);
-                    spineRot = Vector3.Lerp(new Vector3(38f, 0f, 18f * _knockdownSideRoll), new Vector3(14f, 4f, 0f), p);
-                    chestRot = Vector3.Lerp(new Vector3(24f, 0f, 0f), new Vector3(6f, 0f, 0f), p);
-                    lHip = Vector3.Lerp(new Vector3(-78f, 0f, -12f), new Vector3(-20f, 0f, -6f), p);
-                    rHip = Vector3.Lerp(new Vector3(-74f, 0f, 12f), new Vector3(10f, 0f, 6f), p);
-                    lKnee = Vector3.Lerp(new Vector3(88f, 0f, 0f), new Vector3(30f, 0f, 0f), p);
-                    rKnee = Vector3.Lerp(new Vector3(84f, 0f, 0f), new Vector3(28f, 0f, 0f), p);
-                    lUpperArm = Vector3.Lerp(new Vector3(-24f, 0f, -35f), new Vector3(-34f, 0f, 6f), p);
-                    rUpperArm = Vector3.Lerp(new Vector3(-24f, 0f, 35f), new Vector3(-30f, 0f, -8f), p);
-                    lElbow = Vector3.Lerp(new Vector3(-40f, 0f, 0f), new Vector3(-56f, 0f, 0f), p);
-                    rElbow = Vector3.Lerp(new Vector3(-40f, 0f, 0f), new Vector3(-62f, 0f, 0f), p);
-                    break;
+                EvaluateEuphoriaFallAtTime(
+                    1.20f, fullDropY,
+                    out _fallenEndPose.PelvisPos, out _fallenEndPose.PelvisRot, out _fallenEndPose.SpineRot,
+                    out _fallenEndPose.ChestRot, out _fallenEndPose.HeadRot,
+                    out _fallenEndPose.LUpperArm, out _fallenEndPose.LElbow, out _fallenEndPose.RUpperArm, out _fallenEndPose.RElbow,
+                    out _fallenEndPose.LHip, out _fallenEndPose.LKnee, out _fallenEndPose.RHip, out _fallenEndPose.RKnee);
+                _hasFallenEndPose = true;
             }
+
+            // Seamless 4-Phase Biomechanical Boxer Get-Up (ZERO backward jerk, ZERO pop at p = 1.0!)
+            float stumbleOffset = _recoveryStumbleDip * 0.12f;
+            float p = Mathf.Clamp01(_displayRecoveryP - stumbleOffset * 0.45f);
+            float sideDir = _knockdownSideRoll >= 0f ? 1f : -1f;
+            float standMirror = southpawMirror;
+
+            // Adaptive roll bias so both supine (back-fall) and prone/side endings roll naturally onto hip -> one-knee tripod
+            bool isProneOrSideEnd = _fallArchetype == KnockdownFallArchetype.SolarPlexusFoldCrumple ||
+                                    _fallArchetype == KnockdownFallArchetype.LegBuckleSweepCollapse ||
+                                    _fallArchetype == KnockdownFallArchetype.GuardCrushSideTumble;
+            float stylePushBias = _recoveryStyle == KnockdownRecoveryStyle.HandPushUp ? 1.15f
+                : (_recoveryStyle == KnockdownRecoveryStyle.RollAndStand ? 0.85f : 1.0f);
+
+            // Keyframe A (end of Phase 1, p=0.24): Head lifted, rolled cleanly onto hip, BOTH hands planted firmly onto steel deck
+            Vector3 k1PelvisPos = new Vector3(sideDir * 0.06f, fullDropY * 0.84f - stumbleOffset, Mathf.Max(_fallenEndPose.PelvisPos.z, -0.22f));
+            Vector3 k1PelvisRot = isProneOrSideEnd
+                ? new Vector3(34f, 10f * sideDir, 22f * sideDir)
+                : new Vector3(-22f, 24f * sideDir, 44f * sideDir);
+            Vector3 k1SpineRot = new Vector3(26f, -8f * sideDir, -14f * sideDir);
+            Vector3 k1ChestRot = new Vector3(14f, 0f, 0f);
+            Vector3 k1HeadRot = new Vector3(-18f, -14f * sideDir, 0f);
+            Vector3 k1LArm = new Vector3(-68f * stylePushBias, 0f, -16f);
+            Vector3 k1RArm = new Vector3(-68f * stylePushBias, 0f, 16f);
+            Vector3 k1LElbow = new Vector3(-28f, 0f, 0f);
+            Vector3 k1RElbow = new Vector3(-28f, 0f, 0f);
+            Vector3 k1LHip = new Vector3(-54f, 0f, -10f);
+            Vector3 k1RHip = new Vector3(-34f, 0f, 12f);
+            Vector3 k1LKnee = new Vector3(72f, 0f, 0f);
+            Vector3 k1RKnee = new Vector3(84f, 0f, 0f);
+
+            // Keyframe B (end of Phase 2, p=0.54): One-knee tripod stance, lead foot planted flat, weight shifting FORWARD (never backward!)
+            Vector3 k2PelvisPos = new Vector3(0f, fullDropY * 0.50f - stumbleOffset, 0.04f);
+            Vector3 k2PelvisRot = new Vector3(22f, 12f * standMirror, 0f);
+            Vector3 k2SpineRot = new Vector3(24f, 4f * standMirror, 0f);
+            Vector3 k2ChestRot = new Vector3(10f, 2f * standMirror, 0f);
+            Vector3 k2HeadRot = new Vector3(-22f, -10f * standMirror, 0f);
+            Vector3 k2LArm = new Vector3(-56f, 0f, -10f);
+            Vector3 k2RArm = new Vector3(-48f, 0f, 14f);
+            Vector3 k2LElbow = new Vector3(-42f, 0f, 0f);
+            Vector3 k2RElbow = new Vector3(-52f, 0f, 0f);
+            Vector3 k2LHip = new Vector3(-86f, 0f, -8f);
+            Vector3 k2RHip = new Vector3(-14f, 0f, 8f);
+            Vector3 k2LKnee = new Vector3(92f, 0f, 0f);
+            Vector3 k2RKnee = new Vector3(102f, 0f, 0f);
+
+            // Keyframe C (end of Phase 3, p=0.84): Hydraulic legs drive heavy pelvis upright with subtle exertion sway
+            Vector3 k3PelvisPos = new Vector3(0f, -0.075f - stumbleOffset * 0.4f, 0.01f);
+            Vector3 k3PelvisRot = new Vector3(7f, 15f * standMirror, 0f);
+            Vector3 k3SpineRot = new Vector3(11f, 6f * standMirror, 0f);
+            Vector3 k3ChestRot = new Vector3(5f, 4f * standMirror, 0f);
+            Vector3 k3HeadRot = new Vector3(-6f, -12f * standMirror, 0f);
+            Vector3 k3LArm = new Vector3(-44f, 0f, 8f);
+            Vector3 k3RArm = new Vector3(-38f, 0f, -10f);
+            Vector3 k3LElbow = new Vector3(-64f, 0f, 0f);
+            Vector3 k3RElbow = new Vector3(-76f, 0f, 0f);
+            Vector3 k3LHip = new Vector3(-22f, 0f, -6f);
+            Vector3 k3RHip = new Vector3(8f, 0f, 6f);
+            Vector3 k3LKnee = new Vector3(28f, 0f, 0f);
+            Vector3 k3RKnee = new Vector3(24f, 0f, 0f);
+
+            // Keyframe D (end of Phase 4, p=1.00): Exact ready boxing guard matching EvaluateBoxingStanceCoreAndLegs (ZERO pop!)
+            Vector3 k4PelvisPos = new Vector3(0f, -0.045f, 0f);
+            Vector3 k4PelvisRot = new Vector3(4f, 16f * standMirror, 0f);
+            Vector3 k4SpineRot = new Vector3(8f, 6f * standMirror, 0f);
+            Vector3 k4ChestRot = new Vector3(4f, 4f * standMirror, 0f);
+            Vector3 k4HeadRot = new Vector3(-4f, -16f * standMirror, 0f);
+            Vector3 k4LArm = new Vector3(-48f, 0f, 12f);
+            Vector3 k4RArm = new Vector3(-42f, 0f, -14f);
+            Vector3 k4LElbow = new Vector3(-76f, 0f, 0f);
+            Vector3 k4RElbow = new Vector3(-88f, 0f, 0f);
+            Vector3 k4LHip = new Vector3(-18f, 0f, -6f);
+            Vector3 k4RHip = new Vector3(10f, 0f, 6f);
+            Vector3 k4LKnee = new Vector3(24f, 0f, 0f);
+            Vector3 k4RKnee = new Vector3(22f, 0f, 0f);
+
+            if (p < 0.24f)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, p / 0.24f);
+                pelvisPos = Vector3.Lerp(_fallenEndPose.PelvisPos, k1PelvisPos, u);
+                pelvisRot = Vector3.Lerp(_fallenEndPose.PelvisRot, k1PelvisRot, u);
+                spineRot = Vector3.Lerp(_fallenEndPose.SpineRot, k1SpineRot, u);
+                chestRot = Vector3.Lerp(_fallenEndPose.ChestRot, k1ChestRot, u);
+                headRot = Vector3.Lerp(_fallenEndPose.HeadRot, k1HeadRot, u);
+                lUpperArm = Vector3.Lerp(_fallenEndPose.LUpperArm, k1LArm, u);
+                rUpperArm = Vector3.Lerp(_fallenEndPose.RUpperArm, k1RArm, u);
+                lElbow = Vector3.Lerp(_fallenEndPose.LElbow, k1LElbow, u);
+                rElbow = Vector3.Lerp(_fallenEndPose.RElbow, k1RElbow, u);
+                lHip = Vector3.Lerp(_fallenEndPose.LHip, k1LHip, u);
+                rHip = Vector3.Lerp(_fallenEndPose.RHip, k1RHip, u);
+                lKnee = Vector3.Lerp(_fallenEndPose.LKnee, k1LKnee, u);
+                rKnee = Vector3.Lerp(_fallenEndPose.RKnee, k1RKnee, u);
+            }
+            else if (p < 0.54f)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, (p - 0.24f) / 0.30f);
+                pelvisPos = Vector3.Lerp(k1PelvisPos, k2PelvisPos, u);
+                pelvisRot = Vector3.Lerp(k1PelvisRot, k2PelvisRot, u);
+                spineRot = Vector3.Lerp(k1SpineRot, k2SpineRot, u);
+                chestRot = Vector3.Lerp(k1ChestRot, k2ChestRot, u);
+                headRot = Vector3.Lerp(k1HeadRot, k2HeadRot, u);
+                lUpperArm = Vector3.Lerp(k1LArm, k2LArm, u);
+                rUpperArm = Vector3.Lerp(k1RArm, k2RArm, u);
+                lElbow = Vector3.Lerp(k1LElbow, k2LElbow, u);
+                rElbow = Vector3.Lerp(k1RElbow, k2RElbow, u);
+                lHip = Vector3.Lerp(k1LHip, k2LHip, u);
+                rHip = Vector3.Lerp(k1RHip, k2RHip, u);
+                lKnee = Vector3.Lerp(k1LKnee, k2LKnee, u);
+                rKnee = Vector3.Lerp(k1RKnee, k2RKnee, u);
+            }
+            else if (p < 0.84f)
+            {
+                float u = Mathf.SmoothStep(0f, 1f, (p - 0.54f) / 0.30f);
+                float exertionSway = Mathf.Sin(u * Mathf.PI) * 5.2f * sideDir;
+                pelvisPos = Vector3.Lerp(k2PelvisPos, k3PelvisPos, u) + new Vector3(exertionSway * 0.008f, 0f, 0f);
+                pelvisRot = Vector3.Lerp(k2PelvisRot, k3PelvisRot, u) + new Vector3(0f, 0f, exertionSway * 0.65f);
+                spineRot = Vector3.Lerp(k2SpineRot, k3SpineRot, u) + new Vector3(0f, 0f, -exertionSway * 0.45f);
+                chestRot = Vector3.Lerp(k2ChestRot, k3ChestRot, u);
+                headRot = Vector3.Lerp(k2HeadRot, k3HeadRot, u);
+                lUpperArm = Vector3.Lerp(k2LArm, k3LArm, u);
+                rUpperArm = Vector3.Lerp(k2RArm, k3RArm, u);
+                lElbow = Vector3.Lerp(k2LElbow, k3LElbow, u);
+                rElbow = Vector3.Lerp(k2RElbow, k3RElbow, u);
+                lHip = Vector3.Lerp(k2LHip, k3LHip, u);
+                rHip = Vector3.Lerp(k2RHip, k3RHip, u);
+                lKnee = Vector3.Lerp(k2LKnee, k3LKnee, u);
+                rKnee = Vector3.Lerp(k2RKnee, k3RKnee, u);
+            }
+            else
+            {
+                float u = Mathf.SmoothStep(0f, 1f, (p - 0.84f) / 0.16f);
+                // Crisp +/-12 deg stun head-shake that damps cleanly to 0 at u=1.0 -> ZERO pop!
+                float headShake = Mathf.Sin(u * Mathf.PI * 3.0f) * (1f - u) * 12f;
+                pelvisPos = Vector3.Lerp(k3PelvisPos, k4PelvisPos, u);
+                pelvisRot = Vector3.Lerp(k3PelvisRot, k4PelvisRot, u);
+                spineRot = Vector3.Lerp(k3SpineRot, k4SpineRot, u);
+                chestRot = Vector3.Lerp(k3ChestRot, k4ChestRot, u);
+                headRot = Vector3.Lerp(k3HeadRot, k4HeadRot, u) + new Vector3(0f, headShake, headShake * 0.25f);
+                lUpperArm = Vector3.Lerp(k3LArm, k4LArm, u);
+                rUpperArm = Vector3.Lerp(k3RArm, k4RArm, u);
+                lElbow = Vector3.Lerp(k3LElbow, k4LElbow, u);
+                rElbow = Vector3.Lerp(k3RElbow, k4RElbow, u);
+                lHip = Vector3.Lerp(k3LHip, k4LHip, u);
+                rHip = Vector3.Lerp(k3RHip, k4RHip, u);
+                lKnee = Vector3.Lerp(k3LKnee, k4LKnee, u);
+                rKnee = Vector3.Lerp(k3RKnee, k4RKnee, u);
+            }
+        }
+
+        private void EvaluateEuphoriaFallAtTime(
+            float tSec,
+            float fullDropY,
+            out Vector3 pelvisPos, out Vector3 pelvisRot, out Vector3 spineRot, out Vector3 chestRot, out Vector3 headRot,
+            out Vector3 lUpperArm, out Vector3 lElbow, out Vector3 rUpperArm, out Vector3 rElbow,
+            out Vector3 lHip, out Vector3 lKnee, out Vector3 rHip, out Vector3 rKnee)
+        {
+            pelvisPos = Vector3.zero;
+            pelvisRot = Vector3.zero;
+            spineRot = Vector3.zero;
+            chestRot = Vector3.zero;
+            headRot = Vector3.zero;
+            lUpperArm = Vector3.zero;
+            lElbow = Vector3.zero;
+            rUpperArm = Vector3.zero;
+            rElbow = Vector3.zero;
+            lHip = Vector3.zero;
+            lKnee = Vector3.zero;
+            rHip = Vector3.zero;
+            rKnee = Vector3.zero;
+
+            float side = _fallHitLeftSide ? -1f : 1f;
+            float rollDir = _knockdownSideRoll >= 0f ? 1f : -1f;
+            Vector3 kDir = _fallKnockDirLocal.sqrMagnitude > 1e-4f ? _fallKnockDirLocal : Vector3.back;
+            bool isHookHead = _fallKnockAttack == AttackType.LeftHook || _fallKnockAttack == AttackType.RightHook || _fallKnockAttack == AttackType.RoundhouseKick;
+
+            switch (_fallArchetype)
+            {
+                case KnockdownFallArchetype.HeadSnappedStunCollapse:
+                {
+                    float sA = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(tSec / 0.24f));
+                    float sB = Mathf.Clamp01((tSec - 0.24f) / 0.41f);
+                    float gravB = sB * sB;
+                    float sC = Mathf.Clamp01((tSec - 0.65f) / 0.53f);
+                    float bounce = sC > 0f ? Mathf.Sin(sC * Mathf.PI * 2.2f) * 0.06f * (1f - sC) : 0f;
+
+                    // Stage A (0..0.24s): Head snaps 62 deg strictly along knockDir, chest arches, guard drops, stagger step
+                    Vector3 posA = new Vector3(kDir.x * 0.16f, -0.06f, kDir.z * 0.20f) * sA;
+                    Vector3 headSnapA = isHookHead
+                        ? new Vector3(-34f * sA, 64f * side * sA, -32f * side * sA)
+                        : new Vector3(-62f * sA, 18f * side * sA, -12f * side * sA);
+                    Vector3 chestArchA = new Vector3(-22f * sA, 18f * side * sA, -8f * side * sA);
+
+                    // Stage B (0.24..0.65s): Hydraulic knees buckle inward & ballistic gravity drop along knockDir
+                    Vector3 endPos = new Vector3(kDir.x * 0.36f, fullDropY + bounce, Mathf.Min(-0.46f, kDir.z * 0.56f));
+                    pelvisPos = Vector3.Lerp(posA, endPos, gravB);
+                    pelvisRot = Vector3.Lerp(new Vector3(-12f * sA, 10f * side * sA, 4f * side * sA), new Vector3(-84f, 12f * side, 16f * rollDir), gravB);
+                    spineRot = Vector3.Lerp(new Vector3(-14f * sA, 0f, 0f), new Vector3(8f, 6f * side, 0f), gravB);
+                    chestRot = Vector3.Lerp(chestArchA, new Vector3(6f, 8f * side, 0f), gravB);
+                    headRot = Vector3.Lerp(headSnapA, new Vector3(14f, 34f * rollDir, 18f * rollDir), Mathf.SmoothStep(0f, 1f, sC));
+
+                    lUpperArm = Vector3.Lerp(new Vector3(-14f * sA, 0f, -32f * sA), new Vector3(-22f, 0f, -58f), gravB);
+                    rUpperArm = Vector3.Lerp(new Vector3(-12f * sA, 0f, 28f * sA), new Vector3(-16f, 0f, 44f), gravB);
+                    lElbow = Vector3.Lerp(new Vector3(-38f * sA, 0f, 0f), new Vector3(-18f, 0f, 0f), gravB);
+                    rElbow = Vector3.Lerp(new Vector3(-34f * sA, 0f, 0f), new Vector3(-32f, 0f, 0f), gravB);
+
+                    float bucklePeak = Mathf.Sin(sB * Mathf.PI);
+                    lHip = Vector3.Lerp(new Vector3(-18f * sA, 0f, -6f), new Vector3(-12f, 0f, -16f), gravB) + new Vector3(-24f * bucklePeak, 0f, 14f * bucklePeak);
+                    rHip = Vector3.Lerp(new Vector3(-14f * sA, 0f, 6f), new Vector3(-22f, 0f, 18f), gravB) + new Vector3(-24f * bucklePeak, 0f, -14f * bucklePeak);
+                    lKnee = Vector3.Lerp(new Vector3(24f * sA, 0f, 0f), new Vector3(18f, 0f, 0f), gravB) + new Vector3(58f * bucklePeak, 0f, 0f);
+                    rKnee = Vector3.Lerp(new Vector3(22f * sA, 0f, 0f), new Vector3(34f, 0f, 0f), gravB) + new Vector3(54f * bucklePeak, 0f, 0f);
+
+                    if (tSec >= 0.65f && !_fallBodySlamEmitted)
+                    {
+                        EmitKnockdownFloorImpact(isKneeOnly: false, scale: 1.25f);
+                    }
+                    break;
+                }
+
+                case KnockdownFallArchetype.LegBuckleSweepCollapse:
+                {
+                    float sA = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(tSec / 0.28f));
+                    float sB = Mathf.Clamp01((tSec - 0.28f) / 0.57f);
+                    float gravB = sB * sB;
+                    float sC = Mathf.Clamp01((tSec - 0.85f) / 0.25f);
+                    float bounce = sC > 0f ? Mathf.Sin(sC * Mathf.PI * 2.0f) * 0.045f * (1f - sC) : 0f;
+
+                    // Stage A (0..0.28s): Exact struck leg collapses 95 deg inward/sideways, pelvis rolls 35 deg, arms windmill
+                    Vector3 posA = new Vector3(side * 0.14f, fullDropY * 0.42f, -0.06f) * sA;
+                    Vector3 endPos = new Vector3(side * 0.34f, fullDropY + bounce, -0.18f);
+                    pelvisPos = Vector3.Lerp(posA, endPos, gravB);
+                    pelvisRot = Vector3.Lerp(new Vector3(14f * sA, 16f * side * sA, 35f * side * sA), new Vector3(-26f, 28f * side, 78f * side), gravB);
+                    spineRot = Vector3.Lerp(new Vector3(18f * sA, -12f * side * sA, -18f * side * sA), new Vector3(14f, -10f * side, 12f * side), gravB);
+                    chestRot = Vector3.Lerp(new Vector3(10f * sA, 0f, -14f * side * sA), new Vector3(8f, 0f, 10f * side), gravB);
+                    headRot = Vector3.Lerp(new Vector3(16f * sA, -22f * side * sA, -16f * side * sA), new Vector3(12f, -26f * side, 22f * side), gravB);
+
+                    // Windmill arms -> splayed on side
+                    lUpperArm = Vector3.Lerp(new Vector3(-36f * sA, 0f, -72f * sA), new Vector3(-26f, 0f, -52f), gravB);
+                    rUpperArm = Vector3.Lerp(new Vector3(-24f * sA, 0f, 76f * sA), new Vector3(-38f, 0f, 48f), gravB);
+                    lElbow = Vector3.Lerp(new Vector3(-22f * sA, 0f, 0f), new Vector3(-34f, 0f, 0f), gravB);
+                    rElbow = Vector3.Lerp(new Vector3(-18f * sA, 0f, 0f), new Vector3(-42f, 0f, 0f), gravB);
+
+                    // Exact struck leg buckles 95 deg inward FIRST while opposite leg stumbles wide!
+                    if (_fallHitLeftSide)
+                    {
+                        lHip = Vector3.Lerp(new Vector3(-38f * sA, 0f, 26f * sA), new Vector3(-32f, 0f, 18f), gravB);
+                        lKnee = Vector3.Lerp(new Vector3(95f * sA, 0f, 0f), new Vector3(88f, 0f, 0f), gravB);
+                        rHip = Vector3.Lerp(new Vector3(-14f * sA, 0f, 22f * sA), new Vector3(-18f, 0f, 16f), gravB);
+                        rKnee = Vector3.Lerp(new Vector3(32f * sA, 0f, 0f), new Vector3(44f, 0f, 0f), gravB);
+                    }
+                    else
+                    {
+                        rHip = Vector3.Lerp(new Vector3(-38f * sA, 0f, -26f * sA), new Vector3(-32f, 0f, -18f), gravB);
+                        rKnee = Vector3.Lerp(new Vector3(95f * sA, 0f, 0f), new Vector3(88f, 0f, 0f), gravB);
+                        lHip = Vector3.Lerp(new Vector3(-14f * sA, 0f, -22f * sA), new Vector3(-18f, 0f, -16f), gravB);
+                        lKnee = Vector3.Lerp(new Vector3(32f * sA, 0f, 0f), new Vector3(44f, 0f, 0f), gravB);
+                    }
+
+                    if (tSec >= 0.34f && !_fallKneeSlamEmitted) EmitKnockdownFloorImpact(isKneeOnly: true, scale: 0.90f);
+                    if (tSec >= 0.82f && !_fallBodySlamEmitted) EmitKnockdownFloorImpact(isKneeOnly: false, scale: 1.15f);
+                    break;
+                }
+
+                case KnockdownFallArchetype.SolarPlexusFoldCrumple:
+                {
+                    float sA = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(tSec / 0.32f));
+                    float sKneel = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((tSec - 0.32f) / 0.20f));
+                    // 0.18s agonizing kneel pause (0.52..0.70s), then forward/side pitch onto steel deck (0.70..1.05s)
+                    float sPitch = Mathf.Clamp01((tSec - 0.66f) / 0.34f);
+                    float gravPitch = sPitch * sPitch;
+                    float sBounce = Mathf.Clamp01((tSec - 0.96f) / 0.20f);
+                    float bounce = sBounce > 0f ? Mathf.Sin(sBounce * Mathf.PI * 2.0f) * 0.04f * (1f - sBounce) : 0f;
+
+                    Vector3 posFold = new Vector3(0f, -0.18f, -0.06f) * sA;
+                    Vector3 posKneel = new Vector3(0f, fullDropY * 0.56f, 0.08f);
+                    Vector3 posDeck = new Vector3(rollDir * 0.22f, fullDropY + bounce, 0.32f);
+
+                    Vector3 p1 = Vector3.Lerp(posFold, posKneel, sKneel);
+                    pelvisPos = Vector3.Lerp(p1, posDeck, gravPitch);
+
+                    Vector3 rotKneel = new Vector3(24f, 0f, 6f * rollDir);
+                    Vector3 rotDeck = new Vector3(68f, 18f * rollDir, 44f * rollDir);
+                    pelvisRot = Vector3.Lerp(Vector3.Lerp(new Vector3(12f * sA, 0f, 0f), rotKneel, sKneel), rotDeck, gravPitch);
+
+                    // Stage A: Spine + Chest fold sharply forward 58 deg, arms clutch over reactor core!
+                    spineRot = Vector3.Lerp(new Vector3(36f * sA, 0f, 0f), new Vector3(22f, 0f, 12f * rollDir), gravPitch);
+                    chestRot = Vector3.Lerp(new Vector3(22f * sA, 0f, 0f), new Vector3(12f, 0f, 8f * rollDir), gravPitch);
+                    headRot = Vector3.Lerp(new Vector3(28f * sA, 0f, 0f), new Vector3(16f, 32f * rollDir, 14f * rollDir), gravPitch);
+
+                    // Arms clutch core tightly during fold & kneel, then splay asymmetrically on deck
+                    lUpperArm = Vector3.Lerp(new Vector3(-52f * sA, 0f, 28f * sA), new Vector3(-36f, 0f, -38f), gravPitch);
+                    rUpperArm = Vector3.Lerp(new Vector3(-52f * sA, 0f, -28f * sA), new Vector3(-48f, 0f, 24f), gravPitch);
+                    lElbow = Vector3.Lerp(new Vector3(-98f * sA, 0f, 0f), new Vector3(-46f, 0f, 0f), gravPitch);
+                    rElbow = Vector3.Lerp(new Vector3(-98f * sA, 0f, 0f), new Vector3(-74f, 0f, 0f), gravPitch);
+
+                    // Drop onto BOTH knees first!
+                    lHip = Vector3.Lerp(new Vector3(-24f * sA, 0f, -8f), new Vector3(-52f, 0f, -12f), sKneel);
+                    rHip = Vector3.Lerp(new Vector3(-24f * sA, 0f, 8f), new Vector3(-52f, 0f, 12f), sKneel);
+                    lKnee = Vector3.Lerp(new Vector3(36f * sA, 0f, 0f), new Vector3(106f, 0f, 0f), sKneel);
+                    rKnee = Vector3.Lerp(new Vector3(36f * sA, 0f, 0f), new Vector3(106f, 0f, 0f), sKneel);
+
+                    if (tSec >= 0.48f && !_fallKneeSlamEmitted) EmitKnockdownFloorImpact(isKneeOnly: true, scale: 0.95f);
+                    if (tSec >= 0.96f && !_fallBodySlamEmitted) EmitKnockdownFloorImpact(isKneeOnly: false, scale: 1.20f);
+                    break;
+                }
+
+                case KnockdownFallArchetype.UppercutLaunchCollapse:
+                {
+                    float sA = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(tSec / 0.24f));
+                    float sB = Mathf.Clamp01((tSec - 0.24f) / 0.44f);
+                    float gravB = sB * sB;
+                    float sC = Mathf.Clamp01((tSec - 0.68f) / 0.47f);
+                    float bounce = sC > 0f ? Mathf.Sin(sC * Mathf.PI * 2.4f) * 0.068f * (1f - sC) : 0f;
+
+                    // Stage A (0..0.24s): Violent -65 deg skyward chin launch + +0.08m toe-lift!
+                    Vector3 posLaunch = new Vector3(0f, 0.08f * Mathf.Sin(sA * Mathf.PI * 0.75f), -0.16f * sA);
+                    Vector3 posFlat = new Vector3(0f, fullDropY + bounce, -0.62f);
+                    pelvisPos = Vector3.Lerp(posLaunch, posFlat, gravB);
+                    pelvisRot = Vector3.Lerp(new Vector3(-24f * sA, 0f, 0f), new Vector3(-86f, 0f, 8f * rollDir), gravB);
+                    spineRot = Vector3.Lerp(new Vector3(-24f * sA, 0f, 0f), new Vector3(4f, 0f, 0f), gravB);
+                    chestRot = Vector3.Lerp(new Vector3(-28f * sA, 0f, 0f), new Vector3(4f, 0f, 0f), gravB);
+                    headRot = Vector3.Lerp(new Vector3(-65f * sA, 0f, 0f), new Vector3(12f, 22f * rollDir, 0f), Mathf.SmoothStep(0f, 1f, sC));
+
+                    lUpperArm = Vector3.Lerp(new Vector3(-54f * sA, 0f, -68f * sA), new Vector3(-16f, 0f, -62f), gravB);
+                    rUpperArm = Vector3.Lerp(new Vector3(-54f * sA, 0f, 68f * sA), new Vector3(-18f, 0f, 62f), gravB);
+                    lElbow = Vector3.Lerp(new Vector3(-18f * sA, 0f, 0f), new Vector3(-14f, 0f, 0f), gravB);
+                    rElbow = Vector3.Lerp(new Vector3(-18f * sA, 0f, 0f), new Vector3(-16f, 0f, 0f), gravB);
+
+                    lHip = Vector3.Lerp(new Vector3(10f * sA, 0f, -10f), new Vector3(-10f, 0f, -16f), gravB);
+                    rHip = Vector3.Lerp(new Vector3(10f * sA, 0f, 10f), new Vector3(-14f, 0f, 16f), gravB);
+                    lKnee = Vector3.Lerp(new Vector3(12f * sA, 0f, 0f), new Vector3(16f, 0f, 0f), gravB);
+                    rKnee = Vector3.Lerp(new Vector3(12f * sA, 0f, 0f), new Vector3(22f, 0f, 0f), gravB);
+
+                    if (tSec >= 0.68f && !_fallBodySlamEmitted) EmitKnockdownFloorImpact(isKneeOnly: false, scale: 1.40f);
+                    break;
+                }
+
+                case KnockdownFallArchetype.GuardCrushSideTumble:
+                default:
+                {
+                    float sA = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(tSec / 0.32f));
+                    float sB = Mathf.Clamp01((tSec - 0.32f) / 0.50f);
+                    float gravB = sB * sB;
+                    float sC = Mathf.Clamp01((tSec - 0.82f) / 0.25f);
+                    float bounce = sC > 0f ? Mathf.Sin(sC * Mathf.PI * 2.0f) * 0.052f * (1f - sC) : 0f;
+
+                    // Stage A (0..0.32s): Spins 62 deg around spine along hook torque with guard blown wide open
+                    Vector3 posSpin = new Vector3(side * 0.18f, -0.14f, -0.14f) * sA;
+                    Vector3 posTumble = new Vector3(side * 0.42f, fullDropY + bounce, -0.34f);
+                    pelvisPos = Vector3.Lerp(posSpin, posTumble, gravB);
+                    pelvisRot = Vector3.Lerp(new Vector3(-10f * sA, 62f * side * sA, 24f * side * sA), new Vector3(-42f, 66f * side, 76f * side), gravB);
+                    spineRot = Vector3.Lerp(new Vector3(8f * sA, 22f * side * sA, 16f * side * sA), new Vector3(14f, 16f * side, 12f * side), gravB);
+                    chestRot = Vector3.Lerp(new Vector3(6f * sA, 18f * side * sA, 10f * side * sA), new Vector3(8f, 12f * side, 0f), gravB);
+                    headRot = Vector3.Lerp(new Vector3(-14f * sA, -28f * side * sA, 18f * side * sA), new Vector3(14f, -20f * side, 24f * side), gravB);
+
+                    lUpperArm = Vector3.Lerp(new Vector3(-28f * sA, 0f, -76f * sA), new Vector3(-22f, 0f, -58f), gravB);
+                    rUpperArm = Vector3.Lerp(new Vector3(-28f * sA, 0f, 76f * sA), new Vector3(-34f, 0f, 54f), gravB);
+                    lElbow = Vector3.Lerp(new Vector3(-26f * sA, 0f, 0f), new Vector3(-32f, 0f, 0f), gravB);
+                    rElbow = Vector3.Lerp(new Vector3(-26f * sA, 0f, 0f), new Vector3(-48f, 0f, 0f), gravB);
+
+                    lHip = Vector3.Lerp(new Vector3(-22f * sA, 0f, -12f), new Vector3(-28f, 0f, -18f), gravB);
+                    rHip = Vector3.Lerp(new Vector3(-18f * sA, 0f, 14f), new Vector3(-16f, 0f, 22f), gravB);
+                    lKnee = Vector3.Lerp(new Vector3(44f * sA, 0f, 0f), new Vector3(52f, 0f, 0f), gravB);
+                    rKnee = Vector3.Lerp(new Vector3(38f * sA, 0f, 0f), new Vector3(36f, 0f, 0f), gravB);
+
+                    if (tSec >= 0.80f && !_fallBodySlamEmitted) EmitKnockdownFloorImpact(isKneeOnly: false, scale: 1.25f);
+                    break;
+                }
+            }
+        }
+
+        private void EmitKnockdownFloorImpact(bool isKneeOnly, float scale)
+        {
+            if (isKneeOnly) _fallKneeSlamEmitted = true;
+            else _fallBodySlamEmitted = true;
+
+            Vector3 impactPos = rigRefs != null && rigRefs.Pelvis != null ? rigRefs.Pelvis.position : transform.position;
+            impactPos.y = 0.005f;
+
+            FighterController.RequestFloorBattleMark(impactPos, -transform.forward, isOilLeak: !isKneeOnly && scale > 1.2f, scale);
+            int fIdx = rigRefs != null ? rigRefs.FighterIndex : 0;
+            CombatEvents.RaiseFootstepPlanted(fIdx, impactPos, isKneeOnly ? 0.95f : 1.35f);
+            ServiceHub.CombatVfx?.SpawnHitSparks(new AttackHitInfo
+            {
+                DefenderIndex = fIdx,
+                TargetPart = isKneeOnly ? BodyPartId.Legs : BodyPartId.TorsoCore,
+                HitPoint = impactPos + Vector3.up * 0.04f,
+                HitNormal = Vector3.up,
+                FinalDamage = isKneeOnly ? 10f : 22f,
+                WasCritical = !isKneeOnly,
+                Timestamp = Time.time
+            });
+            ServiceHub.CameraDirector?.TriggerCameraShake(isKneeOnly ? 0.14f : 0.28f, isKneeOnly ? 0.12f : 0.22f);
+        }
+
+        /// <summary>
+        /// Wave 19: Ensures ZERO skeleton joints ever clip below the steel ring floor (Y >= minWorldY)
+        /// during any of the 5 Euphoria fall archetypes or 4 biomechanical get-up phases (0-GC).
+        /// </summary>
+        private void EnforceKnockdownJointFloorClearance(float minWorldY)
+        {
+            if (rigRefs == null || rigRefs.Pelvis == null) return;
+
+            float lowestY = float.MaxValue;
+            CheckJointMinY(rigRefs.Pelvis, ref lowestY, 0.14f);
+            CheckJointMinY(rigRefs.Spine, ref lowestY, 0.14f);
+            CheckJointMinY(rigRefs.ChestCore, ref lowestY, 0.16f);
+            CheckJointMinY(rigRefs.Head, ref lowestY, 0.13f);
+            CheckJointMinY(rigRefs.LeftShoulder, ref lowestY, 0.12f);
+            CheckJointMinY(rigRefs.RightShoulder, ref lowestY, 0.12f);
+            CheckJointMinY(rigRefs.LeftElbow, ref lowestY, 0.09f);
+            CheckJointMinY(rigRefs.RightElbow, ref lowestY, 0.09f);
+            CheckJointMinY(rigRefs.LeftFist, ref lowestY, 0.10f);
+            CheckJointMinY(rigRefs.RightFist, ref lowestY, 0.10f);
+            CheckJointMinY(rigRefs.LeftKnee, ref lowestY, 0.11f);
+            CheckJointMinY(rigRefs.RightKnee, ref lowestY, 0.11f);
+            CheckJointMinY(rigRefs.LeftFoot, ref lowestY, 0.13f);
+            CheckJointMinY(rigRefs.RightFoot, ref lowestY, 0.13f);
+
+            if (lowestY < minWorldY)
+            {
+                float lift = minWorldY - lowestY;
+                rigRefs.Pelvis.position += Vector3.up * lift;
+            }
+        }
+
+        private static void CheckJointMinY(Transform t, ref float lowestY, float radiusOffset = 0.09f)
+        {
+            if (t == null) return;
+            float y = t.position.y - radiusOffset;
+            if (y < lowestY) lowestY = y;
         }
 
         // ------------------------------------------------------------------

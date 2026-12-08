@@ -106,11 +106,14 @@ namespace Steelbond.Cameras
         private Vector3 _directionalKickOffset;
         private float _directionalKickRoll;
 
-        // Replay & Wave 16 Post-KO / Decisive-Blow camera overrides
+        // Replay & Wave 16/19 Post-KO / Decisive-Blow unscaled camera overrides
         private bool _replayOverrideActive;
         private Vector3 _replayFocusPoint;
+        private Vector3 _smoothedReplayFocus;
         private float _replayProgress01;
+        private float _smoothedReplayProgress01;
         private float _replayStartYawDeg;
+        private float _replayGlideElapsedUnscaled;
         private bool _decisiveReplayCameraActive;
         private Transform _decisiveAttacker;
         private Transform _decisiveVictim;
@@ -389,6 +392,9 @@ namespace Steelbond.Cameras
                 _replayStartYawDeg = camOffset.sqrMagnitude > 0.01f
                     ? Mathf.Atan2(camOffset.x, camOffset.z) * Mathf.Rad2Deg
                     : 35f;
+                _smoothedReplayFocus = focusPoint;
+                _smoothedReplayProgress01 = Mathf.Clamp01(progress01);
+                _replayGlideElapsedUnscaled = 0f;
             }
 
             _replayOverrideActive = active;
@@ -447,7 +453,10 @@ namespace Steelbond.Cameras
             _decisiveVictim = victim;
             _replayOverrideActive = true;
             _replayFocusPoint = hitWorldPos;
+            _smoothedReplayFocus = hitWorldPos;
             _replayProgress01 = 0f;
+            _smoothedReplayProgress01 = 0f;
+            _replayGlideElapsedUnscaled = 0f;
 
             Vector3 fightAxis = (attacker != null && victim != null)
                 ? (victim.position - attacker.position)
@@ -596,8 +605,8 @@ namespace Steelbond.Cameras
 
             if (_replayOverrideActive)
             {
-                ComputeReplayPose(out desiredPos, out desiredRot, out desiredFov);
-                smoothRate = 14f;
+                ComputeReplayPose(dt, out desiredPos, out desiredRot, out desiredFov);
+                smoothRate = 11.5f;
             }
             else if (_postKoFallHoldActive)
             {
@@ -906,44 +915,51 @@ namespace Steelbond.Cameras
             fov = Mathf.Lerp(38f, 42f, Mathf.Clamp01(_postKoHoldElapsed / 3.0f));
         }
 
-        private void ComputeReplayPose(out Vector3 pos, out Quaternion rot, out float fov)
+        private void ComputeReplayPose(float unscaledDt, out Vector3 pos, out Quaternion rot, out float fov)
         {
+            // Wave 19: strictly Time.unscaledDeltaTime critically-damped glide for silky zero-stutter 0.16x slow-mo orbits
+            _replayGlideElapsedUnscaled += unscaledDt;
+            float trackAlpha = 1f - Mathf.Exp(-10.5f * unscaledDt);
+            _smoothedReplayProgress01 = Mathf.Lerp(_smoothedReplayProgress01, _replayProgress01, trackAlpha);
+            _smoothedReplayFocus = Vector3.Lerp(_smoothedReplayFocus, _replayFocusPoint, 1f - Mathf.Exp(-8.5f * unscaledDt));
+
             if (_decisiveReplayCameraActive)
             {
-                // Wave 16 Decisive-Blow tight orbit (dist 2.35-2.95m, FOV 34-40 deg) locked onto hitWorldPos
-                float smoothT = Mathf.SmoothStep(0f, 1f, _replayProgress01);
-                float sweepYaw = _replayStartYawDeg + Mathf.Lerp(-24f, 68f, smoothT);
+                // Tight dramatic slow-orbit (dist 2.35-2.95m, FOV 34-40 deg) with gentle continuous unscaled crane sweep
+                float smoothT = Mathf.SmoothStep(0f, 1f, _smoothedReplayProgress01);
+                float sweepYaw = _replayStartYawDeg + Mathf.Lerp(-24f, 64f, smoothT) + _replayGlideElapsedUnscaled * 4.5f;
                 float pitch = Mathf.Lerp(4f, 11f, smoothT);
                 float dist = Mathf.Lerp(2.35f, 2.95f, smoothT);
 
                 Quaternion arc = Quaternion.Euler(-pitch, sweepYaw, 0f);
-                Vector3 target = _replayFocusPoint;
+                Vector3 target = _smoothedReplayFocus;
                 target.y = Mathf.Clamp(target.y, 0.85f, 2.25f);
 
                 pos = target + arc * (Vector3.forward * dist);
                 pos = ClampInsideRingCableEnvelope(target, pos, 3.84f);
                 pos.y = Mathf.Max(0.78f, pos.y);
-                float dutchRoll = Mathf.Sin(_replayProgress01 * Mathf.PI) * 3.8f;
+                float dutchRoll = Mathf.Sin(_smoothedReplayProgress01 * Mathf.PI) * 3.8f;
                 rot = Quaternion.LookRotation((target - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, dutchRoll);
                 fov = Mathf.Lerp(34f, 40f, smoothT);
                 return;
             }
 
             // Dramatic low-angle sweeping slow-mo hero arc around the knockdown impact for 2.32-2.56m boxers
-            float kdSweepYaw = _replayStartYawDeg + Mathf.Lerp(-32f, 82f, Mathf.SmoothStep(0f, 1f, _replayProgress01));
-            float kdPitch = Mathf.Lerp(2f, 12f, _replayProgress01);
-            float kdDist = Mathf.Lerp(2.75f, 3.45f, _replayProgress01);
+            float kdSmoothT = Mathf.SmoothStep(0f, 1f, _smoothedReplayProgress01);
+            float kdSweepYaw = _replayStartYawDeg + Mathf.Lerp(-32f, 76f, kdSmoothT) + _replayGlideElapsedUnscaled * 4.0f;
+            float kdPitch = Mathf.Lerp(2f, 12f, kdSmoothT);
+            float kdDist = Mathf.Lerp(2.75f, 3.45f, kdSmoothT);
 
             Quaternion kdArc = Quaternion.Euler(-kdPitch, kdSweepYaw, 0f);
-            Vector3 kdTarget = _replayFocusPoint;
+            Vector3 kdTarget = _smoothedReplayFocus;
             kdTarget.y = Mathf.Clamp(kdTarget.y, 0.80f, 2.25f);
 
             pos = kdTarget + kdArc * (Vector3.forward * kdDist);
             pos = ClampInsideRingCableEnvelope(kdTarget, pos, 3.84f);
             pos.y = Mathf.Max(0.75f, pos.y);
-            float kdDutch = Mathf.Sin(_replayProgress01 * Mathf.PI) * 4.5f;
+            float kdDutch = Mathf.Sin(_smoothedReplayProgress01 * Mathf.PI) * 4.5f;
             rot = Quaternion.LookRotation((kdTarget - pos).normalized, Vector3.up) * Quaternion.Euler(0f, 0f, kdDutch);
-            fov = Mathf.Lerp(36f, 42f, _replayProgress01);
+            fov = Mathf.Lerp(36f, 42f, kdSmoothT);
         }
 
         private void PollHotkeys()

@@ -88,6 +88,11 @@ namespace Steelbond.Combat
         public static event Action<FighterController, Vector3, Vector3> OnPerfectParry;
         public static event Action<Vector3, Vector3, bool, float> OnFloorBattleMarkRequested;
 
+        public static void RequestFloorBattleMark(Vector3 worldPos, Vector3 dir, bool isOilLeak, float scale)
+        {
+            OnFloorBattleMarkRequested?.Invoke(worldPos, dir, isOilLeak, scale);
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ClearStaticRegistry()
         {
@@ -261,6 +266,7 @@ namespace Steelbond.Combat
         public ArenaHazardMode CurrentHazard => currentHazard;
         public AttackHitInfo LastHitInfo => _lastHitInfo;
         public float LastContactSurfaceDistanceMeters => _lastContactSurfaceDistanceMeters;
+        public float LastHitVisualSurfaceGapMeters { get; private set; }
         public float LastImpactSpeedMps => _lastImpactSpeedMps;
         public int WhiffCount => _whiffCount;
         public int CounterBreakerCount => _counterBreakerCount;
@@ -1957,10 +1963,25 @@ namespace Steelbond.Combat
                 }
             }
 
-            if (foundHit && bestCollider != null)
+            if (foundHit && bestCollider != null && oppForPriority != null)
             {
-                float contactSpeedMps = Mathf.Max(instantSpeedMps, _peakStrikeSpeedMps);
-                ResolvePhysicalSweepContact(bestCollider, bestHitbox, bestGuardStrikeVol, bestContactPoint, bestContactNormal, radius, contactSpeedMps);
+                // Wave 19 Millimeter-Exact Visual-to-Hitbox Gate:
+                // Reject oversized SphereCast / OverlapSphere hits if the actual rendered outer-armor OBBs
+                // are still > 8mm apart in empty air! Wait for true flush visual contact (<= 8mm).
+                float visualGap = RobotSolidCollisionSolver.ComputeAttackLimbVisualSurfaceGap(
+                    this, _currentSpec.AttackingArm, _currentSpec.Type, oppForPriority,
+                    out _, out _, out Vector3 exactVisualSurfacePt, out Vector3 exactVisualNormal);
+
+                if (visualGap <= 0.008f)
+                {
+                    float contactSpeedMps = Mathf.Max(instantSpeedMps, _peakStrikeSpeedMps);
+                    ResolvePhysicalSweepContact(
+                        bestCollider, bestHitbox, bestGuardStrikeVol,
+                        exactVisualSurfacePt, exactVisualNormal,
+                        radius, contactSpeedMps,
+                        isOuterArmorHullContact: true,
+                        visualSurfaceGapMeters: visualGap);
+                }
             }
 
             _prevStrikeWorldCenter = currCenter;
@@ -2104,7 +2125,11 @@ namespace Steelbond.Combat
                 : null;
 
             float contactSpeedMps = Mathf.Max(_peakStrikeSpeedMps, _currentSpec.IsHeavy ? 10.2f : 8.6f);
-            ResolvePhysicalSweepContact(matchedCol, matchedHitbox, guardVol, contactPoint, contactNormal, strikerRadius, contactSpeedMps, isOuterArmorHullContact: true);
+            ResolvePhysicalSweepContact(
+                matchedCol, matchedHitbox, guardVol, contactPoint, contactNormal,
+                strikerRadius, contactSpeedMps,
+                isOuterArmorHullContact: true,
+                visualSurfaceGapMeters: RobotSolidBodyHull.ArmorSkinPadding);
         }
 
         private void ResolvePhysicalSweepContact(
@@ -2115,7 +2140,8 @@ namespace Steelbond.Combat
             Vector3 contactNormal,
             float strikerRadius,
             float impactSpeedMps,
-            bool isOuterArmorHullContact = false)
+            bool isOuterArmorHullContact = false,
+            float visualSurfaceGapMeters = 0f)
         {
             FighterController defender = ResolveOpponent();
             if (defender == null || defender.IsKnockedDown || defender._wakeupInvulnTimer > 0f) return;
@@ -2132,6 +2158,7 @@ namespace Steelbond.Combat
 
             _hitResolvedThisSwing = true;
             _hasPrevStrikeWorldCenter = false;
+            LastHitVisualSurfaceGapMeters = Mathf.Max(0f, visualSurfaceGapMeters);
 
             // Verify exact surface distance (for outer-armor hull contact, preserve exact outermost clearcoat surface!)
             if (!isOuterArmorHullContact && hitCollider != null)
@@ -2454,16 +2481,18 @@ namespace Steelbond.Combat
                 ApplyKnockbackVelocity(flatNormal * Mathf.Lerp(0.45f, 0.85f, heavy01));
             }
 
-            // Defender directional hit-flinch, Counter-Breaker interrupt, Guard Crush shatter & physics knockback slide!
+            // Defender directional hit-flinch + Wave 19 high-frequency limb shudder & weighty 0.24-0.52m power-hit pushback!
             float flinchIntensity = isSmothered ? 0.18f
                 : (isFlashChinBomb ? 1.0f
-                : (wasBlocked ? (causedGuardCrush ? 0.95f : 0.34f)
-                : (_currentSpec.IsHeavy || wasCounterBreaker ? 0.98f : 0.65f)));
+                : (wasBlocked ? (causedGuardCrush ? 0.95f : 0.36f)
+                : (_currentSpec.IsHeavy || wasCounterBreaker ? 1.0f : 0.72f)));
             float knockbackDist = isSmothered ? 0.08f
-                : (_currentSpec.Type == AttackType.FrontPushKick ? (wasBlocked ? 0.26f : 0.68f)
-                : (_currentSpec.Type == AttackType.BodyRip ? (wasBlocked ? 0.14f : 0.48f)
-                : (wasBlocked ? (causedGuardCrush ? 0.38f : 0.12f)
-                : (_currentSpec.IsHeavy || wasCounterBreaker || isFlashChinBomb ? 0.45f : 0.22f))));
+                : (_currentSpec.Type == AttackType.FrontPushKick ? (wasBlocked ? 0.28f : 0.68f)
+                : (_currentSpec.Type == AttackType.OverdriveHaymaker ? (wasBlocked ? 0.32f : 0.52f)
+                : (_currentSpec.Type == AttackType.BodyRip ? (wasBlocked ? 0.18f : 0.50f)
+                : (wasBlocked ? (causedGuardCrush ? 0.42f : 0.16f)
+                : (_currentSpec.IsHeavy || wasCounterBreaker || isFlashChinBomb ? 0.48f
+                : (_currentSpec.Type == AttackType.RightCross ? 0.38f : 0.26f))))));
 
             if (wasCounterBreaker)
             {
@@ -2477,7 +2506,7 @@ namespace Steelbond.Combat
             }
             else
             {
-                defender.boxingAnimator?.TriggerHitReaction(targetPart, flinchIntensity, sideSign);
+                defender.boxingAnimator?.TriggerHitReaction(targetPart, flinchIntensity, sideSign, -flatNormal);
             }
             defender.ApplyKnockback(-flatNormal * knockbackDist);
 
@@ -2768,7 +2797,17 @@ namespace Steelbond.Combat
             limbDamage?.RegisterKnockdown();
 
             KnockdownRecoveryStyle style = KnockdownRecoveryController.DetermineRecoveryStyle(limbDamage != null ? limbDamage.Vitals : null);
-            boxingAnimator?.TriggerKnockdown(style, UnityEngine.Random.value > 0.5f ? 1f : -1f);
+
+            // Wave 19: Configure 5-Archetype Euphoria directional KO/knockdown fall physics!
+            Vector3 knockDirWorld = triggerHit.ImpactImpulse.sqrMagnitude > 1e-4f
+                ? new Vector3(triggerHit.ImpactImpulse.x, 0f, triggerHit.ImpactImpulse.z)
+                : -transform.forward;
+            if (knockDirWorld.sqrMagnitude < 1e-4f) knockDirWorld = -transform.forward;
+            knockDirWorld.Normalize();
+            bool hitLeftSide = Vector3.Dot(transform.right, triggerHit.HitPoint - transform.position) < 0f;
+            float fallSideSign = hitLeftSide ? -1f : 1f;
+            boxingAnimator?.SetKnockdownFallArchetype(causePart, knockDirWorld, triggerHit.Attack, hitLeftSide, triggerHit.CausedGuardCrush);
+            boxingAnimator?.TriggerKnockdown(style, fallSideSign);
 
             // Wave 18: Persistent floor scorch + oil splatter under downed 1.5-ton chassis
             Vector3 floorPos = new Vector3(transform.position.x, 0.005f, transform.position.z);
@@ -3218,6 +3257,11 @@ namespace Steelbond.Combat
 
             if (!IsKnockedDown)
             {
+                BodyPartId stopPart = reason == FightStoppageReason.CoreOverheatKO ? BodyPartId.TorsoCore
+                    : (reason == FightStoppageReason.LegFailureTenCount ? BodyPartId.Legs : BodyPartId.Head);
+                AttackType stopAtk = reason == FightStoppageReason.CoreOverheatKO ? AttackType.BodyRip
+                    : (reason == FightStoppageReason.LegFailureTenCount ? AttackType.LowLegKick : AttackType.RightCross);
+                boxingAnimator?.SetKnockdownFallArchetype(stopPart, -transform.forward, stopAtk, hitLeftSide: false, causedGuardCrush: false);
                 boxingAnimator?.TriggerKnockdown(KnockdownRecoveryStyle.RollAndStand, 1f);
             }
 
