@@ -87,6 +87,8 @@ namespace Steelbond.UI
         public event Action OnRematchClicked;
         public event Action OnReturnToHangarClicked;
         public event Action OnWatchDecisiveReplayClicked;
+        public event Action OnTogglePerfOverlayClicked;
+        public event Action OnCycleGraphicsPresetClicked;
         public event Action OnQuickTestPitStopClicked;
         public event Action OnQuickTestKnockdownClicked;
 
@@ -143,13 +145,24 @@ namespace Steelbond.UI
         private UnityEngine.UI.Text _combatCalloutText;
         private float _combatCalloutTimer;
 
-        // Wave 13 Tactical Boxing Alerts (Chin Exposed Warning + Smothered Close-Range Micro-Callout)
+        // Wave 13 & Wave 18 Tactical Boxing Alerts + [F11] 60 FPS Telemetry HUD
         private GameObject _chinExposedBadgeGo;
         private UnityEngine.UI.Image _chinExposedBadgeBg;
         private UnityEngine.UI.Text _chinExposedBadgeText;
+        private GameObject _counterBuffBadgeGo;
+        private UnityEngine.UI.Image _counterBuffBadgeBg;
         private CanvasGroup _smotheredAlertGroup;
         private UnityEngine.UI.Text _smotheredAlertText;
         private float _smotheredAlertTimer;
+
+        private GameObject _perfPanelRoot;
+        private UnityEngine.UI.Text _perfFpsText;
+        private UnityEngine.UI.Text _perfFrameStatsText;
+        private UnityEngine.UI.Text _perfTierBtnText;
+        private UnityEngine.UI.Image _hangarPerfToggleBg;
+        private UnityEngine.UI.Text _hangarPerfToggleText;
+        private UnityEngine.UI.Text _hangarQualityBtnText;
+        private string _currentQualityTierLabel = "HIGH 60FPS";
 
         // Wave 11 Noisy-Boy Live Combo Queue Ticker (visible in BOTH Hangar Showcase & Fighting!)
         private const int MaxTickerChips = 8;
@@ -275,7 +288,9 @@ namespace Steelbond.UI
         public GameObject NoisyBoyTickerRoot => _noisyBoyTickerRoot;
         public GameObject ShadowPipRoot => _shadowPipRoot;
         public bool IsChinExposedBadgeVisible => _chinExposedBadgeGo != null && _chinExposedBadgeGo.activeSelf;
+        public bool IsCounterBuffBadgeVisible => _counterBuffBadgeGo != null && _counterBuffBadgeGo.activeSelf;
         public bool IsSmotheredAlertVisible => _smotheredAlertGroup != null && _smotheredAlertGroup.alpha > 0.05f;
+        public bool IsPerfOverlayVisible => _perfPanelRoot != null && _perfPanelRoot.activeSelf;
         public bool IsMatchResultVisible => _resultRoot != null && _resultRoot.activeSelf;
         public bool IsDecisiveReplayBannerVisible => _isDecisiveBlowReplayBannerActive && _replayRoot != null && _replayRoot.activeSelf;
         public bool IsWatchDecisiveReplayButtonVisible => _watchDecisiveReplayBtnGo != null && _watchDecisiveReplayBtnGo.activeSelf;
@@ -375,6 +390,7 @@ namespace Steelbond.UI
             BuildNoisyBoyComboTicker();
             BuildShadowPipMonitor();
             BuildCombatCalloutBanner();
+            BuildPerfTelemetryPanel();
 
             _uiBuilt = true;
             ApplyPhaseVisibility(_currentPhase);
@@ -1323,6 +1339,93 @@ namespace Steelbond.UI
             if (_smotheredAlertGroup != null) _smotheredAlertGroup.alpha = 1f;
         }
 
+        public void ShowFistClashCallout()
+        {
+            ShowCombatCallout(
+                "» ĐỐI ĐẤM THÉP!  (FIST CLASH)",
+                new Color(0.42f, 0.24f, 0.04f, 0.95f),
+                new Color(1f, 0.88f, 0.30f, 1f),
+                1.6f);
+        }
+
+        public void ShowPerfectParryCallout(bool isPlayerDefender)
+        {
+            string who = isPlayerDefender ? "BẠN" : "ĐỐI THỦ";
+            ShowCombatCallout(
+                $"» PHẢN ĐÒN HOÀN HẢO!  (PERFECT PARRY +35% — {who})",
+                new Color(0.04f, 0.30f, 0.42f, 0.96f),
+                new Color(0.30f, 0.96f, 1f, 1f),
+                1.8f);
+        }
+
+        public void SetCounterBuffBadge(bool active)
+        {
+            if (_counterBuffBadgeGo == null) return;
+            bool show = active && _currentPhase == GameMatchPhase.Fighting;
+            if (_counterBuffBadgeGo.activeSelf != show)
+            {
+                _counterBuffBadgeGo.SetActive(show);
+            }
+        }
+
+        public void SetPerfOverlayVisible(bool visible)
+        {
+            BuildUiIfNeeded();
+            if (_perfPanelRoot != null) _perfPanelRoot.SetActive(visible);
+            if (_hangarPerfToggleBg != null)
+            {
+                _hangarPerfToggleBg.color = visible
+                    ? new Color(0.10f, 0.52f, 0.36f, 0.96f)
+                    : SteelbondUiTheme.BgButton;
+            }
+            if (_hangarPerfToggleText != null)
+            {
+                _hangarPerfToggleText.text = visible ? "● [F11] FPS: BẬT" : "[F11] BẢNG FPS";
+            }
+        }
+
+        public void SetGraphicsQualityLabel(string tierLabel)
+        {
+            if (string.IsNullOrWhiteSpace(tierLabel)) return;
+            _currentQualityTierLabel = tierLabel;
+            if (_perfTierBtnText != null)
+            {
+                _perfTierBtnText.text = $"CHẤT LƯỢNG: {_currentQualityTierLabel}  (BẤM ĐỔI)";
+            }
+            if (_hangarQualityBtnText != null)
+            {
+                _hangarQualityBtnText.text = $"ĐỒ HỌA: {_currentQualityTierLabel}";
+            }
+        }
+
+        /// <summary>
+        /// Throttled at 4 Hz by SteelbondMatchDirector (only called while PerfTelemetryPanel is open — 0 per-frame GC).
+        /// </summary>
+        public void UpdatePerfTelemetry(float fps, float avgMs, float p95Ms, float renderScale, string tierLabel, bool scalingActive)
+        {
+            if (_perfPanelRoot == null || !_perfPanelRoot.activeSelf) return;
+
+            if (_perfFpsText != null)
+            {
+                _perfFpsText.text = $"{fps:0.0} FPS";
+                _perfFpsText.color = fps >= 57.5f
+                    ? SteelbondUiTheme.StatusHealthy
+                    : fps >= 48f ? SteelbondUiTheme.AccentAmber : SteelbondUiTheme.AccentCrimson;
+            }
+
+            if (_perfFrameStatsText != null)
+            {
+                int scalePct = Mathf.RoundToInt(renderScale * 100f);
+                string autoTag = scalingActive ? "  [AUTO]" : string.Empty;
+                _perfFrameStatsText.text = $"Avg {avgMs:0.0}ms  |  P95 {p95Ms:0.0}ms  |  Scale {scalePct}%{autoTag}";
+            }
+
+            if (!string.IsNullOrEmpty(tierLabel) && tierLabel != _currentQualityTierLabel)
+            {
+                SetGraphicsQualityLabel(tierLabel);
+            }
+        }
+
         private void UpdateBoxingTacticalAlerts(float dt)
         {
             if (_chinExposedBadgeGo != null && _chinExposedBadgeGo.activeSelf)
@@ -1337,6 +1440,22 @@ namespace Steelbond.UI
                     _chinExposedBadgeBg.color = Color.Lerp(
                         new Color(0.48f, 0.14f, 0.04f, 0.94f),
                         new Color(0.76f, 0.12f, 0.12f, 0.98f),
+                        pulse);
+                }
+            }
+
+            if (_counterBuffBadgeGo != null && _counterBuffBadgeGo.activeSelf)
+            {
+                if (_currentPhase != GameMatchPhase.Fighting)
+                {
+                    _counterBuffBadgeGo.SetActive(false);
+                }
+                else if (_counterBuffBadgeBg != null)
+                {
+                    float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 12f);
+                    _counterBuffBadgeBg.color = Color.Lerp(
+                        new Color(0.05f, 0.34f, 0.46f, 0.95f),
+                        new Color(0.10f, 0.58f, 0.68f, 0.98f),
                         pulse);
                 }
             }
@@ -2075,6 +2194,34 @@ namespace Steelbond.UI
             shRt.pivot = new Vector2(0.5f, 0f);
             shRt.anchoredPosition = new Vector2(0f, 10f);
             shRt.sizeDelta = new Vector2(-20f, 40f);
+            y -= 176f;
+
+            // Section 7: 60 FPS Telemetry & Quality Preset Quick Strip (fits cleanly inside LeftControlDock!)
+            AddSectionHeader(dock.rectTransform, "7. HIỆU NĂNG & ĐỒ HỌA 60 FPS", ref y);
+            var perfRow = SteelbondUiPrimitives.CreateRect("HangarPerfRow", dock.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, y), new Vector2(-28f, 42f));
+            var fpsBtn = SteelbondUiPrimitives.CreateButton(
+                "HangarFpsToggleBtn", perfRow, "[F11] BẢNG FPS", 12,
+                SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentCyan,
+                () => OnTogglePerfOverlayClicked?.Invoke(),
+                out _hangarPerfToggleBg, out _hangarPerfToggleText);
+            var fRt = fpsBtn.GetComponent<RectTransform>();
+            fRt.anchorMin = new Vector2(0f, 0f); fRt.anchorMax = new Vector2(0.46f, 1f);
+            fRt.offsetMin = Vector2.zero; fRt.offsetMax = new Vector2(-3f, 0f);
+            _hangarPerfToggleText.resizeTextForBestFit = true;
+            _hangarPerfToggleText.resizeTextMinSize = 10;
+            _hangarPerfToggleText.resizeTextMaxSize = 12;
+
+            var qualBtn = SteelbondUiPrimitives.CreateButton(
+                "HangarQualityCycleBtn", perfRow, $"ĐỒ HỌA: {_currentQualityTierLabel}", 12,
+                SteelbondUiTheme.BgButton, SteelbondUiTheme.AccentAmber,
+                () => OnCycleGraphicsPresetClicked?.Invoke(),
+                out _, out _hangarQualityBtnText);
+            var qRt = qualBtn.GetComponent<RectTransform>();
+            qRt.anchorMin = new Vector2(0.46f, 0f); qRt.anchorMax = new Vector2(1f, 1f);
+            qRt.offsetMin = new Vector2(3f, 0f); qRt.offsetMax = Vector2.zero;
+            _hangarQualityBtnText.resizeTextForBestFit = true;
+            _hangarQualityBtnText.resizeTextMinSize = 9;
+            _hangarQualityBtnText.resizeTextMaxSize = 12;
 
             // Bottom-Right Start Fight Strip
             var startStrip = SteelbondUiPrimitives.CreateRect("StartFightStrip", rootRt, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-32f, 26f), new Vector2(440f, 96f));
@@ -2174,6 +2321,24 @@ namespace Steelbond.UI
             _chinExposedBadgeText.resizeTextMinSize = 10;
             _chinExposedBadgeText.resizeTextMaxSize = 12;
             _chinExposedBadgeGo.SetActive(false);
+
+            // Wave 18 Counter +35% Micro-Pill (flush right edge of PlayerVitalsPanel, 8px clear of ChinExposedBadge!)
+            _counterBuffBadgeBg = SteelbondUiPrimitives.CreatePanel(
+                "CounterBuffBadge", rootRt,
+                new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(364f, -294f), new Vector2(134f, 32f),
+                new Color(0.06f, 0.42f, 0.56f, 0.96f), true, false);
+            _counterBuffBadgeGo = _counterBuffBadgeBg.gameObject;
+            var cbTxt = SteelbondUiPrimitives.CreateText(
+                "Txt", _counterBuffBadgeBg.rectTransform,
+                "» COUNTER +35%", 11,
+                Color.white, TextAnchor.MiddleCenter, FontStyle.Bold, true);
+            cbTxt.rectTransform.offsetMin = new Vector2(4f, 2f);
+            cbTxt.rectTransform.offsetMax = new Vector2(-4f, -2f);
+            cbTxt.resizeTextForBestFit = true;
+            cbTxt.resizeTextMinSize = 9;
+            cbTxt.resizeTextMaxSize = 11;
+            _counterBuffBadgeGo.SetActive(false);
 
             // Wave 13 Smothered Close-Range Punch Micro-Callout (bottom-center clear of VoiceDeck & BottomRightControls)
             var smotherBg = SteelbondUiPrimitives.CreatePanel(
@@ -2610,6 +2775,45 @@ namespace Steelbond.UI
             _combatCalloutText.resizeTextForBestFit = true;
             _combatCalloutText.resizeTextMinSize = 14;
             _combatCalloutText.resizeTextMaxSize = 21;
+        }
+
+        private void BuildPerfTelemetryPanel()
+        {
+            // Bottom-Center (x=784..1136, y=22..136): strictly 0px overlap in Hangar, Fight, ShadowPiP, VoiceStudio, & Knockdown!
+            var card = SteelbondUiPrimitives.CreatePanel(
+                "PerfTelemetryPanel", _canvasRoot,
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(0f, 22f), new Vector2(352f, 114f),
+                SteelbondUiTheme.BgGlassStrong, true, true);
+            _perfPanelRoot = card.gameObject;
+
+            var hdrRt = SteelbondUiPrimitives.CreateRect("Hdr", card.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(-20f, 24f));
+            SteelbondUiPrimitives.CreateText("Title", hdrRt, "● HIỆU NĂNG 60 FPS [F11]", 11, SteelbondUiTheme.AccentCyan, TextAnchor.MiddleLeft, FontStyle.Bold, false);
+            _perfFpsText = SteelbondUiPrimitives.CreateText("FpsVal", hdrRt, "60.0 FPS", 15, SteelbondUiTheme.StatusHealthy, TextAnchor.MiddleRight, FontStyle.Bold, true);
+
+            var statsRt = SteelbondUiPrimitives.CreateRect("Stats", card.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(-20f, 22f));
+            _perfFrameStatsText = SteelbondUiPrimitives.CreateText("Txt", statsRt, "Avg 16.0ms  |  P95 16.6ms  |  Scale 100%", 11, SteelbondUiTheme.TextSecondary, TextAnchor.MiddleCenter, FontStyle.Bold, false);
+            _perfFrameStatsText.resizeTextForBestFit = true;
+            _perfFrameStatsText.resizeTextMinSize = 9;
+            _perfFrameStatsText.resizeTextMaxSize = 11;
+
+            var tierBtn = SteelbondUiPrimitives.CreateButton(
+                "PerfCycleQualityBtn", card.rectTransform,
+                $"CHẤT LƯỢNG: {_currentQualityTierLabel}  (BẤM ĐỔI)", 11,
+                new Color(0.12f, 0.28f, 0.44f, 0.96f), new Color(1f, 0.94f, 0.72f, 1f),
+                () => OnCycleGraphicsPresetClicked?.Invoke(),
+                out _, out _perfTierBtnText);
+            var tbRt = tierBtn.GetComponent<RectTransform>();
+            tbRt.anchorMin = new Vector2(0f, 0f);
+            tbRt.anchorMax = new Vector2(1f, 0f);
+            tbRt.pivot = new Vector2(0.5f, 0f);
+            tbRt.anchoredPosition = new Vector2(0f, 10f);
+            tbRt.sizeDelta = new Vector2(-20f, 34f);
+            _perfTierBtnText.resizeTextForBestFit = true;
+            _perfTierBtnText.resizeTextMinSize = 9;
+            _perfTierBtnText.resizeTextMaxSize = 11;
+
+            _perfPanelRoot.SetActive(false);
         }
 
         private void BuildRoundIntroBanner()

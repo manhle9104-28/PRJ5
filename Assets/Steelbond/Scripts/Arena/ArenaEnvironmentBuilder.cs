@@ -48,6 +48,8 @@ namespace Steelbond.Arena
         public ArenaHazardMode CurrentHazardMode { get; private set; } = ArenaHazardMode.Dry;
         public Transform GeneratedRoot => _arenaRoot;
         public ReflectionProbe ArenaReflectionProbe => _reflectionProbe;
+        public int CombinedStaticBatchCount { get; private set; }
+        public int MergedStaticRendererCount { get; private set; }
 
         private ArenaProceduralMaterials _materials;
         private Transform _arenaRoot;
@@ -63,6 +65,7 @@ namespace Steelbond.Arena
         private Light _mainFillLight;
         private float _bannerScrollOffset;
         private readonly List<Light> _warmKeySpots = new List<Light>(2);
+        private readonly List<Mesh> _combinedStaticMeshes = new List<Mesh>(16);
         private readonly List<Light> _cyanRimSpots = new List<Light>(2);
         private readonly List<Light> _amberCornerLights = new List<Light>(4);
         private readonly List<Mesh> _ownedMeshes = new List<Mesh>(8);
@@ -120,6 +123,7 @@ namespace Steelbond.Arena
 
         private void OnDestroy()
         {
+            DisposeCombinedStaticMeshes();
             DisposeRuntimeResources();
         }
 
@@ -157,7 +161,119 @@ namespace Steelbond.Arena
 
             SetHazardMode(InitialHazardMode);
             OptimizeArenaShadowCasters();
+            CombineStaticArenaMeshes();
+            if (Application.isPlaying)
+            {
+                SteelbondPerformanceGovernor.EnsureExists();
+                ArenaAtmosphereDirector.EnsureExists();
+            }
             RefreshReflectionProbe();
+        }
+
+        private void DisposeCombinedStaticMeshes()
+        {
+            for (int i = 0; i < _combinedStaticMeshes.Count; i++)
+            {
+                var m = _combinedStaticMeshes[i];
+                if (m == null) continue;
+                if (Application.isPlaying) Destroy(m);
+                else DestroyImmediate(m);
+            }
+            _combinedStaticMeshes.Clear();
+        }
+
+        /// <summary>
+        /// Wave 18 (60+ FPS Draw-Call Optimization): groups all static non-animated visual arena
+        /// MeshFilters by (Material, ShadowCastingMode, ReceiveShadows) and combines them via
+        /// Mesh.CombineMeshes(..., true, true) into ~10-15 combined static meshes, slashing 300-500+
+        /// static draw calls with zero visual change while leaving animated cables, oil puddles,
+        /// LED banners, Jumbotron, volumetric cones, and colliders completely untouched.
+        /// </summary>
+        private void CombineStaticArenaMeshes()
+        {
+            DisposeCombinedStaticMeshes();
+            if (_arenaRoot == null) return;
+
+            var buckets = new Dictionary<(Material mat, ShadowCastingMode shadow, bool recv), List<MeshFilter>>(24);
+
+            var filters = _arenaRoot.GetComponentsInChildren<MeshFilter>(includeInactive: false);
+            for (int i = 0; i < filters.Length; i++)
+            {
+                var mf = filters[i];
+                if (mf == null || mf.sharedMesh == null || !mf.sharedMesh.isReadable) continue;
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (mr == null || !mr.enabled || mr.sharedMaterial == null) continue;
+
+                // Skip objects with active colliders or dynamic/animated components
+                var col = mf.GetComponent<Collider>();
+                if (col != null && col.enabled) continue;
+                string n = mf.gameObject.name;
+                if (n.StartsWith("SteelCable_") || n.StartsWith("CableSpacer_")
+                    || n.StartsWith("OilPuddle_") || n.StartsWith("LedBanner")
+                    || n.Contains("Jumbotron") || n.Contains("GodRay")
+                    || n.Contains("MistShaft") || n.Contains("Volumetric")
+                    || n.Contains("RingDeck"))
+                    continue;
+
+                var key = (mr.sharedMaterial, mr.shadowCastingMode, mr.receiveShadows);
+                if (!buckets.TryGetValue(key, out var list))
+                {
+                    list = new List<MeshFilter>(32);
+                    buckets[key] = list;
+                }
+                list.Add(mf);
+            }
+
+            var combinedGroup = CreateGroup("ArenaStaticCombined", _arenaRoot);
+            Matrix4x4 groupWorldToLocal = combinedGroup.worldToLocalMatrix;
+            int batchIdx = 0;
+            int mergedCount = 0;
+
+            foreach (var kv in buckets)
+            {
+                var list = kv.Value;
+                if (list.Count < 2) continue;
+
+                var instances = new CombineInstance[list.Count];
+                for (int i = 0; i < list.Count; i++)
+                {
+                    instances[i] = new CombineInstance
+                    {
+                        mesh = list[i].sharedMesh,
+                        transform = groupWorldToLocal * list[i].transform.localToWorldMatrix
+                    };
+                }
+
+                var combinedMesh = new Mesh
+                {
+                    name = $"ArenaCombined_{batchIdx}_{kv.Key.mat.name}",
+                    indexFormat = IndexFormat.UInt32
+                };
+                combinedMesh.CombineMeshes(instances, mergeSubMeshes: true, useMatrices: true);
+                combinedMesh.RecalculateBounds();
+                _combinedStaticMeshes.Add(combinedMesh);
+
+                var go = new GameObject($"CombinedStaticBatch_{batchIdx}");
+                go.transform.SetParent(combinedGroup, false);
+                var cmf = go.AddComponent<MeshFilter>();
+                cmf.sharedMesh = combinedMesh;
+                var cmr = go.AddComponent<MeshRenderer>();
+                cmr.sharedMaterial = kv.Key.mat;
+                cmr.shadowCastingMode = kv.Key.shadow;
+                cmr.receiveShadows = kv.Key.recv;
+
+                // Disable merged source renderers cleanly (preserving hierarchy if any lights/children hang beneath)
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var srcRend = list[i].GetComponent<MeshRenderer>();
+                    if (srcRend != null) srcRend.enabled = false;
+                }
+                mergedCount += list.Count;
+                batchIdx++;
+            }
+
+            CombinedStaticBatchCount = batchIdx;
+            MergedStaticRendererCount = mergedCount;
         }
 
         /// <summary>
@@ -1334,6 +1450,7 @@ namespace Steelbond.Arena
         {
             var col = go.GetComponent<Collider>();
             if (col == null) return;
+            col.enabled = false;
             if (Application.isPlaying)
                 Destroy(col);
             else

@@ -78,10 +78,24 @@ namespace Steelbond.Combat
 
         private static readonly List<FighterController> RegisteredFighters = new List<FighterController>(4);
 
+        // Wave 18 Combat Feel Static Events & Mutual Clash Constants (all cleared in ClearStaticRegistry!)
+        public const float FistClashGlobalCooldownSeconds = 0.65f;
+        public const float PerfectParryWindowSeconds = 0.16f;
+        public const float CounterBuffDamageMultiplier = 1.35f;
+
+        public static float LastFistClashTime = -10f;
+        public static event Action<Vector3> OnFistClash;
+        public static event Action<FighterController, Vector3, Vector3> OnPerfectParry;
+        public static event Action<Vector3, Vector3, bool, float> OnFloorBattleMarkRequested;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ClearStaticRegistry()
         {
             RegisteredFighters.Clear();
+            LastFistClashTime = -10f;
+            OnFistClash = null;
+            OnPerfectParry = null;
+            OnFloorBattleMarkRequested = null;
         }
 
         public static IReadOnlyList<FighterController> AllFighters => RegisteredFighters;
@@ -125,6 +139,9 @@ namespace Steelbond.Combat
         private float _bootScrapeFxCooldown;
         private Vector2 _externalMoveInput;
         private GuardState _activeGuard = GuardState.None;
+        private float _highGuardRaisedTime = -10f;
+        private float _parrySlowMoTimer;
+        private bool _ownsParrySlowMo;
         private float _slipTimer;
         private float _slipCooldown;
         private float _forcedGuardTimer;
@@ -265,6 +282,12 @@ namespace Steelbond.Combat
         public bool IsChinExposedInDanger => currentPhase == GameMatchPhase.Fighting && !IsKnockedDown && _activeGuard != GuardState.HighGuard && !IsSlipping && _wakeupInvulnTimer <= 0f;
         public bool LastKnockdownWasFlashChin { get; private set; }
         public int FlashKnockdownCount { get; private set; }
+        public int FistClashCount { get; private set; }
+        public int PerfectParryCount { get; private set; }
+        public bool IsCounterBuffActive => _counterBuffTimer > 0f;
+        public float CounterDamageMultiplier => _counterBuffTimer > 0f ? CounterBuffDamageMultiplier : 1.0f;
+        public bool IsInPerfectParryWindow => _activeGuard == GuardState.HighGuard && (Time.time - _highGuardRaisedTime) <= PerfectParryWindowSeconds;
+        public bool IsActivelySwingingPunch => _isAttacking && _attackPhase == AttackMotionPhase.Active && (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm);
         public bool IsPlayingVictoryStalk => _isVictoryStalkDriving || (boxingAnimator != null && boxingAnimator.IsPlayingVictoryStalk);
         public float VictoryHeadTurnYawDeg => boxingAnimator != null ? boxingAnimator.VictoryHeadTurnYawDeg : 0f;
         public bool IsReplayPaused => _isReplayPaused;
@@ -311,6 +334,7 @@ namespace Steelbond.Combat
 
         private void OnDisable()
         {
+            RestoreParrySlowMoIfOwned();
             RegisteredFighters.Remove(this);
 
             CombatEvents.OnArenaHazardChanged -= HandleArenaHazardChanged;
@@ -524,6 +548,11 @@ namespace Steelbond.Combat
             }
 
             if (_slipTimer > 0f) return;
+
+            if (guard == GuardState.HighGuard && _activeGuard != GuardState.HighGuard)
+            {
+                _highGuardRaisedTime = Time.time;
+            }
 
             _activeGuard = guard;
             if (limbDamage != null) limbDamage.SetGuardState(_activeGuard);
@@ -1082,6 +1111,24 @@ namespace Steelbond.Combat
 
         private void Update()
         {
+            // Wave 18: Tactical Perfect Parry slow-mo countdown uses unscaledDeltaTime and never clashes with Knockdown Replay!
+            if (_ownsParrySlowMo)
+            {
+                if (_isReplayPaused || KnockdownReplayRecorder.IsPlaying)
+                {
+                    _ownsParrySlowMo = false;
+                    _parrySlowMoTimer = 0f;
+                }
+                else
+                {
+                    _parrySlowMoTimer -= Time.unscaledDeltaTime;
+                    if (_parrySlowMoTimer <= 0f)
+                    {
+                        RestoreParrySlowMoIfOwned();
+                    }
+                }
+            }
+
             if (_isReplayPaused) return;
 
             float dt = Time.deltaTime;
@@ -1439,6 +1486,12 @@ namespace Steelbond.Combat
                     vfxMgr.SpawnBootScrapeSparks(rPos, slideDir, scrape01);
                 }
                 (ServiceHub.CombatAudio as ProceduralCombatAudio)?.PlayBootScrape(transform.position, scrape01);
+                if (kbSpeed > 2.0f)
+                {
+                    Vector3 markPos = transform.position;
+                    markPos.y = 0.005f;
+                    OnFloorBattleMarkRequested?.Invoke(markPos, slideDir, false, Mathf.Lerp(0.65f, 1.05f, scrape01));
+                }
             }
 
             Vector3 totalVelocity = _worldVelocity + _knockbackVelocity;
@@ -2007,6 +2060,16 @@ namespace Steelbond.Combat
             FighterController defender = ResolveOpponent();
             if (defender == null || defender.IsKnockedDown || defender._wakeupInvulnTimer > 0f) return;
 
+            // Wave 18 Mutual Steel Fist Clash: check BEFORE resolving normal strike hit!
+            bool contactIsGloveOrForearm = hitRegion == SolidHullRegion.LeftGlove || hitRegion == SolidHullRegion.RightGlove ||
+                                           hitRegion == SolidHullRegion.LeftForearm || hitRegion == SolidHullRegion.RightForearm;
+            if (IsActivelySwingingPunch && defender.IsActivelySwingingPunch && contactIsGloveOrForearm &&
+                (Time.time - LastFistClashTime) >= FistClashGlobalCooldownSeconds)
+            {
+                TriggerMutualFistClash(this, defender, contactPoint);
+                return;
+            }
+
             BodyPartHitbox matchedHitbox = null;
             Collider matchedCol = null;
             bool isGuardRegion = (hitRegion == SolidHullRegion.LeftGlove || hitRegion == SolidHullRegion.RightGlove ||
@@ -2056,6 +2119,16 @@ namespace Steelbond.Combat
         {
             FighterController defender = ResolveOpponent();
             if (defender == null || defender.IsKnockedDown || defender._wakeupInvulnTimer > 0f) return;
+
+            // Wave 18 Mutual Steel Fist Clash fallback check (catches 120Hz SphereCast glove-on-glove collisions too!)
+            bool hitOppArmOrGlove = guardStrikeVol != null ||
+                                    (hitbox != null && (hitbox.IsGuardSurface || hitbox.Part == BodyPartId.LeftArm || hitbox.Part == BodyPartId.RightArm));
+            if (IsActivelySwingingPunch && defender.IsActivelySwingingPunch && hitOppArmOrGlove &&
+                (Time.time - LastFistClashTime) >= FistClashGlobalCooldownSeconds)
+            {
+                TriggerMutualFistClash(this, defender, exactContactPoint);
+                return;
+            }
 
             _hitResolvedThisSwing = true;
             _hasPrevStrikeWorldCenter = false;
@@ -2133,6 +2206,65 @@ namespace Steelbond.Combat
                 SmotheredPunchCount++;
             }
 
+            // Wave 18 Timed Perfect Parry (0.16s HighGuard snap-parry):
+            // 100% chip damage negated, +12 Stamina to defender, +0.35s attacker recoil stun,
+            // 1.35x Counter Damage Buff (1.1s) on defender, brief 0.22s 0.48x tactical slow-mo flash!
+            if (!isSmothered && defender.IsInPerfectParryWindow && (wasBlocked || headTargetedStrike))
+            {
+                Vector3 parryFlatNormal = new Vector3(contactNormal.x, 0f, contactNormal.z);
+                parryFlatNormal = parryFlatNormal.sqrMagnitude > 1e-4f ? parryFlatNormal.normalized : -transform.forward;
+                float parrySideSign = _currentSpec.AttackingArm == BodyPartId.LeftArm ? 1f : -1f;
+                bool parryIsRightArm = _currentSpec.AttackingArm == BodyPartId.RightArm;
+
+                defender.PerfectParryCount++;
+                defender.limbDamage?.RestoreStamina(12f);
+                defender._counterBuffTimer = Mathf.Max(defender._counterBuffTimer, 1.1f);
+                defender.TriggerTacticalParrySlowMo(0.22f, 0.48f);
+
+                // Heavy attacker arm shock + 0.35s recovery stun + knockback
+                if (_currentSpec.AttackingArm == BodyPartId.LeftArm || _currentSpec.AttackingArm == BodyPartId.RightArm)
+                {
+                    boxingAnimator?.TriggerAttackerImpactRecoil(parryIsRightArm, 1.0f);
+                    boxingAnimator?.TriggerPunchDeflection(parryIsRightArm, parrySideSign, 1.0f);
+                }
+                ApplyCounterBreakerStagger(0.35f, _currentSpec.AttackingArm, parrySideSign);
+                ApplyKnockbackVelocity(parryFlatNormal * 2.5f);
+                ApplyHitStop(0.055f);
+                defender.ApplyHitStop(0.045f);
+                defender.boxingAnimator?.TriggerHitReaction(BodyPartId.LeftArm, 0.25f, -parrySideSign);
+
+                var parryHitInfo = new AttackHitInfo
+                {
+                    AttackerIndex = fighterIndex,
+                    DefenderIndex = defender.FighterIndex,
+                    Attack = _currentSpec.Type,
+                    TargetPart = targetPart,
+                    RawDamage = 0f,
+                    FinalDamage = 0f,
+                    HeatAdded = 0f,
+                    BalanceDamage = 0f,
+                    WasBlocked = true,
+                    WasCounterHit = false,
+                    WasCritical = false,
+                    WasCounterBreaker = false,
+                    CausedGuardCrush = false,
+                    CausedArmorDetach = false,
+                    CausedKnockdown = false,
+                    HitPoint = exactContactPoint,
+                    HitNormal = contactNormal,
+                    ImpactImpulse = parryFlatNormal * 4.5f,
+                    Timestamp = Time.time
+                };
+                _lastHitInfo = parryHitInfo;
+
+                ServiceHub.CombatVfx?.SpawnHitSparks(parryHitInfo);
+                ServiceHub.CombatAudio?.PlayImpact(parryHitInfo);
+                ServiceHub.CameraDirector?.TriggerCameraShake(0.24f, 0.16f);
+                ServiceHub.CombatVfx?.TriggerImpactScreenFeedback(0.38f, defender.FighterIndex == 0);
+                OnPerfectParry?.Invoke(defender, exactContactPoint, contactNormal);
+                return;
+            }
+
             // Damage scales physically with glove/shin speed at contact + limb condition + armor + counter window!
             float limbDmgMult = limbDamage != null ? limbDamage.GetAttackDamageMultiplier(_currentSpec.AttackingArm) : 1f;
             float speedFactor = Mathf.Clamp(impactSpeedMps / 9.0f, 0.55f, 1.45f);
@@ -2146,11 +2278,12 @@ namespace Steelbond.Combat
 
             float mArmor = defender.limbDamage != null ? defender.limbDamage.GetArmorDamageMultiplier(targetPart) : 1f;
 
-            // Wave 5 Real-Steel Mechanic #1: Twin-Cities Counter-Breaker (⚡ PHÁ ĐÒN!)
+            // Wave 5 Real-Steel Mechanic #1 + Wave 18 1.35x Parry/Slip Counter Buff
             bool wasCounterBreaker = !wasBlocked && !isSmothered && defender.IsInHeavyWindup;
-            bool isCounter = wasCounterBreaker || (!isSmothered && (defender.IsInCounterWindow || _counterBuffTimer > 0f));
-            float mCounter = wasCounterBreaker ? 1.35f : (isCounter ? 1.30f : 1.0f);
-            if (_counterBuffTimer > 0f && !isSmothered) _counterBuffTimer = 0f;
+            bool hasCounterBuff = !isSmothered && _counterBuffTimer > 0f;
+            bool isCounter = wasCounterBreaker || hasCounterBuff || (!isSmothered && defender.IsInCounterWindow);
+            float mCounter = (wasCounterBreaker || hasCounterBuff) ? CounterBuffDamageMultiplier : (isCounter ? 1.30f : 1.0f);
+            if (hasCounterBuff) _counterBuffTimer = 0f;
 
             // Wave 13 Pillar 3: Real Boxing / Real Steel Unguarded-Chin Flash Knockdown & One-Punch KO!
             bool isFlashChinBomb = !wasBlocked && !isSmothered &&
@@ -2374,6 +2507,13 @@ namespace Steelbond.Combat
                 ServiceHub.CombatVfx?.SpawnHydraulicLeak(defender.Rig.GetPrimaryVfxAnchor(targetPart), targetPart, 1f - (dmgResult.NewIntegrity / 100f));
             }
 
+            if (!wasBlocked && !isSmothered && dmgResult.NewIntegrity < 50f)
+            {
+                Vector3 oilPos = new Vector3(exactContactPoint.x, 0.005f, exactContactPoint.z);
+                float oilScale = Mathf.Lerp(0.75f, 1.25f, 1f - Mathf.Clamp01(dmgResult.NewIntegrity / 50f));
+                OnFloorBattleMarkRequested?.Invoke(oilPos, -flatNormal, true, oilScale);
+            }
+
             if (wasCounterBreaker)
             {
                 CombatEvents.RaiseCounterBreakerLanded(fighterIndex, defender.FighterIndex, exactContactPoint);
@@ -2403,11 +2543,11 @@ namespace Steelbond.Combat
             // Overextension recovery penalty on physical whiff!
             _recoilOverextensionMultiplier = _currentSpec.IsHeavy ? 1.42f : 1.18f;
 
-            // If opponent slipped cleanly out of our swing, reward their slip with a counter buff!
+            // Wave 18 Slip-Counter: slipping past a whiffed strike grants 1.35x Counter Damage Buff for 1.1s!
             FighterController opp = ResolveOpponent();
             if (opp != null && opp.IsSlipping)
             {
-                opp._counterBuffTimer = 1.6f;
+                opp._counterBuffTimer = Mathf.Max(opp._counterBuffTimer, 1.1f);
             }
 
             // OilSlick hazard: whiffing a heavy punch risks a visible slip & balance stumble!
@@ -2537,6 +2677,70 @@ namespace Steelbond.Combat
             boxingAnimator?.SetHitStopFrozen(true);
         }
 
+        /// <summary>
+        /// Wave 18 Mutual Steel Fist Clash: cancels both incoming punches cleanly (zero phantom damage),
+        /// triggers 70ms Mutual Hit-Stop, blasts both fighters backward 0.45m scraping boots with sparks,
+        /// fires strong arm shock-rebound on both arms, and raises OnFistClash(contactPos).
+        /// </summary>
+        public static void TriggerMutualFistClash(FighterController a, FighterController b, Vector3 contactPos)
+        {
+            if (a == null || b == null || a == b) return;
+            if ((Time.time - LastFistClashTime) < FistClashGlobalCooldownSeconds) return;
+
+            LastFistClashTime = Time.time;
+
+            bool aRight = a._currentSpec.AttackingArm == BodyPartId.RightArm;
+            bool bRight = b._currentSpec.AttackingArm == BodyPartId.RightArm;
+
+            a._hitResolvedThisSwing = true;
+            b._hitResolvedThisSwing = true;
+            a.CancelCurrentAttack();
+            b.CancelCurrentAttack();
+
+            a.FistClashCount++;
+            b.FistClashCount++;
+
+            // 70ms Mutual Hit-Stop
+            a.ApplyHitStop(0.070f);
+            b.ApplyHitStop(0.070f);
+
+            // Strong dual-arm shock rebound on both fighters
+            a.boxingAnimator?.TriggerClashShockRebound(aRight, 1.0f);
+            b.boxingAnimator?.TriggerClashShockRebound(bRight, 1.0f);
+
+            // Blast BOTH fighters backward ~0.45m (v0 = 0.45m * 9.5 drag = 4.275 m/s -> triggers boot-scrape sparks!)
+            Vector3 aToB = b.transform.position - a.transform.position;
+            aToB.y = 0f;
+            Vector3 dirAtoB = aToB.sqrMagnitude > 1e-4f ? aToB.normalized : a.transform.forward;
+            float blastSpeed = 0.45f * 9.5f;
+            a.ApplyKnockbackVelocity(-dirAtoB * blastSpeed);
+            b.ApplyKnockbackVelocity(dirAtoB * blastSpeed);
+
+            ServiceHub.CameraDirector?.TriggerCameraShake(0.36f, 0.24f);
+            ServiceHub.CombatVfx?.TriggerImpactScreenFeedback(0.55f, a.FighterIndex == 0 || b.FighterIndex == 0);
+            OnFistClash?.Invoke(contactPos);
+        }
+
+        private void TriggerTacticalParrySlowMo(float durationSeconds, float scale)
+        {
+            if (_isReplayPaused || KnockdownReplayRecorder.IsPlaying) return;
+            if (Time.timeScale < 0.85f && !_ownsParrySlowMo) return;
+            _parrySlowMoTimer = Mathf.Max(_parrySlowMoTimer, durationSeconds);
+            _ownsParrySlowMo = true;
+            Time.timeScale = Mathf.Clamp(scale, 0.25f, 1f);
+        }
+
+        private void RestoreParrySlowMoIfOwned()
+        {
+            if (!_ownsParrySlowMo) return;
+            _ownsParrySlowMo = false;
+            _parrySlowMoTimer = 0f;
+            if (!_isReplayPaused && !KnockdownReplayRecorder.IsPlaying)
+            {
+                Time.timeScale = 1f;
+            }
+        }
+
         private void TryTriggerSlip(GuardState slipDirection)
         {
             if (_slipCooldown > 0f || _isAttacking || IsKnockedDown) return;
@@ -2565,6 +2769,11 @@ namespace Steelbond.Combat
 
             KnockdownRecoveryStyle style = KnockdownRecoveryController.DetermineRecoveryStyle(limbDamage != null ? limbDamage.Vitals : null);
             boxingAnimator?.TriggerKnockdown(style, UnityEngine.Random.value > 0.5f ? 1f : -1f);
+
+            // Wave 18: Persistent floor scorch + oil splatter under downed 1.5-ton chassis
+            Vector3 floorPos = new Vector3(transform.position.x, 0.005f, transform.position.z);
+            OnFloorBattleMarkRequested?.Invoke(floorPos, -transform.forward, false, 1.35f);
+            OnFloorBattleMarkRequested?.Invoke(floorPos + transform.right * 0.22f, transform.forward, true, 1.0f);
 
             OnKnockdownTriggered?.Invoke(this, causePart, triggerHit);
 
@@ -3039,6 +3248,8 @@ namespace Steelbond.Combat
             _victoryStalkDriverElapsed = 0f;
             _externalMoveInput = Vector2.zero;
             _activeGuard = GuardState.None;
+            _highGuardRaisedTime = -10f;
+            RestoreParrySlowMoIfOwned();
             _slipTimer = 0f;
             _slipCooldown = 0f;
             _forcedGuardTimer = 0f;

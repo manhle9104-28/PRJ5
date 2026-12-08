@@ -16,6 +16,8 @@ namespace Steelbond.VFX
     [DisallowMultipleComponent]
     public class CombatVfxManager : MonoBehaviour, ICombatVfx
     {
+        public static CombatVfxManager Instance { get; private set; }
+
         private struct PersistentLimbEmitter
         {
             public Transform Anchor;
@@ -32,6 +34,7 @@ namespace Steelbond.VFX
         private const int FootstepPoolSize = 6;
         private const int ShrapnelPoolSize = 6;
         private const int ConcussionRingPoolSize = 10;
+        private const int FloorBattleMarkPoolSize = 24;
 
         private struct ConcussionRingSlot
         {
@@ -76,11 +79,16 @@ namespace Steelbond.VFX
         private readonly ParticleSystem[] _footstepDustPool = new ParticleSystem[FootstepPoolSize];
         private readonly ParticleSystem[] _shrapnelPool = new ParticleSystem[ShrapnelPoolSize];
         private readonly ConcussionRingSlot[] _concussionRings = new ConcussionRingSlot[ConcussionRingPoolSize];
+        private readonly GameObject[] _floorMarkPool = new GameObject[FloorBattleMarkPoolSize];
+        private readonly MeshRenderer[] _floorMarkRenderers = new MeshRenderer[FloorBattleMarkPoolSize];
         private readonly PersistentLimbEmitter[] _surgeEmitters = new PersistentLimbEmitter[2];
 
         private Material _matConcussionShockwave;
         private Material _matShrapnelHot;
+        private Material _matFloorOilMark;
+        private Material _matFloorScorchMark;
         private Mesh _shockwaveQuadMesh;
+        private Mesh _floorDecalQuadMesh;
 
         private int _sparkCursor;
         private int _guardCursor;
@@ -91,6 +99,7 @@ namespace Steelbond.VFX
         private int _footstepCursor;
         private int _shrapnelCursor;
         private int _concussionCursor;
+        private int _floorMarkCursor;
 
         private RobotRigRefs _playerRig;
         private RobotRigRefs _opponentRig;
@@ -104,12 +113,14 @@ namespace Steelbond.VFX
 
         private void Awake()
         {
+            Instance = this;
             InitializePools();
             ServiceHub.Register<ICombatVfx>(this);
         }
 
         private void OnEnable()
         {
+            Instance = this;
             ServiceHub.Register<ICombatVfx>(this);
             CombatEvents.OnHitLanded += HandleHitLanded;
             CombatEvents.OnArmorDetached += HandleArmorDetached;
@@ -155,6 +166,7 @@ namespace Steelbond.VFX
                     DestroyImmediate(_ownedAssets[i]);
             }
             _ownedAssets.Clear();
+            if (Instance == this) Instance = null;
             ServiceHub.Unregister<ICombatVfx>(this);
         }
 
@@ -226,6 +238,105 @@ namespace Steelbond.VFX
                 if (_surgeEmitters[i].Steam != null) Destroy(_surgeEmitters[i].Steam.gameObject);
                 _surgeEmitters[i] = default;
             }
+            ClearFloorBattleMarks();
+        }
+
+        /// <summary>
+        /// Wave 18 — 24-slot zero-GC ring buffer of persistent flat ring-deck battle decals
+        /// (dark glossy oil-leak stains or charred steel boot-skid/scorch marks at Y = 0.004m).
+        /// </summary>
+        public void SpawnFloorBattleMark(Vector3 worldPos, Vector3 dir, bool isOilLeak, float scale = 1f)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            int idx = _floorMarkCursor;
+            _floorMarkCursor = (_floorMarkCursor + 1) % FloorBattleMarkPoolSize;
+
+            var go = _floorMarkPool[idx];
+            var rend = _floorMarkRenderers[idx];
+            if (go == null || rend == null) return;
+
+            float x = Mathf.Clamp(worldPos.x, -3.75f, 3.75f);
+            float z = Mathf.Clamp(worldPos.z, -3.75f, 3.75f);
+            float y = 0.004f + idx * 0.00012f;
+
+            Vector3 flatDir = new Vector3(dir.x, 0f, dir.z);
+            Quaternion rot = flatDir.sqrMagnitude > 0.001f
+                ? Quaternion.LookRotation(flatDir.normalized, Vector3.up)
+                : Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f);
+
+            float s = Mathf.Clamp(scale, 0.45f, 2.2f);
+            go.transform.SetPositionAndRotation(new Vector3(x, y, z), rot);
+            go.transform.localScale = isOilLeak
+                ? new Vector3(0.68f * s, 1f, 0.56f * s)
+                : new Vector3(0.32f * s, 1f, 0.92f * s);
+
+            rend.sharedMaterial = isOilLeak ? _matFloorOilMark : _matFloorScorchMark;
+            go.SetActive(true);
+        }
+
+        public void ClearFloorBattleMarks()
+        {
+            for (int i = 0; i < FloorBattleMarkPoolSize; i++)
+            {
+                if (_floorMarkPool[i] != null)
+                    _floorMarkPool[i].SetActive(false);
+            }
+            _floorMarkCursor = 0;
+        }
+
+        /// <summary>
+        /// Wave 18 — Signature Fist Clash burst: radial twin-sided white-gold needle spark shockwave
+        /// + bright concussion flash ring + arena atmosphere gold pulse + camera aftershock!
+        /// </summary>
+        public void SpawnFistClashBurst(Vector3 contactPos)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            Color core = new Color(1.0f, 0.99f, 0.90f, 1f);
+            Color gold = new Color(1.0f, 0.72f, 0.18f, 1f);
+            EmitSparks(contactPos, Quaternion.LookRotation(Vector3.up, Vector3.forward), 72, core, gold, 11.5f);
+            EmitSparks(contactPos, Quaternion.LookRotation(Vector3.right, Vector3.up), 42, core, gold, 10.5f);
+
+            SpawnConcussionShockwave(contactPos, Vector3.up, 0.95f, isBlocked: false);
+            EmitCoreContactFlare(contactPos, 1.0f);
+            EmitWindupOrImpactMist(contactPos, Vector3.up, 8, new Color(0.95f, 0.92f, 0.84f, 0.28f));
+
+            if (ServiceHub.CameraDirector is Steelbond.Cameras.SteelbondCameraDirector camDir)
+            {
+                camDir.TriggerPunchAftershockRipple(contactPos, 0.88f);
+            }
+            Steelbond.Arena.ArenaAtmosphereDirector.Instance?.PulseArenaCue(new Color(1.0f, 0.78f, 0.25f, 1f), 0.42f);
+        }
+
+        /// <summary>
+        /// Wave 18 — Signature Perfect Parry flash: razor-sharp electric cyan-gold parry spark fan
+        /// + crisp small deflection ring + arena cyan pulse!
+        /// </summary>
+        public void SpawnPerfectParryFlash(Vector3 contactPos, Vector3 normal)
+        {
+            if (_poolRoot == null) InitializePools();
+
+            Vector3 dir = normal.sqrMagnitude > 0.001f ? normal.normalized : Vector3.up;
+            Quaternion orient = Quaternion.LookRotation((dir + Vector3.up * 0.25f).normalized, Vector3.up);
+
+            EmitSparks(contactPos, orient, 64,
+                new Color(0.88f, 0.99f, 1.0f, 1f),
+                new Color(0.24f, 0.86f, 1.0f, 1f),
+                11.0f);
+            EmitSparks(contactPos, orient, 28,
+                new Color(1.0f, 0.95f, 0.72f, 1f),
+                new Color(1.0f, 0.68f, 0.18f, 1f),
+                9.2f);
+
+            SpawnConcussionShockwave(contactPos, dir, 0.65f, isBlocked: true);
+            EmitCoreContactFlare(contactPos, 0.65f);
+
+            if (ServiceHub.CameraDirector is Steelbond.Cameras.SteelbondCameraDirector camDir)
+            {
+                camDir.TriggerPunchAftershockRipple(contactPos, 0.52f);
+            }
+            Steelbond.Arena.ArenaAtmosphereDirector.Instance?.PulseArenaCue(new Color(0.25f, 0.90f, 1.0f, 1f), 0.38f);
         }
 
         public void SpawnImpact(AttackHitInfo hitInfo)
@@ -488,6 +599,11 @@ namespace Steelbond.VFX
 
         private void EmitSparks(Vector3 pos, Quaternion orient, int count, Color colA, Color colB, float speed)
         {
+            var gov = Steelbond.Arena.SteelbondPerformanceGovernor.Instance;
+            int scaledCount = gov != null
+                ? Mathf.Max(4, Mathf.RoundToInt(count * gov.ParticleDensityMultiplier))
+                : count;
+
             int idx = _sparkCursor;
             _sparkCursor = (_sparkCursor + 1) % SparkPoolSize;
 
@@ -496,7 +612,7 @@ namespace Steelbond.VFX
             var main = ps.main;
             main.startColor = new ParticleSystem.MinMaxGradient(colA, colB);
             main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.45f, speed);
-            ps.Emit(count);
+            ps.Emit(scaledCount);
 
             var flash = _flashPool[idx];
             flash.transform.SetPositionAndRotation(pos, Quaternion.identity);
@@ -739,6 +855,47 @@ namespace Steelbond.VFX
                     Active = false
                 };
             }
+
+            // 10. Wave 18 — 24-Slot Zero-GC Persistent Ring-Deck Battle Decals (Oil Stains & Steel Scorch/Skid Marks)
+            _floorDecalQuadMesh = Track(BuildHorizontalFloorQuadMesh());
+            for (int i = 0; i < FloorBattleMarkPoolSize; i++)
+            {
+                var markGo = new GameObject($"FloorBattleMark_{i}");
+                markGo.transform.SetParent(_poolRoot, false);
+                var mf = markGo.AddComponent<MeshFilter>();
+                mf.sharedMesh = _floorDecalQuadMesh;
+                var mr = markGo.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = _matFloorOilMark;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = true;
+                markGo.SetActive(false);
+
+                _floorMarkPool[i] = markGo;
+                _floorMarkRenderers[i] = mr;
+            }
+        }
+
+        private static Mesh BuildHorizontalFloorQuadMesh()
+        {
+            var mesh = new Mesh { name = "Mesh_Vfx_FloorDecalQuad" };
+            mesh.vertices = new[]
+            {
+                new Vector3(-0.5f, 0f, -0.5f),
+                new Vector3( 0.5f, 0f, -0.5f),
+                new Vector3( 0.5f, 0f,  0.5f),
+                new Vector3(-0.5f, 0f,  0.5f)
+            };
+            mesh.normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            mesh.uv = new[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(1f, 1f),
+                new Vector2(0f, 1f)
+            };
+            mesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         private void CreateMaterials()
@@ -768,6 +925,18 @@ namespace Steelbond.VFX
             {
                 _matConcussionShockwave = _matRingAdditive;
             }
+
+            // Wave 18 — Persistent Ring-Deck Battle Decal materials (URP Transparent Lit/Unlit, zero shadow casting)
+            Shader litShader = Shader.Find("Universal Render Pipeline/Lit") ?? shader;
+            var oilMarkTex = Track(CreateSoftCloudTex(64, turbulent: true));
+            _matFloorOilMark = Track(CreateParticleMaterial("Mat_Vfx_FloorOilMark", litShader, oilMarkTex, new Color(0.03f, 0.04f, 0.055f, 0.78f), additive: false));
+            _matFloorOilMark.SetFloat("_Metallic", 0.35f);
+            _matFloorOilMark.SetFloat("_Smoothness", 0.92f);
+
+            var scorchTex = Track(CreateSparkStreakTex(32, 64));
+            _matFloorScorchMark = Track(CreateParticleMaterial("Mat_Vfx_FloorScorchMark", litShader, scorchTex, new Color(0.06f, 0.045f, 0.035f, 0.68f), additive: false));
+            _matFloorScorchMark.SetFloat("_Metallic", 0.15f);
+            _matFloorScorchMark.SetFloat("_Smoothness", 0.25f);
         }
 
         private static Material CreateParticleMaterial(string name, Shader shader, Texture2D tex, Color baseColor, bool additive)
@@ -1352,7 +1521,9 @@ namespace Steelbond.VFX
         {
             RobotRigRefs rig = ResolveFighterRig(fighterIndex);
             Vector3 pos = rig != null ? rig.transform.position : Vector3.zero;
+            Vector3 dir = rig != null ? rig.transform.forward : Vector3.forward;
             SpawnKnockdownShockwave(pos);
+            SpawnFloorBattleMark(pos, dir, isOilLeak: true, scale: 1.35f);
         }
 
         private void HandleArenaHazardChanged(ArenaHazardMode mode)
@@ -1365,6 +1536,10 @@ namespace Steelbond.VFX
             if (next == GameMatchPhase.HangarInspect)
             {
                 ClearAllPersistentEffects();
+            }
+            else if (next == GameMatchPhase.RoundIntro && (prev == GameMatchPhase.HangarInspect || prev == GameMatchPhase.MatchResult))
+            {
+                ClearFloorBattleMarks();
             }
         }
 

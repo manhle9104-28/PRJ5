@@ -770,9 +770,20 @@ namespace Steelbond.Combat
                         bool armA = obbsA[ia].IsArmLimb;
                         bool armB = obbsB[ib].IsArmLimb;
 
-                        // Case 1: Arm vs Arm (clinch / guard clash / double hook -> 50/50 split + late root escape valve)
+                        // Case 1: Arm vs Arm (clinch / guard clash / mutual fist clash -> 50/50 split + late root escape valve)
                         if (armA && armB)
                         {
+                            // Wave 18 Mutual Steel Fist Clash: both fighters actively swinging punches & outer Glove/Forearm OBBs collide!
+                            if (iter == 0 &&
+                                IsGloveOrForearmRegion(obbsA[ia].Region) &&
+                                IsGloveOrForearmRegion(obbsB[ib].Region) &&
+                                a.IsActivelySwingingPunch && b.IsActivelySwingingPunch &&
+                                (Time.time - FighterController.LastFistClashTime) >= FighterController.FistClashGlobalCooldownSeconds)
+                            {
+                                Vector3 clashMid = (obbsA[ia].Center + obbsB[ib].Center) * 0.5f;
+                                FighterController.TriggerMutualFistClash(a, b, clashMid);
+                            }
+
                             float halfPush = (depth + ArmClearanceMargin) * 0.58f;
                             Vector3 pushA = directedNormal * halfPush;
                             Vector3 pushB = -directedNormal * halfPush;
@@ -862,9 +873,35 @@ namespace Steelbond.Combat
             OnAfterPairResolved?.Invoke(a, b);
         }
 
+        // Wave 18 Zero-GC pre-allocated 18x18 region pair labels (eliminates per-frame string interpolation in LateUpdate)
+        private static readonly string[,] RegionPairLabels = BuildRegionPairLabels();
+
+        private static string[,] BuildRegionPairLabels()
+        {
+            int n = RobotSolidBodyHull.RegionCount;
+            var table = new string[n, n];
+            for (int i = 0; i < n; i++)
+            {
+                string nameA = ((SolidHullRegion)i).ToString();
+                for (int j = 0; j < n; j++)
+                {
+                    table[i, j] = string.Concat(nameA, "_vs_", ((SolidHullRegion)j).ToString());
+                }
+            }
+            return table;
+        }
+
+        private static bool IsGloveOrForearmRegion(SolidHullRegion region)
+        {
+            return region == SolidHullRegion.LeftGlove ||
+                   region == SolidHullRegion.RightGlove ||
+                   region == SolidHullRegion.LeftForearm ||
+                   region == SolidHullRegion.RightForearm;
+        }
+
         /// <summary>
         /// Solver Hull Telemetry API: checks all 18x18 outer-armor OBB pairs between two fighters
-        /// and returns the worst penetration depth in meters.
+        /// and returns the worst penetration depth in meters (Zero-GC!).
         /// </summary>
         public static float MeasureMaxInterRobotPenetration(FighterController a, FighterController b, out string worstPair)
         {
@@ -893,7 +930,7 @@ namespace Steelbond.Combat
                         if (pen > maxPen)
                         {
                             maxPen = pen;
-                            worstPair = $"{obbsA[ia].Region}_vs_{obbsB[ib].Region}";
+                            worstPair = RegionPairLabels[ia, ib];
                         }
                     }
                 }

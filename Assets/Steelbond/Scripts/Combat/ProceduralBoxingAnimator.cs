@@ -904,6 +904,33 @@ namespace Steelbond.Combat
         }
 
         /// <summary>
+        /// Wave 18 Mutual Steel Fist Clash: blasts BOTH arms outward & backward with high-energy
+        /// damped metallic shock-rebound and heavy pelvis suspension recoil!
+        /// </summary>
+        public void TriggerClashShockRebound(bool primaryIsRightArm, float intensity01 = 1.0f)
+        {
+            float inten = Mathf.Clamp01(intensity01);
+            float rightScale = primaryIsRightArm ? 1.0f : 0.72f;
+            float leftScale = primaryIsRightArm ? 0.72f : 1.0f;
+
+            _attackerRecoilTimerRight = Mathf.Max(_attackerRecoilTimerRight, 0.24f);
+            _attackerRecoilHeavyRight = Mathf.Max(_attackerRecoilHeavyRight, inten * rightScale);
+            _deflectTimerRight = Mathf.Max(_deflectTimerRight, 0.22f);
+            _deflectSideRight = 1f;
+            _deflectIntensityRight = Mathf.Max(_deflectIntensityRight, inten * rightScale);
+            _rightArmSpring.VelocityChestLocal += new Vector3(2.4f * inten * rightScale, 0.55f * inten, -3.2f * inten * rightScale);
+
+            _attackerRecoilTimerLeft = Mathf.Max(_attackerRecoilTimerLeft, 0.24f);
+            _attackerRecoilHeavyLeft = Mathf.Max(_attackerRecoilHeavyLeft, inten * leftScale);
+            _deflectTimerLeft = Mathf.Max(_deflectTimerLeft, 0.22f);
+            _deflectSideLeft = -1f;
+            _deflectIntensityLeft = Mathf.Max(_deflectIntensityLeft, inten * leftScale);
+            _leftArmSpring.VelocityChestLocal += new Vector3(-2.4f * inten * leftScale, 0.55f * inten, -3.2f * inten * leftScale);
+
+            _comVelocity += new Vector3(0f, -0.34f * inten, -0.85f * inten);
+        }
+
+        /// <summary>
         /// Wave 13 Zeus Post-Fight Stalk & Over-The-Shoulder Head-Turn Stare:
         /// 0.0-0.6s drop guard tall -> 0.6-2.4s slow menacing steps -> 2.4-4.2s halt + 65 deg head-turn stare!
         /// </summary>

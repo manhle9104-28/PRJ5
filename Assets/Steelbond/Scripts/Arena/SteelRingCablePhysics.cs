@@ -357,8 +357,8 @@ namespace Steelbond.Arena
                 }
             }
 
-            cable.Mesh.vertices = cable.Vertices;
-            cable.Mesh.normals = cable.Normals;
+            cable.Mesh.SetVertices(cable.Vertices);
+            cable.Mesh.SetNormals(cable.Normals);
             cable.Mesh.RecalculateBounds();
         }
 

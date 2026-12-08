@@ -60,6 +60,15 @@ namespace Steelbond.Combat
         [SerializeField] private int armorPlatesBrokenCount;
         [SerializeField] private int cleanHitsLanded;
 
+        private static readonly int PropDamageId = Shader.PropertyToID("_Damage");
+        private static readonly int PropDamageLevelId = Shader.PropertyToID("_DamageLevel");
+        private static readonly int PropHeatId = Shader.PropertyToID("_Heat");
+        private static readonly int PropHeatLevelId = Shader.PropertyToID("_HeatLevel");
+        private static readonly int PropImpactFlashId = Shader.PropertyToID("_ImpactFlash");
+
+        private MaterialPropertyBlock _wearMpb;
+        private readonly float[] _partImpactFlash = new float[5];
+        private float _wearSyncTimer;
         private float _visualHeatSyncTimer;
         private float _overheatAlarmCooldown;
         private bool _stoppageSignaled;
@@ -92,6 +101,7 @@ namespace Steelbond.Combat
 
         private void Awake()
         {
+            _wearMpb = new MaterialPropertyBlock();
             if (rigRefs == null)
             {
                 rigRefs = GetComponent<RobotRigRefs>();
@@ -127,6 +137,7 @@ namespace Steelbond.Combat
 
             UpdatePassiveCoolingAndDecay(dt);
             UpdateBuffTimers(dt);
+            UpdateLiveBattleWearAndThermalMpb(dt);
         }
 
         public void Initialize(int fighterIndex, string fighterName, RobotModelId modelId, RobotRigRefs rig)
@@ -160,6 +171,7 @@ namespace Steelbond.Combat
                 rigRefs.ResetAllArmorAndVisuals();
             }
 
+            ResetBattleWearFlashAndSyncAll();
             SyncCockpitCrackLevel();
             BroadcastAllLimbsAndVitals();
         }
@@ -336,6 +348,14 @@ namespace Steelbond.Combat
                 SyncCockpitCrackLevel();
             }
 
+            // Wave 18 Live Progressive Battle-Wear & Impact Flash (0-GC MPB)
+            int partIdx = (int)part;
+            if (partIdx >= 0 && partIdx < _partImpactFlash.Length)
+            {
+                _partImpactFlash[partIdx] = Mathf.Max(_partImpactFlash[partIdx], isBlocked ? 0.45f : 1.0f);
+                SyncPartBattleWearMpb(part, ComputeThermalGlow01(part));
+            }
+
             // Emit Core events
             EvaluateUnderdogSurgeState();
             CombatEvents.RaiseLimbDamageUpdated(FighterIndex, state);
@@ -419,6 +439,16 @@ namespace Steelbond.Combat
         {
             if (vitals == null || amount <= 0f) return;
             vitals.Stamina = Mathf.Clamp(vitals.Stamina - amount, 0f, vitals.MaxStamina);
+        }
+
+        /// <summary>
+        /// Wave 18: Restores Stamina immediately (e.g., +12 on a Timed Perfect Parry) and notifies HUD.
+        /// </summary>
+        public void RestoreStamina(float amount)
+        {
+            if (vitals == null || amount <= 0f) return;
+            vitals.Stamina = Mathf.Clamp(vitals.Stamina + amount, 0f, vitals.MaxStamina);
+            CombatEvents.RaiseVitalsUpdated(vitals.Clone());
         }
 
         public void AddOverdriveCharge(float amount)
@@ -793,6 +823,7 @@ namespace Steelbond.Combat
             }
 
             if (part == BodyPartId.Head) SyncCockpitCrackLevel();
+            SyncPartBattleWearMpb(part, ComputeThermalGlow01(part));
 
             CombatEvents.RaiseLimbDamageUpdated(FighterIndex, state);
             CombatEvents.RaiseVitalsUpdated(vitals.Clone());
@@ -836,6 +867,7 @@ namespace Steelbond.Combat
             }
 
             if (part == BodyPartId.Head) SyncCockpitCrackLevel();
+            SyncPartBattleWearMpb(part, ComputeThermalGlow01(part));
 
             CombatEvents.RaiseLimbDamageUpdated(FighterIndex, state);
             CombatEvents.RaiseVitalsUpdated(vitals.Clone());
@@ -925,6 +957,7 @@ namespace Steelbond.Combat
                 vitals.SetPart(torso);
             }
 
+            ResetBattleWearFlashAndSyncAll();
             SyncCockpitCrackLevel();
             BroadcastAllLimbsAndVitals();
         }
@@ -1032,6 +1065,116 @@ namespace Steelbond.Combat
         {
             if (heatReductionBuffTimer > 0f) heatReductionBuffTimer = Mathf.Max(0f, heatReductionBuffTimer - dt);
             if (calibrationJitterTimer > 0f) calibrationJitterTimer = Mathf.Max(0f, calibrationJitterTimer - dt);
+        }
+
+        /// <summary>
+        /// Wave 18 Zero-GC Live Progressive Battle-Wear & Thermal Overheat Driver:
+        /// Continuously pushes _Damage, _DamageLevel, _Heat, _HeatLevel, and _ImpactFlash
+        /// onto every Steelbond/MechaArmor renderer per BodyPartId using one pre-allocated MaterialPropertyBlock.
+        /// </summary>
+        private void UpdateLiveBattleWearAndThermalMpb(float dt)
+        {
+            if (rigRefs == null || vitals == null) return;
+
+            bool anyFlashActive = false;
+            for (int i = 0; i < 5; i++)
+            {
+                if (_partImpactFlash[i] > 0.001f)
+                {
+                    _partImpactFlash[i] = Mathf.Max(0f, _partImpactFlash[i] - dt * 4.5f);
+                    anyFlashActive = true;
+                }
+            }
+
+            _wearSyncTimer += dt;
+            if (!anyFlashActive && _wearSyncTimer < 0.06f) return;
+            _wearSyncTimer = 0f;
+
+            for (int i = 0; i < 5; i++)
+            {
+                BodyPartId part = (BodyPartId)i;
+                SyncPartBattleWearMpb(part, ComputeThermalGlow01(part));
+            }
+        }
+
+        private float ComputeThermalGlow01(BodyPartId part)
+        {
+            if (vitals == null) return 0f;
+
+            PartDurabilityState state = vitals.GetPart(part);
+            float heat01 = part == BodyPartId.TorsoCore ? CoreHeat01 : state.Heat01;
+            float thermal = heat01 * 0.72f;
+
+            // CoreHeat > 55% triggers pulsing cherry-orange thermal radiance across core & chassis
+            if (vitals.CoreHeat > 55f)
+            {
+                float over01 = Mathf.Clamp01((vitals.CoreHeat - 55f) / 45f);
+                float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * (5.5f + over01 * 5.0f));
+                float partShare = part == BodyPartId.TorsoCore ? 1.0f : 0.58f;
+                thermal = Mathf.Max(thermal, over01 * pulse * partShare);
+            }
+
+            // Overdrive >= 85% triggers high-energy pulsing radiance across fists & reactor core
+            if (vitals.OverdriveCharge >= 85f)
+            {
+                float od01 = Mathf.Clamp01((vitals.OverdriveCharge - 85f) / 15f);
+                float odPulse = 0.55f + 0.45f * Mathf.Sin(Time.time * 9.0f);
+                float partShare = (part == BodyPartId.TorsoCore || part == BodyPartId.LeftArm || part == BodyPartId.RightArm) ? 0.85f : 0.45f;
+                thermal = Mathf.Max(thermal, (0.45f + 0.55f * od01) * odPulse * partShare);
+            }
+
+            return Mathf.Clamp01(thermal);
+        }
+
+        private void SyncPartBattleWearMpb(BodyPartId part, float thermalGlow01)
+        {
+            if (rigRefs == null || vitals == null) return;
+            if (_wearMpb == null) _wearMpb = new MaterialPropertyBlock();
+
+            PartVisualGroup group = rigRefs.GetPartGroup(part);
+            if (group == null) return;
+
+            PartDurabilityState state = vitals.GetPart(part);
+            float dmg01 = state.Damage01;
+            int idx = (int)part;
+            float flash01 = (idx >= 0 && idx < _partImpactFlash.Length) ? _partImpactFlash[idx] : 0f;
+
+            ApplyWearMpbToRendererList(group.ArmorRenderers, dmg01, thermalGlow01, flash01);
+            ApplyWearMpbToRendererList(group.FunctionalRenderers, dmg01, thermalGlow01, flash01);
+            ApplyWearMpbToRendererList(group.EndoskeletonRenderers, dmg01, thermalGlow01 * 1.15f, flash01 * 0.75f);
+        }
+
+        private void ApplyWearMpbToRendererList(System.Collections.Generic.List<Renderer> renderers, float dmg01, float heat01, float flash01)
+        {
+            if (renderers == null) return;
+            float clampedHeat = Mathf.Clamp01(heat01);
+            for (int i = 0; i < renderers.Count; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || !r.gameObject.activeInHierarchy) continue;
+                r.GetPropertyBlock(_wearMpb);
+                _wearMpb.SetFloat(PropDamageId, dmg01);
+                _wearMpb.SetFloat(PropDamageLevelId, dmg01);
+                _wearMpb.SetFloat(PropHeatId, clampedHeat);
+                _wearMpb.SetFloat(PropHeatLevelId, clampedHeat);
+                _wearMpb.SetFloat(PropImpactFlashId, flash01);
+                r.SetPropertyBlock(_wearMpb);
+            }
+        }
+
+        private void ResetBattleWearFlashAndSyncAll()
+        {
+            for (int i = 0; i < _partImpactFlash.Length; i++)
+            {
+                _partImpactFlash[i] = 0f;
+            }
+            _wearSyncTimer = 0f;
+            if (rigRefs == null || vitals == null) return;
+            for (int i = 0; i < 5; i++)
+            {
+                BodyPartId part = (BodyPartId)i;
+                SyncPartBattleWearMpb(part, ComputeThermalGlow01(part));
+            }
         }
 
         private void ReattachArmorPlatesForPart(BodyPartId part)

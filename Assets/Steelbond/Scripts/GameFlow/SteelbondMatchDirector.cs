@@ -77,6 +77,9 @@ namespace Steelbond.GameFlow
         private int _lastOpponentFlashKdCount;
         private int _lastPlayerSmotheredCount;
         private int _postMatchWinnerIndex = -1;
+        private float _perfHudAccum;
+        private ArenaMood _lastArenaMood = ArenaMood.Hangar;
+        private bool _arenaMoodInitialized;
 
         public bool IsDualCompareActive => _isDualCompareActive;
         public string PostMatchSequenceStage { get; private set; } = "None";
@@ -103,12 +106,16 @@ namespace Steelbond.GameFlow
 
         private void OnDestroy()
         {
+            WireHudEvents(false);
+            WireCombatSystemEvents(false);
             if (Instance == this) Instance = null;
         }
 
         private void Start()
         {
             ResolveAllSystems();
+            SteelbondPerformanceGovernor.EnsureExists();
+            ArenaAtmosphereDirector.EnsureExists();
 
             if (ArenaBuilder != null && ArenaBuilder.GeneratedRoot == null)
             {
@@ -132,6 +139,11 @@ namespace Steelbond.GameFlow
                 HudController.SetSelectedInspectMode(currentInspectMode);
                 HudController.SetSelectedHazardMode(currentHazardMode);
                 HudController.SetDummyOpponentState(isDummyOpponent);
+                var gov = SteelbondPerformanceGovernor.Instance;
+                if (gov != null)
+                {
+                    HudController.SetGraphicsQualityLabel(FormatQualityTierLabel(gov.CurrentTier));
+                }
             }
 
             SetHazardMode(currentHazardMode);
@@ -140,6 +152,24 @@ namespace Steelbond.GameFlow
 
         private void Update()
         {
+            if (WasF11Pressed())
+            {
+                TogglePerfOverlay();
+            }
+
+            // Throttled 4 Hz 0-GC telemetry update (runs ONLY while PerfTelemetryPanel is visible!)
+            if (HudController != null && HudController.IsPerfOverlayVisible)
+            {
+                _perfHudAccum += Time.unscaledDeltaTime;
+                if (_perfHudAccum >= 0.25f)
+                {
+                    _perfHudAccum = 0f;
+                    PushPerfTelemetryToHud();
+                }
+            }
+
+            UpdateArenaAtmosphereMood();
+
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
@@ -184,7 +214,9 @@ namespace Steelbond.GameFlow
             HudController?.HideDecisiveBlowReplayBanner();
             HudController?.HidePostKoBanner();
             HudController?.SetMatchResultPanelVisible(false);
+            HudController?.SetCounterBuffBadge(false);
             VfxManager?.ClearAllPersistentEffects();
+            CombatVfxManager.Instance?.ClearFloorBattleMarks();
 
             EnsureFightersSpawned();
 
@@ -258,6 +290,7 @@ namespace Steelbond.GameFlow
             HudController?.HideDecisiveBlowReplayBanner();
             HudController?.HidePostKoBanner();
             HudController?.SetMatchResultPanelVisible(false);
+            HudController?.SetCounterBuffBadge(false);
             CameraDirector?.SetVoiceShowcaseFocus(false);
             CameraDirector?.ExitPostKoCamera();
             HudController?.SetDualCompareActive(false);
@@ -265,6 +298,7 @@ namespace Steelbond.GameFlow
             KnockdownController?.CancelKnockdown();
             ReplayRecorder?.CancelReplay();
             VfxManager?.ClearAllPersistentEffects();
+            CombatVfxManager.Instance?.ClearFloorBattleMarks();
 
             EnsureFightersSpawned();
 
@@ -532,6 +566,30 @@ namespace Steelbond.GameFlow
         {
             if (ShadowController == null) ResolveAllSystems();
             ShadowController?.ToggleShadowMode();
+        }
+
+        public void TogglePerfOverlay()
+        {
+            if (HudController == null) ResolveAllSystems();
+            if (HudController == null) return;
+            bool next = !HudController.IsPerfOverlayVisible;
+            HudController.SetPerfOverlayVisible(next);
+            if (next)
+            {
+                _perfHudAccum = 0f;
+                PushPerfTelemetryToHud();
+            }
+        }
+
+        public void CycleGraphicsPreset()
+        {
+            var gov = SteelbondPerformanceGovernor.EnsureExists();
+            gov.CycleQualityTier();
+            HudController?.SetGraphicsQualityLabel(FormatQualityTierLabel(gov.CurrentTier));
+            if (HudController != null && HudController.IsPerfOverlayVisible)
+            {
+                PushPerfTelemetryToHud();
+            }
         }
 
         public void SetShadowModeActive(bool active)
@@ -1058,6 +1116,11 @@ namespace Steelbond.GameFlow
                                PlayerFighter.IsChinExposedInDanger;
             HudController.SetChinExposedWarning(chinExposed);
 
+            bool counterActive = CurrentPhase == GameMatchPhase.Fighting &&
+                                 PlayerFighter != null &&
+                                 PlayerFighter.IsCounterBuffActive;
+            HudController.SetCounterBuffBadge(counterActive);
+
             if (PlayerFighter != null)
             {
                 int pFlash = PlayerFighter.FlashKnockdownCount;
@@ -1311,6 +1374,116 @@ namespace Steelbond.GameFlow
                     ShadowController.OnShadowPoseFrameSampled += HandleShadowPoseFrameSampled;
                 }
             }
+
+            // Wave 18 Combat/Arena/Perf static event wiring (always symmetrically unsubscribed!)
+            FighterController.OnFistClash -= HandleFistClash;
+            FighterController.OnPerfectParry -= HandlePerfectParry;
+            FighterController.OnFloorBattleMarkRequested -= HandleFloorBattleMarkRequested;
+            SteelbondPerformanceGovernor.OnQualityTierChanged -= HandleQualityTierChanged;
+
+            if (subscribe)
+            {
+                FighterController.OnFistClash += HandleFistClash;
+                FighterController.OnPerfectParry += HandlePerfectParry;
+                FighterController.OnFloorBattleMarkRequested += HandleFloorBattleMarkRequested;
+                SteelbondPerformanceGovernor.OnQualityTierChanged += HandleQualityTierChanged;
+            }
+        }
+
+        private void HandleFistClash(Vector3 contactPos)
+        {
+            (CombatVfxManager.Instance ?? VfxManager)?.SpawnFistClashBurst(contactPos);
+            (CombatAudio ?? ServiceHub.CombatAudio as ProceduralCombatAudio)?.PlayFistClashGong(contactPos);
+            ArenaAtmosphereDirector.Instance?.PulseArenaCue(new Color(1.0f, 0.72f, 0.16f, 1f), 0.55f);
+            HudController?.ShowFistClashCallout();
+        }
+
+        private void HandlePerfectParry(FighterController defender, Vector3 contactPos, Vector3 contactNormal)
+        {
+            (CombatVfxManager.Instance ?? VfxManager)?.SpawnPerfectParryFlash(contactPos, contactNormal);
+            (CombatAudio ?? ServiceHub.CombatAudio as ProceduralCombatAudio)?.PlayPerfectParryRing(contactPos);
+            ArenaAtmosphereDirector.Instance?.PulseArenaCue(new Color(0.10f, 0.88f, 1.0f, 1f), 0.50f);
+            HudController?.ShowPerfectParryCallout(defender == PlayerFighter);
+        }
+
+        private void HandleFloorBattleMarkRequested(Vector3 worldPos, Vector3 dir, bool isOilLeak, float scale)
+        {
+            (CombatVfxManager.Instance ?? VfxManager)?.SpawnFloorBattleMark(worldPos, dir, isOilLeak, scale);
+        }
+
+        private void HandleQualityTierChanged(GraphicsQualityTier tier)
+        {
+            HudController?.SetGraphicsQualityLabel(FormatQualityTierLabel(tier));
+        }
+
+        private void PushPerfTelemetryToHud()
+        {
+            if (HudController == null) return;
+            var gov = SteelbondPerformanceGovernor.EnsureExists();
+            HudController.UpdatePerfTelemetry(
+                gov.CurrentFps,
+                gov.AvgFrameMs,
+                gov.P95FrameMs,
+                gov.CurrentRenderScale,
+                FormatQualityTierLabel(gov.CurrentTier),
+                gov.IsGovernorScalingActive);
+        }
+
+        private void UpdateArenaAtmosphereMood()
+        {
+            var atmo = ArenaAtmosphereDirector.Instance;
+            if (atmo == null) return;
+
+            ArenaMood desired;
+            switch (CurrentPhase)
+            {
+                case GameMatchPhase.HangarInspect:
+                case GameMatchPhase.PitStopRepair:
+                    desired = ArenaMood.Hangar;
+                    break;
+                case GameMatchPhase.MatchResult:
+                    desired = ArenaMood.VictoryKO;
+                    break;
+                case GameMatchPhase.SlowMoReplay:
+                case GameMatchPhase.KnockdownCount:
+                    desired = ArenaMood.FlashKnockdown;
+                    break;
+                default:
+                    bool overdriveOrHot =
+                        (PlayerFighter?.CurrentVitals != null && (PlayerFighter.CurrentVitals.OverdriveCharge >= 85f || PlayerFighter.CurrentVitals.CoreHeat >= 80f)) ||
+                        (OpponentFighter?.CurrentVitals != null && (OpponentFighter.CurrentVitals.OverdriveCharge >= 85f || OpponentFighter.CurrentVitals.CoreHeat >= 80f));
+                    if (overdriveOrHot)
+                        desired = ArenaMood.Overdrive;
+                    else if (scoreboard != null && scoreboard.RoundTimeRemaining <= 30f)
+                        desired = ArenaMood.ClimaxFinal30s;
+                    else
+                        desired = ArenaMood.FightNormal;
+                    break;
+            }
+
+            if (!_arenaMoodInitialized || desired != _lastArenaMood)
+            {
+                _arenaMoodInitialized = true;
+                _lastArenaMood = desired;
+                atmo.SetArenaMood(desired);
+            }
+        }
+
+        private static string FormatQualityTierLabel(GraphicsQualityTier tier)
+        {
+            switch (tier)
+            {
+                case GraphicsQualityTier.UltraCinema: return "ULTRA CINEMA";
+                case GraphicsQualityTier.Performance: return "PERFORMANCE";
+                default: return "HIGH 60FPS";
+            }
+        }
+
+        private static bool WasF11Pressed()
+        {
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null) return kb.f11Key.wasPressedThisFrame;
+            return Input.GetKeyDown(KeyCode.F11);
         }
 
         private void WireHudEvents(bool subscribe)
@@ -1342,6 +1515,8 @@ namespace Steelbond.GameFlow
             HudController.OnRematchClicked -= Rematch;
             HudController.OnReturnToHangarClicked -= EnterHangarInspect;
             HudController.OnWatchDecisiveReplayClicked -= WatchDecisiveBlowReplayAgain;
+            HudController.OnTogglePerfOverlayClicked -= TogglePerfOverlay;
+            HudController.OnCycleGraphicsPresetClicked -= CycleGraphicsPreset;
             HudController.OnQuickTestPitStopClicked -= TriggerTestPitStop;
             HudController.OnQuickTestKnockdownClicked -= HandleUiQuickKnockdown;
 
@@ -1372,6 +1547,8 @@ namespace Steelbond.GameFlow
             HudController.OnRematchClicked += Rematch;
             HudController.OnReturnToHangarClicked += EnterHangarInspect;
             HudController.OnWatchDecisiveReplayClicked += WatchDecisiveBlowReplayAgain;
+            HudController.OnTogglePerfOverlayClicked += TogglePerfOverlay;
+            HudController.OnCycleGraphicsPresetClicked += CycleGraphicsPreset;
             HudController.OnQuickTestPitStopClicked += TriggerTestPitStop;
             HudController.OnQuickTestKnockdownClicked += HandleUiQuickKnockdown;
         }

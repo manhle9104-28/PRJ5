@@ -45,6 +45,8 @@ namespace Steelbond.Audio
         private AudioClip _clipSteelCableTwang;
         private AudioClip _clipBootScrape;
         private AudioClip _clipJawShockwave;
+        private AudioClip _clipFistClashGong;
+        private AudioClip _clipPerfectParryRing;
         private AudioClip _clipBellSingle;
         private AudioClip _clipBellTriple;
         private AudioClip _clipRefCountBeep;
@@ -265,6 +267,16 @@ namespace Steelbond.Audio
             PlayClip(_clipJawShockwave, position, Mathf.Lerp(0.75f, 1.0f, t), UnityEngine.Random.Range(0.95f, 1.03f));
         }
 
+        public void PlayFistClashGong(Vector3 pos)
+        {
+            PlayClip(_clipFistClashGong, pos, 1.0f, UnityEngine.Random.Range(0.96f, 1.04f));
+        }
+
+        public void PlayPerfectParryRing(Vector3 pos)
+        {
+            PlayClip(_clipPerfectParryRing, pos, 0.96f, UnityEngine.Random.Range(0.97f, 1.05f));
+        }
+
         public void PlayOverheatAlarm(Vector3 position, float heat01)
         {
             if (Time.unscaledTime - _lastKlaxonTime < 2.2f) return;
@@ -410,6 +422,8 @@ namespace Steelbond.Audio
             _clipSteelCableTwang = Track(BuildSteelCableTwangClip());
             _clipBootScrape = Track(BuildBootScrapeClip());
             _clipJawShockwave = Track(BuildJawShockwaveClip());
+            _clipFistClashGong = Track(BuildFistClashGongClip());
+            _clipPerfectParryRing = Track(BuildPerfectParryRingClip());
             _clipBellSingle = Track(BuildRingBellClip(rings: 1));
             _clipBellTriple = Track(BuildRingBellClip(rings: 3));
             _clipRefCountBeep = Track(BuildRefCountClip());
@@ -1028,6 +1042,64 @@ namespace Steelbond.Audio
                 data[i] = SoftLimit((subBoom + jawCrack + transientSnap + shockTail) * 1.25f);
             }
             return CreateClip("SFX_JawShockwave", data);
+        }
+
+        private AudioClip BuildFistClashGongClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.85f);
+            float[] data = new float[len];
+            var rng = new System.Random(1801);
+            float lp = 0f;
+            float subPhase = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                // Thunderous twin-steel anvil gong + chest-thump shockwave
+                float subF = 48f + 92f * Mathf.Exp(-t * 11f);
+                subPhase += 2f * Mathf.PI * subF / SampleRate;
+                float sub = Mathf.Sin(subPhase) * Mathf.Exp(-t * 3.6f) * 0.82f;
+
+                float gong = (Mathf.Sin(2f * Mathf.PI * 338f * t) * 0.52f
+                            + Mathf.Sin(2f * Mathf.PI * 694f * t) * 0.42f
+                            + Mathf.Sin(2f * Mathf.PI * 1142f * t) * 0.30f
+                            + Mathf.Sin(2f * Mathf.PI * 2180f * t) * 0.18f) * Mathf.Exp(-t * 4.4f);
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = lp * 0.78f + white * 0.22f;
+                float crack = (white - lp) * Mathf.Exp(-t * 48f) * 0.65f;
+
+                data[i] = SoftLimit((sub + gong + crack) * 1.25f);
+            }
+            return CreateClip("SFX_FistClashGong", data);
+        }
+
+        private AudioClip BuildPerfectParryRingClip()
+        {
+            int len = Mathf.RoundToInt(SampleRate * 0.58f);
+            float[] data = new float[len];
+            var rng = new System.Random(1802);
+            float bp = 0f;
+
+            for (int i = 0; i < len; i++)
+            {
+                float t = (float)i / SampleRate;
+                // Razor-sharp high-Q steel-blade/chime harmonic ping (satisfying Sekiro/Real-Steel deflect!)
+                float ping = (Mathf.Sin(2f * Mathf.PI * 1480f * t) * 0.50f
+                            + Mathf.Sin(2f * Mathf.PI * 2225f * t) * 0.42f
+                            + Mathf.Sin(2f * Mathf.PI * 3710f * t) * 0.32f
+                            + Mathf.Sin(2f * Mathf.PI * 5240f * t) * 0.18f) * Mathf.Exp(-t * 5.8f);
+
+                float shimmer = Mathf.Sin(2f * Mathf.PI * 2960f * t + Mathf.Sin(2f * Mathf.PI * 32f * t) * 0.6f)
+                    * Mathf.Exp(-t * 7.5f) * 0.22f;
+
+                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+                bp = bp * 0.60f + white * 0.40f;
+                float sparkSnap = (white - bp) * Mathf.Exp(-t * 62f) * 0.58f;
+
+                data[i] = SoftLimit((ping + shimmer + sparkSnap) * 1.20f);
+            }
+            return CreateClip("SFX_PerfectParryRing", data);
         }
 
         private AudioClip BuildVoiceAckClip()
