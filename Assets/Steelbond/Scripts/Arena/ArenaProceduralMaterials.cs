@@ -190,7 +190,7 @@ namespace Steelbond.Arena
                     float seamU = Mathf.Min(Mathf.Abs(u - 0.5f), Mathf.Min(u, 1f - u));
                     float seamV = Mathf.Min(Mathf.Abs(v - 0.5f), Mathf.Min(v, 1f - v));
                     float seamDist = Mathf.Min(seamU, seamV);
-                    float seamGroove = 1f - Mathf.SmoothStep(0.004f, 0.011f, seamDist);
+                    float seamGroove = 1f - SmoothThreshold(0.004f, 0.011f, seamDist);
 
                     int cx = Mathf.FloorToInt(x / cellSize);
                     int cy = Mathf.FloorToInt(y / cellSize);
@@ -200,7 +200,7 @@ namespace Steelbond.Arena
                     float rx = swapAxis ? (lx + ly) * 0.7071f : (lx - ly) * 0.7071f;
                     float ry = swapAxis ? (ly - lx) * 0.7071f : (lx + ly) * 0.7071f;
                     float treadDist = Mathf.Sqrt((rx * rx) / (0.30f * 0.30f) + (ry * ry) / (0.095f * 0.095f));
-                    float treadHeight = Mathf.Clamp01(1f - Mathf.SmoothStep(0.65f, 1.05f, treadDist));
+                    float treadHeight = Mathf.Clamp01(1f - SmoothThreshold(0.65f, 1.05f, treadDist));
                     treadHeight *= (1f - seamGroove);
 
                     float macroNoise = Fbm(u * 6f, v * 6f, 3);
@@ -386,7 +386,7 @@ namespace Steelbond.Arena
 
                     float jointU = Mathf.Min(Mathf.Abs(u - 0.5f), Mathf.Min(u, 1f - u));
                     float jointV = Mathf.Min(Mathf.Abs(v - 0.5f), Mathf.Min(v, 1f - v));
-                    float joint = 1f - Mathf.SmoothStep(0.003f, 0.009f, Mathf.Min(jointU, jointV));
+                    float joint = 1f - SmoothThreshold(0.003f, 0.009f, Mathf.Min(jointU, jointV));
 
                     float h = 0.5f + (n1 - 0.5f) * 0.25f + (n2 - 0.5f) * 0.14f - joint * 0.32f;
                     heightMap[y * size + x] = h;
@@ -431,7 +431,7 @@ namespace Steelbond.Arena
                     float u = (float)x / size;
                     float streak = Mathf.PerlinNoise(u * 4f, v * 36f);
                     float grime = Fbm(u * 6f, v * 6f, 2);
-                    float panel = 1f - Mathf.SmoothStep(0.006f, 0.015f, Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v)));
+                    float panel = 1f - SmoothThreshold(0.006f, 0.015f, Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v)));
                     heightMap[y * size + x] = 0.5f + (streak - 0.5f) * 0.14f - panel * 0.25f;
 
                     float lum = Mathf.Lerp(0.72f, 1.0f, streak * 0.55f + grime * 0.45f) * (1f - panel * 0.4f);
@@ -451,7 +451,7 @@ namespace Steelbond.Arena
             for (int y = 0; y < size; y++)
             {
                 float v = (float)y / size;
-                float horizSeam = 1f - Mathf.SmoothStep(0.01f, 0.025f, Mathf.Min(v, 1f - v));
+                float horizSeam = 1f - SmoothThreshold(0.01f, 0.025f, Mathf.Min(v, 1f - v));
                 for (int x = 0; x < size; x++)
                 {
                     float u = (float)x / size;
@@ -576,8 +576,8 @@ namespace Steelbond.Arena
                     float d2 = Mathf.Abs(p2);
 
                     const float wireHalfWidth = 0.082f;
-                    float w1 = 1f - Mathf.SmoothStep(wireHalfWidth * 0.55f, wireHalfWidth, d1);
-                    float w2 = 1f - Mathf.SmoothStep(wireHalfWidth * 0.55f, wireHalfWidth, d2);
+                    float w1 = 1f - SmoothThreshold(wireHalfWidth * 0.55f, wireHalfWidth, d1);
+                    float w2 = 1f - SmoothThreshold(wireHalfWidth * 0.55f, wireHalfWidth, d2);
                     float wireMask = Mathf.Max(w1, w2);
 
                     // Cylindrical metallic ridge profile across the wire strand
@@ -893,9 +893,9 @@ namespace Steelbond.Arena
             for (int y = 0; y < h; y++)
             {
                 float v = (float)y / (h - 1); // 0 = wide bottom near ring, 1 = top lamp emitter
-                float verticalFade = Mathf.Pow(v, 1.25f) * (1f - Mathf.SmoothStep(0.90f, 1.0f, v) * 0.45f);
+                float verticalFade = Mathf.Pow(v, 1.25f) * (1f - SmoothThreshold(0.90f, 1.0f, v) * 0.45f);
                 // Smooth bottom feather so cone never clips sharply on floor
-                verticalFade *= Mathf.SmoothStep(0.0f, 0.22f, v);
+                verticalFade *= SmoothThreshold(0.0f, 0.22f, v);
                 for (int x = 0; x < w; x++)
                 {
                     float u = (float)x / w;
@@ -965,8 +965,8 @@ namespace Steelbond.Arena
                     float r = Mathf.Sqrt(px * px + py * py) + wobble;
 
                     // Translucent alpha (~0.82 core fading smoothly to 0) so painted deck lines subtly show beneath
-                    float alpha = (1f - Mathf.SmoothStep(0.50f, 0.88f, r)) * 0.82f;
-                    float edgeFilm = Mathf.SmoothStep(0.35f, 0.72f, r) * (1f - Mathf.SmoothStep(0.76f, 0.90f, r));
+                    float alpha = (1f - SmoothThreshold(0.50f, 0.88f, r)) * 0.82f;
+                    float edgeFilm = SmoothThreshold(0.35f, 0.72f, r) * (1f - SmoothThreshold(0.76f, 0.90f, r));
 
                     // Very subtle dark indigo / warm amber motor-oil swirl (zero bright cyan/turquoise fill!)
                     float swirl = 0.5f + 0.5f * Mathf.Sin((px * 3.0f + py * 2.5f + Fbm(u * 5f, v * 5f, 3) * 3.6f) * Mathf.PI);
@@ -1187,6 +1187,12 @@ namespace Steelbond.Arena
             target.wrapMode = TextureWrapMode.Repeat;
             target.anisoLevel = 8;
             target.Apply(true, false);
+        }
+
+        private static float SmoothThreshold(float low, float high, float value)
+        {
+            float t = Mathf.InverseLerp(low, high, value);
+            return t * t * (3f - 2f * t);
         }
 
         private static float Fbm(float x, float y, int octaves)
