@@ -73,6 +73,7 @@ namespace Steelbond.GameFlow
         private bool _matchEnded;
         private bool _isDualCompareActive;
         private readonly string[] _hotSwapLabelCache = new string[4];
+        private readonly int[] _hotSwapDirections = new int[4];
         private int _lastPlayerFlashKdCount;
         private int _lastOpponentFlashKdCount;
         private int _lastPlayerSmotheredCount;
@@ -226,10 +227,7 @@ namespace Steelbond.GameFlow
             Time.timeScale = 1f;
 
             KnockdownController?.CancelKnockdown();
-            if (PitStopController != null && PitStopController.IsActive)
-            {
-                PitStopController.FinishEarly();
-            }
+            PitStopController?.CancelPitStop();
             ReplayRecorder?.CancelReplay();
             ReplayRecorder?.StopRecording();
             CameraDirector?.ExitPostKoCamera();
@@ -318,6 +316,7 @@ namespace Steelbond.GameFlow
             HudController?.SetDualCompareActive(false);
 
             KnockdownController?.CancelKnockdown();
+            PitStopController?.CancelPitStop();
             ReplayRecorder?.CancelReplay();
             VfxManager?.ClearAllPersistentEffects();
             CombatVfxManager.Instance?.ClearFloorBattleMarks();
@@ -1214,6 +1213,8 @@ namespace Steelbond.GameFlow
             {
                 for (int i = 0; i < 4; i++)
                 {
+                    if (_hotSwapLabelCache[i] != null && _hotSwapDirections[i] == seq[i]) continue;
+                    _hotSwapDirections[i] = seq[i];
                     _hotSwapLabelCache[i] = $"{i + 1}. {DirectionToLabel(seq[i])}";
                 }
             }

@@ -763,8 +763,8 @@ namespace Steelbond.UI
             if (_pitStep2Panel != null) _pitStep2Panel.SetActive(step == 1);
             if (_pitStep3Panel != null) _pitStep3Panel.SetActive(step == 2);
 
-            // Update 5 diagnostic limb cards
-            if (playerVitals != null)
+            // Diagnostic cards are visible only during part selection.
+            if (step == 0 && playerVitals != null)
             {
                 for (int i = 0; i < _pitPartCards.Length; i++)
                 {

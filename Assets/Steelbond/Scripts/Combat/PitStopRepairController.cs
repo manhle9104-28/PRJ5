@@ -374,9 +374,9 @@ namespace Steelbond.Combat
             session.PartsRepairedCount++;
             session.CurrentMinigameProgress01 = 0f;
 
+            session.CurrentStepIndex = StepDiagnose;
             if (session.RemainingSeconds > 2.0f)
             {
-                session.CurrentStepIndex = StepDiagnose;
                 BodyPartId nextSuggested = FindMostDamagedPart();
                 session.SelectedPart = nextSuggested;
                 session.ActiveError = ResolveFaultForPart(nextSuggested);
@@ -413,6 +413,15 @@ namespace Steelbond.Combat
             _statusHintText = _lastOutcomeSummary;
             BroadcastStepUpdated();
             return true;
+        }
+
+        public void CancelPitStop()
+        {
+            if (!IsActive) return;
+            _uiHoldInput = false;
+            session.IsActive = false;
+            session.IsCompleted = false;
+            _targetLimbs = null;
         }
 
         /// <summary>

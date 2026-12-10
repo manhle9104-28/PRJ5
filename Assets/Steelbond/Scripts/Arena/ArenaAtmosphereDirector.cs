@@ -249,6 +249,8 @@ namespace Steelbond.Arena
             Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit");
             _sweepBeamMat = new Material(unlitShader) { name = "Mat_Atmosphere_SweepBeam" };
             _sweepBeamMat.SetColor("_BaseColor", _currentBeamColor);
+            // Sample the center-to-edge falloff of the shared dust texture along the shaft.
+            _sweepBeamMat.SetTexture("_BaseMap", _dustTexture);
             ConfigureAdditiveTransparent(_sweepBeamMat);
 
             _sweepBeamLeft = CreateSweepBeam("OverheadSweepBeam_Left", new Vector3(-3.8f, 7.25f, -3.4f), out _sweepRendererLeft);
@@ -334,7 +336,7 @@ namespace Steelbond.Arena
             var mesh = new Mesh { name = "Mesh_Atmosphere_SweepCone" };
             int vCount = (segments + 1) * 2;
             var verts = new Vector3[vCount];
-            var colors = new Color[vCount];
+            var uvs = new Vector2[vCount];
             var tris = new int[segments * 6];
 
             for (int i = 0; i <= segments; i++)
@@ -343,9 +345,9 @@ namespace Steelbond.Arena
                 float c = Mathf.Cos(ang);
                 float s = Mathf.Sin(ang);
                 verts[i * 2] = new Vector3(c * topRadius, 0f, s * topRadius);
-                colors[i * 2] = new Color(1f, 1f, 1f, 0.85f);
+                uvs[i * 2] = new Vector2(0.5f, 0.5f);
                 verts[i * 2 + 1] = new Vector3(c * bottomRadius, -height, s * bottomRadius);
-                colors[i * 2 + 1] = new Color(1f, 1f, 1f, 0f);
+                uvs[i * 2 + 1] = new Vector2(0.5f, 1f);
             }
 
             int ti = 0;
@@ -359,7 +361,7 @@ namespace Steelbond.Arena
                 tris[ti++] = v2; tris[ti++] = v1; tris[ti++] = v3;
             }
             mesh.vertices = verts;
-            mesh.colors = colors;
+            mesh.uv = uvs;
             mesh.triangles = tris;
             mesh.RecalculateBounds();
             return mesh;
